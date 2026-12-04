@@ -1,0 +1,332 @@
+import { useMutation } from "@tanstack/react-query";
+import { Boxes, Plus, Server, X } from "lucide-react";
+import { useState } from "react";
+import { useTranslation } from "react-i18next";
+import { Link, useSearchParams } from "react-router-dom";
+import { toast } from "sonner";
+import {
+  type Node,
+  type Settings,
+  api,
+  bytes,
+  client,
+  useResource,
+} from "../api";
+import { NodeForm } from "../components/NodeForm";
+import { EmptyState, ErrorState } from "../components/common";
+import {
+  type ListView,
+  SearchBox,
+  ViewSwitch,
+} from "../components/common/ManagementTools";
+import { Button, Dialog, Skeleton } from "../components/ui";
+import { Deployment } from "../features/hosts/Deployment";
+import { type HostAction, HostActions } from "../features/hosts/HostActions";
+import { HostCard } from "../features/hosts/HostCard";
+import {
+  HostBilling,
+  HostIdentity,
+  HostLoad,
+  HostMetadata,
+  HostTraffic,
+} from "../features/hosts/HostSummary";
+import { KernelsOverviewTab } from "../features/kernels/KernelsOverviewTab";
+import { LatencyCell } from "../features/latency/LatencyCell";
+import { LatencyTargetsModal } from "../features/latency/LatencyTargetsModal";
+import "../features/hosts/hosts.css";
+
+const storageKey = "nodahub.hosts.view";
+export default function NodesPage() {
+  const { t } = useTranslation();
+  const q = useResource<Node[]>("nodes", 10000);
+  const settings = useResource<Settings>("settings");
+  const [params, setParams] = useSearchParams();
+  const tab = params.get("tab") === "kernels" ? "kernels" : "hosts";
+  const [search, find] = useState("");
+  const [status, filter] = useState<"all" | "online" | "offline">("all");
+  const [modal, open] = useState<{
+    action: HostAction | "create";
+    id?: number;
+  } | null>(null);
+  const [view, setView] = useState<ListView>(() =>
+    localStorage.getItem(storageKey) === "table" ? "table" : "cards",
+  );
+  const chooseView = (next: ListView) => {
+    setView(next);
+    localStorage.setItem(storageKey, next === "cards" ? "card" : "table");
+  };
+  const hosts = q.data ?? [];
+  const targets = settings.data?.latency_targets ?? [];
+  const online = hosts.filter((n) => n.online).length;
+  const counts = { all: hosts.length, online, offline: hosts.length - online };
+  const onAction = (action: HostAction, id: number) => open({ action, id });
+  const node = hosts.find((n) => n.id === modal?.id);
+  const query = search.trim().toLowerCase();
+  const visible = hosts.filter(
+    (n) =>
+      (!params.has("node") || String(n.id) === params.get("node")) &&
+      (status === "all" || (status === "online") === n.online) &&
+      [n.name, n.host, ...(n.tags ?? [])]
+        .join(" ")
+        .toLowerCase()
+        .includes(query),
+  );
+  const totals = hosts.reduce(
+    (sum, n) => ({
+      up: sum.up + (n.online ? (n.up_rate ?? 0) : 0),
+      down: sum.down + (n.online ? (n.down_rate ?? 0) : 0),
+      total: sum.total + (n.upload_used ?? 0) + (n.download_used ?? 0),
+    }),
+    { up: 0, down: 0, total: 0 },
+  );
+
+  function saved(n: Node) {
+    client.setQueryData<Node[]>(["nodes"], (old = []) =>
+      old.some((x) => x.id === n.id)
+        ? old.map((x) => (x.id === n.id ? n : x))
+        : [...old, n],
+    );
+    client.setQueryData([`nodes/${n.id}`], n);
+    void client.invalidateQueries({ queryKey: ["dashboard"] });
+    open(null);
+    toast.success(t("saved"));
+  }
+  const mutation = useMutation({
+    mutationFn: async ({
+      action,
+      id,
+    }: { action: "reset" | "remove"; id: number }) => {
+      if (action === "reset") {
+        const n = await api<Node>(`nodes/${id}/reset-token`, "POST");
+        client.removeQueries({ queryKey: [`nodes/${id}/install`] });
+        saved(n);
+      } else {
+        await api(`nodes/${id}`, "DELETE");
+        void client.invalidateQueries({ queryKey: ["inbounds"] });
+        client.setQueryData<Node[]>(["nodes"], (old) =>
+          old?.filter((x) => x.id !== id),
+        );
+        void client.invalidateQueries({ queryKey: ["dashboard"] });
+        open(null);
+        toast.success(t("saved"));
+      }
+    },
+    onError: (e) => toast.error(e.message),
+  });
+  return (
+    <>
+      <header className="hostPageHead">
+        <h1>{t("hosts")}</h1>
+        <p>{t("nodesDesc")}</p>
+      </header>
+      <nav className="hostTabs" aria-label={t("hostViews.tabs")}>
+        {(["hosts", "kernels"] as const).map((kind) => {
+          const next = new URLSearchParams(params);
+          if (kind === "hosts") next.delete("tab");
+          else next.set("tab", "kernels");
+          const Icon = kind === "hosts" ? Server : Boxes;
+          return (
+            <Link
+              key={kind}
+              aria-current={tab === kind ? "page" : undefined}
+              to={{ search: next.toString() }}
+            >
+              <Icon size={15} aria-hidden="true" /> {t(`hostViews.${kind}`)}
+            </Link>
+          );
+        })}
+      </nav>
+      {tab === "hosts" && (
+        <>
+          <div className="managementToolbar hostToolbar">
+            <SearchBox
+              label={t("hostsUI.search")}
+              value={search}
+              onChange={find}
+            />
+            <ViewSwitch value={view} onChange={chooseView} cardsFirst />
+            <Button
+              className="primary"
+              onClick={() => open({ action: "create" })}
+            >
+              <Plus size={15} aria-hidden="true" /> {t("create")}
+            </Button>
+          </div>
+          <div className="hostFilters">
+            <fieldset
+              className="hostPills"
+              aria-label={t("hostsUI.statusFilter")}
+            >
+              {(["all", "online", "offline"] as const).map((value) => (
+                <button
+                  type="button"
+                  key={value}
+                  onClick={() => filter(value)}
+                  aria-pressed={value === status}
+                >
+                  {value !== "all" && (
+                    <span
+                      className={
+                        value === "online" ? "statusDot isOnline" : "statusDot"
+                      }
+                    />
+                  )}
+                  {t(value === "all" ? "hostsUI.all" : value)}
+                  <span className="pillCount">{counts[value]}</span>
+                </button>
+              ))}
+              {params.has("node") && (
+                <button
+                  type="button"
+                  aria-label={t("hostsUI.clearHostFilter")}
+                  onClick={() => {
+                    const next = new URLSearchParams(params);
+                    next.delete("node");
+                    setParams(next);
+                  }}
+                >
+                  {t("charts.hostId", { id: params.get("node") })}
+                  <X size={12} aria-hidden="true" />
+                </button>
+              )}
+            </fieldset>
+            <small className="hostTelemetry tabular-nums">
+              {t("hostViews.summary", {
+                up: bytes(totals.up),
+                down: bytes(totals.down),
+                total: bytes(totals.total),
+              })}
+            </small>
+          </div>
+        </>
+      )}
+      {q.error ? (
+        <ErrorState error={q.error} retry={q.refetch} />
+      ) : tab === "hosts" && settings.error && !settings.data ? (
+        <ErrorState error={settings.error} retry={settings.refetch} />
+      ) : q.isPending || (tab === "hosts" && settings.isPending) ? (
+        <Skeleton />
+      ) : tab === "kernels" ? (
+        <KernelsOverviewTab nodes={hosts} />
+      ) : !visible.length ? (
+        <EmptyState title={t("empty")} desc={t("emptyDesc")} />
+      ) : view === "cards" ? (
+        <div className="managementGrid hostGrid">
+          {visible.map((n) => (
+            <HostCard
+              key={n.id}
+              node={n}
+              targets={targets}
+              onAction={onAction}
+            />
+          ))}
+        </div>
+      ) : (
+        <div className="managementTableWrap">
+          <table aria-label={t("hosts")} className="managementTable hostTable">
+            <thead>
+              <tr>
+                {(
+                  [
+                    "host",
+                    "hostViews.load",
+                    "hostsUI.traffic",
+                    "hostsUI.rate",
+                    "hostsUI.billing",
+                    "hostViews.latency",
+                    "hostsUI.actions",
+                  ] as const
+                ).map((key) => (
+                  <th key={key} scope="col">
+                    {t(key)}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {visible.map((n) => (
+                <tr key={n.id}>
+                  <td>
+                    <div className="hostTableIdentity">
+                      <HostIdentity node={n} />
+                      <HostMetadata node={n} />
+                    </div>
+                  </td>
+                  <td>
+                    <HostLoad node={n} />
+                  </td>
+                  <td>
+                    <HostTraffic node={n} />
+                  </td>
+                  <td className="hostTableRates">
+                    {n.online
+                      ? t("hostViews.rates", {
+                          up: bytes(n.up_rate ?? 0),
+                          down: bytes(n.down_rate ?? 0),
+                        })
+                      : t("offline")}
+                  </td>
+                  <td>
+                    <HostBilling node={n} />
+                  </td>
+                  <td>
+                    <LatencyCell node={n} targets={targets} />
+                  </td>
+                  <td>
+                    <HostActions node={n} onAction={onAction} />
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      {modal?.action === "targets" && node && (
+        <LatencyTargetsModal
+          node={node}
+          targets={targets}
+          onClose={() => open(null)}
+        />
+      )}
+      {modal &&
+        modal.action !== "targets" &&
+        (modal.action === "create" || node) && (
+          <Dialog title={t(modal.action)} onClose={() => open(null)}>
+            {modal.action === "create" || modal.action === "edit" ? (
+              <NodeForm node={node} done={saved} />
+            ) : (
+              node &&
+              (modal.action === "deploy" ? (
+                <Deployment id={node.id} />
+              ) : (
+                <div className="stack">
+                  <strong>{node.name}</strong>
+                  <code>
+                    {modal.action === "reset" ? node.token : node.host}
+                  </code>
+                  <p>
+                    {t(modal.action === "reset" ? "resetDesc" : "removeDesc")}
+                  </p>
+                  <div className="row">
+                    <Button onClick={() => open(null)}>{t("cancel")}</Button>
+                    <Button
+                      className="danger"
+                      disabled={mutation.isPending}
+                      onClick={() =>
+                        mutation.mutate({
+                          action: modal.action === "reset" ? "reset" : "remove",
+                          id: node.id,
+                        })
+                      }
+                    >
+                      {t(modal.action)}
+                    </Button>
+                  </div>
+                </div>
+              ))
+            )}
+          </Dialog>
+        )}
+    </>
+  );
+}

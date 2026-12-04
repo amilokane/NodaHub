@@ -1,0 +1,266 @@
+.overview {
+  display: grid;
+  gap: 20px;
+  min-width: 0;
+}
+
+.overviewHeader,
+.overviewActions,
+.overviewList > header,
+.overviewListRow,
+.overviewHostName,
+.overviewViewAll,
+.overviewRates {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.overviewHeader {
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 14px;
+}
+
+.overviewHeader h1 {
+  margin: 0 0 4px;
+  font-size: 25px;
+  line-height: 1.25;
+  letter-spacing: -.035em;
+}
+
+.overviewHeader p {
+  font-size: 13px;
+}
+
+.overviewActions {
+  flex-wrap: wrap;
+}
+
+.overviewRange {
+  display: inline-flex;
+  background: var(--muted);
+  border-radius: 8px;
+  padding: 3px;
+  gap: 2px;
+}
+
+.overviewRange button {
+  padding: 4px 9px;
+  color: var(--muted-foreground);
+  font-size: 12px;
+  font-weight: 500;
+  border-radius: 5px;
+}
+
+.overviewRange button[aria-pressed="true"] {
+  background: var(--card);
+  color: var(--foreground);
+  box-shadow: 0 1px 3px oklch(0 0 0 / 12%);
+}
+
+.overviewActions .btn {
+  min-height: 32px;
+  padding-block: 4px;
+  font-size: 12px;
+}
+
+.overviewStats,
+.overviewLists {
+  display: grid;
+  gap: 16px;
+}
+
+.overviewStats {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+.overviewStat.card {
+  padding: 14px 16px;
+}
+
+.overviewStat h2 {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  color: var(--muted-foreground);
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: normal;
+}
+
+.overviewStat strong {
+  display: block;
+  margin-top: 8px;
+  font-size: clamp(20px, 1.8vw, 24px);
+  font-weight: 600;
+  line-height: 1.25;
+  letter-spacing: -.035em;
+}
+
+.overviewStat p {
+  margin-top: 3px;
+  font-size: 12px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.overviewLists {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.overviewList.card {
+  padding: 16px 20px;
+}
+
+.overviewList > header,
+.overviewListRow {
+  justify-content: space-between;
+}
+
+.overviewList h2 {
+  font-size: 14px;
+  line-height: 1.4;
+  letter-spacing: -.01em;
+}
+
+.overviewViewAll {
+  flex-shrink: 0;
+  gap: 2px;
+  border-radius: 4px;
+  padding: 3px 0 3px 4px;
+  color: var(--muted-foreground);
+  font-size: 12px;
+}
+
+.overviewViewAll:hover {
+  color: var(--foreground);
+}
+
+.overviewList ul,
+.overviewList ol {
+  margin-top: 8px;
+}
+
+.overviewList li + li {
+  border-top: 1px solid var(--border);
+}
+
+.overviewHost,
+.overviewUser {
+  display: grid;
+  align-content: center;
+  min-height: 84px;
+  padding: 7px 0;
+}
+
+.overviewHost:hover strong {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.overviewHostName,
+.overviewListRow > strong {
+  min-width: 0;
+}
+
+.overviewListRow strong,
+.overviewAddress {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.overviewListRow strong {
+  font-size: 13px;
+  font-weight: 550;
+}
+
+.overviewStatusDot {
+  flex-shrink: 0;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--muted-foreground);
+}
+
+.overviewStatusDot.isOnline {
+  background: var(--success);
+}
+
+.overviewRates,
+.overviewAddress,
+.overviewQuota {
+  font-size: 11px;
+  color: var(--muted-foreground);
+}
+
+.overviewRates {
+  gap: 3px;
+  flex-shrink: 0;
+}
+
+.overviewAddress {
+  font-family: var(--font-mono);
+}
+
+.overviewQuota {
+  margin-top: 5px;
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 3px 6px;
+}
+
+.overviewQuota span:first-child {
+  color: var(--foreground);
+}
+
+.overviewQuota progress {
+  grid-column: 1 / -1;
+  height: 4px;
+}
+
+.overviewListEmpty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 94px;
+  margin-top: 12px;
+  border: 1px dashed var(--border);
+  border-radius: 6px;
+  font-size: 12px;
+}
+
+@media (max-width: 1023px) {
+  .overviewStats {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .overviewLists {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 600px) {
+  .overview {
+    gap: 14px;
+  }
+
+  .overviewStats,
+  .overviewLists {
+    gap: 10px;
+  }
+
+  .overviewStat.card,
+  .overviewList.card {
+    padding: 12px;
+  }
+}
+
+@media (max-width: 340px) {
+  .overviewStats {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

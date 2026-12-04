@@ -1,0 +1,365 @@
+package agent
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"github.com/nodahub/nodahub/internal/agent/drivers"
+	p "github.com/nodahub/nodahub/internal/protocol"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+)
+
+type KernelDriver = drivers.KernelDriver
+type ring struct {
+	mu          sync.Mutex
+	data        [500]string
+	count, next int
+}
+
+func (r *ring) add(line string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.data[r.next] = strings.TrimSuffix(line, "\r")
+	r.next = (r.next + 1) % len(r.data)
+	r.count = min(r.count+1, len(r.data))
+}
+func (r *ring) tail(n int) []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	n = max(0, min(n, r.count))
+	a := make([]string, n)
+	for i := range a {
+		a[i] = r.data[(r.next-n+i+500)%500]
+	}
+	return a
+}
+
+type lineWriter struct {
+	r       *ring
+	partial []byte
+}
+
+func (w *lineWriter) Write(data []byte) (int, error) {
+	n := len(data)
+	for len(data) > 0 {
+		line, rest, ok := bytes.Cut(data, []byte{'\n'})
+		w.partial = append(w.partial, line[:min(len(line), 8192-len(w.partial))]...)
+		if !ok {
+			break
+		}
+		w.r.add(string(w.partial))
+		w.partial = w.partial[:0]
+		data = rest
+	}
+	return n, nil
+}
+
+type process struct {
+	cmd  *exec.Cmd
+	done chan struct{}
+	err  error
+}
+type managed struct {
+	mu        sync.Mutex
+	kind      string
+	collector TrafficCollector
+	driver    KernelDriver
+	dir, bin  string
+	proc      *process
+	logs      ring
+	state     p.KernelRuntimeInfo
+}
+type MultiKernelSupervisor struct {
+	kernels map[string]*managed
+	Observe time.Duration
+}
+
+func NewMultiKernelSupervisor(root string, custom ...map[string]KernelDriver) *MultiKernelSupervisor {
+	set := map[string]KernelDriver{"singbox": drivers.Singbox, "xray": drivers.Xray}
+	if len(custom) > 0 {
+		set = custom[0]
+	}
+	s := &MultiKernelSupervisor{map[string]*managed{}, 800 * time.Millisecond}
+	for t, d := range set {
+		dir, _ := filepath.Abs(filepath.Join(root, "kernels", t))
+		k := &managed{kind: t, driver: d, dir: dir, bin: filepath.Join(dir, "bin", d.BinaryName())}
+		s.kernels[t] = k
+		if _, e := os.Stat(k.bin); e == nil {
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			k.state.Version, _ = d.Version(ctx, k.bin)
+			cancel()
+			k.state.Installed = true
+			if _, e = os.Stat(k.config()); e == nil {
+				if e = k.start(); e != nil {
+					k.state.LastError = e.Error()
+				} else {
+					hash, _ := os.ReadFile(filepath.Join(dir, "config.hash"))
+					k.state.ConfigHash = string(hash)
+				}
+			}
+		}
+	}
+	return s
+}
+func (k *managed) config() string { return filepath.Join(k.dir, "config.json") }
+func (k *managed) start() error {
+	cmd := exec.Command(k.bin, k.driver.RunArgs(k.config())...)
+	cmd.Dir = k.dir
+	stdout, stderr := &lineWriter{r: &k.logs}, &lineWriter{r: &k.logs}
+	cmd.Stdout = stdout
+	cmd.Stderr = stderr
+	if e := cmd.Start(); e != nil {
+		return e
+	}
+	q := &process{cmd: cmd, done: make(chan struct{})}
+	k.proc = q
+	go func() {
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan struct{})
+		go func() { defer close(done); raw, _ := os.ReadFile(k.config()); k.collector.run(ctx, k.kind, k.bin, raw) }()
+		q.err = cmd.Wait()
+		cancel()
+		<-done
+		for _, w := range []*lineWriter{stdout, stderr} {
+			if len(w.partial) > 0 {
+				w.r.add(string(w.partial))
+			}
+		}
+		close(q.done)
+	}()
+	return nil
+}
+func (k *managed) stop() {
+	if k.proc != nil {
+		k.proc.cmd.Process.Kill()
+		<-k.proc.done
+		k.proc = nil
+	}
+}
+func (s *MultiKernelSupervisor) Close() {
+	for _, k := range s.kernels {
+		k.mu.Lock()
+		k.stop()
+		k.mu.Unlock()
+	}
+}
+func (s *MultiKernelSupervisor) Status() map[string]p.KernelRuntimeInfo {
+	out := map[string]p.KernelRuntimeInfo{}
+	for t, k := range s.kernels {
+		k.mu.Lock()
+		v := k.state
+		if k.proc != nil {
+			select {
+			case <-k.proc.done:
+				v.Status = "exited"
+			default:
+				v.Running = true
+				v.Status = "running"
+			}
+		}
+		out[t] = v
+		k.mu.Unlock()
+	}
+	return out
+}
+func (k *managed) launch(ctx context.Context, window time.Duration) error {
+	if e := k.start(); e != nil {
+		return e
+	}
+	select {
+	case <-k.proc.done:
+		return fmt.Errorf("kernel exited: %v: %s", k.proc.err, strings.Join(k.logs.tail(4), "\n"))
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-time.After(window):
+		return nil
+	}
+}
+func (s *MultiKernelSupervisor) ApplyConfig(ctx context.Context, v p.PushKernelConfigPayload) (err error) {
+	k := s.kernels[v.KernelType]
+	if k == nil {
+		return errors.New("unknown kernel")
+	}
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	defer func() {
+		if err != nil {
+			k.state.LastError = err.Error()
+		} else {
+			k.state.LastError = ""
+		}
+	}()
+	if err = os.MkdirAll(k.dir, 0700); err != nil {
+		return
+	}
+	stage, err := os.MkdirTemp(k.dir, "stage-")
+	if err != nil {
+		return
+	}
+	defer os.RemoveAll(stage)
+	certs := filepath.Join(stage, "certs")
+	if err = os.Mkdir(certs, 0700); err != nil {
+		return
+	}
+	for _, f := range v.Certificates {
+		base := filepath.Join(certs, fmt.Sprint(f.ID))
+		if err = os.WriteFile(base+".crt", []byte(f.CertPEM), 0600); err != nil {
+			return
+		}
+		if err = os.WriteFile(base+".key", []byte(f.KeyPEM), 0600); err != nil {
+			return
+		}
+	}
+	tmp := filepath.Join(stage, "config.tmp.json")
+	local, err := inject(v.KernelType, v.Config)
+	if err != nil {
+		return err
+	}
+	if err = os.WriteFile(tmp, local, 0600); err != nil {
+		return
+	}
+	preflight, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	if err = k.driver.Validate(preflight, k.bin, tmp); err != nil {
+		return
+	}
+	bak := filepath.Join(k.dir, "config.bak.json")
+	cfg := k.config()
+	had := true
+	if b, e := os.ReadFile(cfg); e == nil {
+		if err = os.WriteFile(bak, b, 0600); err != nil {
+			return
+		}
+	} else if !os.IsNotExist(e) {
+		return e
+	} else {
+		had = false
+	}
+	live := filepath.Join(k.dir, "certs")
+	old := filepath.Join(stage, "old-certs")
+	k.stop()
+	saved := false
+	swapped := false
+	changed := false
+	defer func() {
+		if err == nil {
+			return
+		}
+		k.stop()
+		var rb error
+		if changed {
+			if had {
+				rb = os.Rename(bak, cfg)
+			} else {
+				rb = os.Remove(cfg)
+			}
+		}
+		if swapped {
+			rb = errors.Join(rb, os.RemoveAll(live))
+		}
+		if saved {
+			rb = errors.Join(rb, os.Rename(old, live))
+		}
+		if had && rb == nil {
+			rb = k.start()
+		}
+		err = errors.Join(err, rb)
+	}()
+	if e := os.Rename(live, old); e == nil {
+		saved = true
+	} else if !os.IsNotExist(e) {
+		return e
+	}
+	if err = os.Rename(certs, live); err != nil {
+		return
+	}
+	swapped = true
+	if err = os.Rename(tmp, cfg); err != nil {
+		return
+	}
+	changed = true
+	if err = k.launch(ctx, s.Observe); err != nil {
+		return
+	}
+	hash := filepath.Join(stage, "hash")
+	if err = os.WriteFile(hash, []byte(v.ConfigHash), 0600); err != nil {
+		return
+	}
+	if err = os.Rename(hash, filepath.Join(k.dir, "config.hash")); err != nil {
+		return
+	}
+	k.state.ConfigHash = v.ConfigHash
+	return nil
+}
+func (s *MultiKernelSupervisor) Handle(ctx context.Context, env p.Envelope) (p.Envelope, error) {
+	if env.Type == p.KickUser {
+		var v p.KickUserPayload
+		if e := json.Unmarshal(env.Payload, &v); e != nil {
+			return p.Envelope{}, e
+		}
+		if k := s.kernels["singbox"]; k != nil {
+			if e := k.collector.KickUser(ctx, v); e != nil {
+				return p.Envelope{}, e
+			}
+		}
+		return p.NewEnvelope(p.CommandAck, env.RequestID, p.CommandAckPayload{OK: true})
+	}
+	var key p.RestartKernelPayload
+	if err := json.Unmarshal(env.Payload, &key); err != nil {
+		return p.Envelope{}, err
+	}
+	k := s.kernels[key.KernelType]
+	if k == nil {
+		return p.Envelope{}, errors.New("unknown kernel")
+	}
+	var err error
+	var ack p.CommandAckPayload
+	switch env.Type {
+	case p.PushKernelConfig:
+		var v p.PushKernelConfigPayload
+		if err = json.Unmarshal(env.Payload, &v); err == nil {
+			err = s.ApplyConfig(ctx, v)
+		}
+		ack.OK = err == nil
+		if err != nil {
+			ack.Error = err.Error()
+		}
+		return p.NewEnvelope(p.ConfigAck, env.RequestID, p.ConfigAckPayload{CommandAckPayload: ack, ConfigHash: v.ConfigHash})
+	case p.FetchLogs:
+		var v p.FetchLogsPayload
+		if err = json.Unmarshal(env.Payload, &v); err != nil {
+			return p.Envelope{}, err
+		}
+		ack.OK = true
+		return p.NewEnvelope(p.LogsAck, env.RequestID, p.LogsAckPayload{CommandAckPayload: ack, Lines: k.logs.tail(v.Lines)})
+	case p.RestartKernel:
+		k.mu.Lock()
+		k.stop()
+		err = k.launch(ctx, s.Observe)
+		k.mu.Unlock()
+	case p.InstallKernel:
+		var v p.InstallKernelPayload
+		if err = json.Unmarshal(env.Payload, &v); err == nil {
+			err = s.InstallKernel(ctx, v)
+		}
+	default:
+		err = errors.New("unsupported command")
+	}
+	ack.OK = err == nil
+	if err != nil {
+		ack.Error = err.Error()
+	}
+	if env.Type == p.InstallKernel {
+		st := s.Status()[key.KernelType]
+		st.LastError = ack.Error
+		return p.NewEnvelope(p.CommandAck, env.RequestID, p.InstallAckPayload{CommandAckPayload: ack, Runtime: st})
+	}
+	return p.NewEnvelope(p.CommandAck, env.RequestID, ack)
+}

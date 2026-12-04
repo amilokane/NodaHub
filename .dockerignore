@@ -1,0 +1,8 @@
+.git
+bin
+data
+agent-data
+**/.env*
+**/*.db*
+web/node_modules
+web/dist

@@ -1,0 +1,25 @@
+import { useState } from "react";
+import { useTranslation } from "react-i18next";
+import { type Install, useResource } from "../../api";
+import { CopyButton, ErrorState } from "../../components/common";
+import { Skeleton, Tabs } from "../../components/ui";
+export function Deployment({ id }: { id: number }) {
+  const { t } = useTranslation();
+  const q = useResource<Install>(`nodes/${id}/install`);
+  const tabs = ["systemd_cmd", "binary_cmd", "docker_compose"] as const;
+  const [tab, set] = useState<(typeof tabs)[number]>("systemd_cmd");
+  return q.error ? (
+    <ErrorState error={q.error} retry={q.refetch} />
+  ) : !q.data ? (
+    <Skeleton />
+  ) : (
+    <div className="stack">
+      <small>{t("token")}</small>
+      <code>{q.data.node_token}</code>
+      <CopyButton value={q.data.node_token} />
+      <Tabs items={tabs} value={tab} set={set} label={(k) => t(k)} />
+      <pre>{q.data[tab]}</pre>
+      <CopyButton value={q.data[tab]} />
+    </div>
+  );
+}

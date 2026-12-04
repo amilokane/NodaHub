@@ -1,0 +1,387 @@
+package model
+
+import (
+	"encoding/json"
+	"slices"
+	"time"
+)
+
+type Admin struct {
+	ID           int64     `json:"id"`
+	Username     string    `json:"username"`
+	PasswordHash string    `json:"-"`
+	CreatedAt    time.Time `json:"created_at"`
+}
+
+type LatencyTarget struct {
+	Name    string `json:"name"`
+	Host    string `json:"host"`
+	Port    int    `json:"port"`
+	Enabled bool   `json:"enabled"`
+}
+
+type NodeLatencyTargets struct {
+	Points []string `json:"points"`
+}
+
+type LatencyPointResult struct {
+	Name      string  `json:"name"`
+	OK        bool    `json:"ok"`
+	LatencyMs int64   `json:"latency_ms"`
+	LossPct   float64 `json:"loss_pct"`
+	Error     string  `json:"error,omitempty"`
+}
+
+type NodeLatency struct {
+	UpdatedAt int64                `json:"updated_at"` // Unix seconds.
+	Points    []LatencyPointResult `json:"points"`
+}
+
+type NodeUnlockConfig struct {
+	Enabled       bool     `json:"enabled"`
+	Type          string   `json:"type"`
+	Mode          string   `json:"mode"`
+	Server        string   `json:"server,omitempty"`
+	Port          int      `json:"port,omitempty"`
+	Username      string   `json:"username,omitempty"`
+	Password      string   `json:"password,omitempty"`
+	WGPrivateKey  string   `json:"wg_private_key,omitempty"`
+	WGPeerPubKey  string   `json:"wg_peer_public_key,omitempty"`
+	WGEndpoint    string   `json:"wg_endpoint,omitempty"`
+	WGLocalAddrs  []string `json:"wg_local_addrs,omitempty"`
+	WGReserved    []int    `json:"wg_reserved,omitempty"`
+	WGMTU         int      `json:"wg_mtu,omitempty"`
+	RulePresets   []string `json:"rule_presets,omitempty"`
+	CustomDomains []string `json:"custom_domains,omitempty"`
+}
+
+type NodeRouting struct {
+	BlockBT      bool              `json:"block_bt"`
+	BlockPrivate bool              `json:"block_private"`
+	Unlock       *NodeUnlockConfig `json:"unlock,omitempty"`
+}
+
+type ExternalNode struct {
+	ID         int64     `json:"id"`
+	Name       string    `json:"name"`
+	Protocol   string    `json:"protocol"`
+	Host       string    `json:"host"`
+	Port       int       `json:"port"`
+	ConfigJSON string    `json:"config_json"`
+	RawURI     string    `json:"raw_uri"`
+	Tags       []string  `json:"tags"`
+	Enabled    bool      `json:"enabled"`
+	SortOrder  int       `json:"sort_order"`
+	Remark     string    `json:"remark"`
+	CreatedAt  time.Time `json:"created_at"`
+	UpdatedAt  time.Time `json:"updated_at"`
+}
+
+type ExternalNodeConfig struct {
+	UUID             string   `json:"uuid,omitempty"`
+	Password         string   `json:"password,omitempty"`
+	Transport        string   `json:"transport,omitempty"`
+	WSPath           string   `json:"ws_path,omitempty"`
+	WSHost           string   `json:"ws_host,omitempty"`
+	GRPCServiceName  string   `json:"grpc_service_name,omitempty"`
+	XHTTPPath        string   `json:"xhttp_path,omitempty"`
+	XHTTPHost        string   `json:"xhttp_host,omitempty"`
+	XHTTPMode        string   `json:"xhttp_mode,omitempty"`
+	Security         string   `json:"security,omitempty"`
+	SNI              string   `json:"sni,omitempty"`
+	ALPN             []string `json:"alpn,omitempty"`
+	Insecure         bool     `json:"insecure,omitempty"`
+	RealityPublicKey string   `json:"reality_public_key,omitempty"`
+	RealityShortID   string   `json:"reality_short_id,omitempty"`
+	Fingerprint      string   `json:"fingerprint,omitempty"`
+	Flow             string   `json:"flow,omitempty"`
+	SSMethod         string   `json:"ss_method,omitempty"`
+	Hy2UpMbps        int      `json:"hy2_up_mbps,omitempty"`
+	Hy2DownMbps      int      `json:"hy2_down_mbps,omitempty"`
+	Hy2ObfsPass      string   `json:"hy2_obfs_pass,omitempty"`
+	TUICCongestion   string   `json:"tuic_congestion,omitempty"`
+}
+
+type Relay struct {
+	ID             int64     `json:"id"`
+	Name           string    `json:"name"`
+	Mode           string    `json:"mode"`
+	EntryInboundID int64     `json:"entry_inbound_id"`
+	ExitType       string    `json:"exit_type"`
+	ExitInboundID  *int64    `json:"exit_inbound_id"`
+	ExitExternalID *int64    `json:"exit_external_id"`
+	Tags           []string  `json:"tags"`
+	Enabled        bool      `json:"enabled"`
+	SortOrder      int       `json:"sort_order"`
+	Remark         string    `json:"remark"`
+	CreatedAt      time.Time `json:"created_at"`
+	UpdatedAt      time.Time `json:"updated_at"`
+}
+
+type Node struct {
+	Routing           *NodeRouting        `json:"routing,omitempty"`
+	LastResetMonth    string              `json:"last_reset_month,omitempty"`
+	ID                int64               `json:"id"`
+	Name              string              `json:"name"`
+	Host              string              `json:"host"`
+	Tags              []string            `json:"tags"`
+	Token             string              `json:"token"`
+	Enabled           bool                `json:"enabled"`
+	TrafficLimit      int64               `json:"traffic_limit"`
+	TrafficUsed       int64               `json:"traffic_used"`
+	UploadUsed        int64               `json:"upload_used"`
+	DownloadUsed      int64               `json:"download_used"`
+	TrafficMultiplier float64             `json:"traffic_multiplier"`
+	ResetDay          int                 `json:"reset_day"`
+	ExpireAt          *time.Time          `json:"expire_at"`
+	Remark            string              `json:"remark"`
+	OS                string              `json:"os"`
+	Arch              string              `json:"arch"`
+	AgentVersion      string              `json:"agent_version"`
+	LastSeenAt        *time.Time          `json:"last_seen_at"`
+	CreatedAt         time.Time           `json:"created_at"`
+	UpdatedAt         time.Time           `json:"updated_at"`
+	Online            bool                `json:"online"`
+	CPUPercent        float64             `json:"cpu_percent"`
+	MemUsed           uint64              `json:"mem_used"`
+	MemTotal          uint64              `json:"mem_total"`
+	DiskUsed          uint64              `json:"disk_used"`
+	DiskTotal         uint64              `json:"disk_total"`
+	LatencyTargets    *NodeLatencyTargets `json:"latency_targets"`
+	Latency           *NodeLatency        `json:"latency,omitempty"`
+	UpRate            int64               `json:"up_rate"`
+	DownRate          int64               `json:"down_rate"`
+	ActiveConnections int                 `json:"active_connections"`
+	InboundCount      int                 `json:"inbound_count"`
+	UptimeSec         int64               `json:"uptime_sec"`
+	Kernels           []NodeKernel        `json:"kernels"`
+}
+type NodeKernel struct {
+	KernelType string `json:"kernel_type"`
+	Enabled    bool   `json:"enabled"`
+	Installed  bool   `json:"installed"`
+	Running    bool   `json:"running"`
+	Version    string `json:"version"`
+	ConfigHash string `json:"config_hash"`
+	Status     string `json:"status"`
+	LastError  string `json:"last_error"`
+}
+type Inbound struct {
+	ID         int64     `json:"id"`
+	NodeID     int64     `json:"node_id"`
+	KernelType string    `json:"kernel_type"`
+	Name       string    `json:"name"`
+	Protocol   string    `json:"protocol"`
+	Listen     string    `json:"listen"`
+	Port       int       `json:"port"`
+	ShareHost  string    `json:"share_host"`
+	SharePort  int       `json:"share_port"`
+	CertID     *int64    `json:"cert_id"`
+	ConfigJSON string    `json:"config_json"`
+	Enabled    bool      `json:"enabled"`
+	SortOrder  int       `json:"sort_order"`
+	CreatedAt  time.Time `json:"created_at"`
+	UpdatedAt  time.Time `json:"updated_at"`
+}
+type Certificate struct {
+	ID            int64     `json:"id"`
+	Name          string    `json:"name"`
+	Domain        string    `json:"domain"`
+	SANDomains    []string  `json:"san_domains"`
+	Provider      string    `json:"provider"`
+	ACMEChallenge string    `json:"acme_challenge"`
+	ACMEEmail     string    `json:"-"`
+	InUseCount    int       `json:"in_use_count"`
+	DNSConfigJSON string    `json:"-"`
+	CertPEM       string    `json:"-"`
+	KeyPEM        string    `json:"-"`
+	NotAfter      int64     `json:"not_after"`
+	AutoRenew     bool      `json:"auto_renew"`
+	LastError     string    `json:"last_error"`
+	CreatedAt     time.Time `json:"created_at"`
+	UpdatedAt     time.Time `json:"updated_at"`
+}
+type User struct {
+	PullCount24h int          `json:"pull_count_24h"`
+	UniqueIPs24h int          `json:"unique_ips_24h"`
+	ID           int64        `json:"id"`
+	Username     string       `json:"username"`
+	SubToken     string       `json:"sub_token"`
+	UUID         string       `json:"uuid"`
+	Password     string       `json:"password"`
+	Enabled      bool         `json:"enabled"`
+	TrafficLimit int64        `json:"traffic_limit"`
+	TrafficUsed  int64        `json:"traffic_used"`
+	UploadUsed   int64        `json:"upload_used"`
+	DownloadUsed int64        `json:"download_used"`
+	ResetDay     int          `json:"reset_day"`
+	LastResetAt  *time.Time   `json:"last_reset_at"`
+	ExpireAt     int64        `json:"expire_at"`
+	Policy       AccessPolicy `json:"policy"`
+	Remark       string       `json:"remark"`
+	CreatedAt    time.Time    `json:"created_at"`
+	UpdatedAt    time.Time    `json:"updated_at"`
+}
+type SubPullLog struct {
+	ID            int64  `json:"id"`
+	UserID        int64  `json:"user_id"`
+	ClientIP      string `json:"client_ip"`
+	UserAgent     string `json:"user_agent"`
+	Format        string `json:"format"`
+	EndpointCount int    `json:"endpoint_count"`
+	PulledAt      int64  `json:"pulled_at"`
+}
+
+type AccessPolicy struct {
+	Mode       string   `json:"mode"`
+	Protocols  []string `json:"protocols"`
+	NodeIDs    []int64  `json:"node_ids"`
+	InboundIDs []int64  `json:"inbound_ids"`
+	Tags       []string `json:"tags"`
+}
+type TrafficHourly struct {
+	BucketHour int64 `json:"bucket_hour"`
+	NodeID     int64 `json:"node_id"`
+	UserID     int64 `json:"user_id"`
+	InboundID  int64 `json:"inbound_id"`
+	Upload     int64 `json:"upload"`
+	Download   int64 `json:"download"`
+}
+type SubTemplate struct {
+	ID        int64     `json:"id"`
+	Name      string    `json:"name"`
+	Format    string    `json:"format"`
+	Content   string    `json:"content"`
+	IsDefault bool      `json:"is_default"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
+}
+type DashboardSummary struct {
+	NodesTotal        int    `json:"nodes_total"`
+	NodesOnline       int    `json:"nodes_online"`
+	NodesExpiring     int    `json:"nodes_expiring"`
+	InboundsTotal     int    `json:"inbounds_total"`
+	InboundsEnabled   int    `json:"inbounds_enabled"`
+	UsersTotal        int    `json:"users_total"`
+	UsersActive       int    `json:"users_active"`
+	UsersExpiring     int    `json:"users_expiring"`
+	CertsTotal        int    `json:"certs_total"`
+	CertsExpiring     int    `json:"certs_expiring"`
+	TotalUpload       int64  `json:"total_upload"`
+	TotalDownload     int64  `json:"total_download"`
+	TotalUpRate       int64  `json:"total_up_rate"`
+	TotalDownRate     int64  `json:"total_down_rate"`
+	ActiveConnections int    `json:"active_connections"`
+	Nodes             []Node `json:"nodes"`
+	TopUsers          []User `json:"top_users"`
+}
+type InstallInfo struct {
+	HubURL        string `json:"hub_url"`
+	NodeToken     string `json:"node_token"`
+	BinaryCmd     string `json:"binary_cmd"`
+	SystemdCmd    string `json:"systemd_cmd"`
+	DockerCompose string `json:"docker_compose"`
+}
+type SystemSettings struct {
+	Telegram             TelegramConfig  `json:"telegram"`
+	HubPublicURL         string          `json:"hub_public_url"`
+	SubPath              string          `json:"sub_path"`
+	GitHubProxy          string          `json:"github_proxy"`
+	DefaultTheme         string          `json:"default_theme"`
+	TrafficRetentionDays int             `json:"traffic_retention_days"`
+	LatencyTargets       []LatencyTarget `json:"latency_targets"`
+	Version              string          `json:"version"`
+}
+
+func (s SystemSettings) MarshalJSON() ([]byte, error) {
+	type plain SystemSettings
+	if s.LatencyTargets == nil {
+		s.LatencyTargets = []LatencyTarget{}
+	}
+	return json.Marshal(plain(s))
+}
+
+func (n ExternalNode) MarshalJSON() ([]byte, error) {
+	type plain ExternalNode
+	if n.Tags == nil {
+		n.Tags = []string{}
+	}
+	return json.Marshal(plain(n))
+}
+
+func (r Relay) MarshalJSON() ([]byte, error) {
+	type plain Relay
+	if r.Tags == nil {
+		r.Tags = []string{}
+	}
+	return json.Marshal(plain(r))
+}
+
+func (n Node) MarshalJSON() ([]byte, error) {
+	type plain Node
+	if n.Tags == nil {
+		n.Tags = []string{}
+	}
+	if n.Kernels == nil {
+		n.Kernels = []NodeKernel{}
+	}
+	if n.LatencyTargets != nil && n.LatencyTargets.Points == nil {
+		n.LatencyTargets = &NodeLatencyTargets{Points: []string{}}
+	}
+	return json.Marshal(plain(n))
+}
+func (p AccessPolicy) MarshalJSON() ([]byte, error) {
+	type plain AccessPolicy
+	if p.Mode == "" {
+		p.Mode = "all"
+	}
+	if p.NodeIDs == nil {
+		p.NodeIDs = []int64{}
+	}
+	if p.InboundIDs == nil {
+		p.InboundIDs = []int64{}
+	}
+	if p.Tags == nil {
+		p.Tags = []string{}
+	}
+	if p.Protocols == nil {
+		p.Protocols = []string{}
+	}
+	return json.Marshal(plain(p))
+}
+func PolicyAllows(p AccessPolicy, n Node, i Inbound) bool {
+	if p.Mode == "" || p.Mode == "all" {
+		return true
+	}
+	if p.Mode != "filtered" || len(p.NodeIDs)+len(p.Tags)+len(p.InboundIDs)+len(p.Protocols) == 0 {
+		return false
+	}
+	node := len(p.NodeIDs)+len(p.Tags) == 0 || slices.Contains(p.NodeIDs, n.ID) || slices.ContainsFunc(n.Tags, func(t string) bool { return slices.Contains(p.Tags, t) })
+	return node && (len(p.InboundIDs) == 0 || slices.Contains(p.InboundIDs, i.ID)) && (len(p.Protocols) == 0 || slices.Contains(p.Protocols, i.Protocol))
+}
+func (u User) Status(now int64) string {
+	switch {
+	case !u.Enabled:
+		return "disabled"
+	case u.ExpireAt != 0 && u.ExpireAt <= now:
+		return "expired"
+	case u.TrafficLimit != 0 && u.TrafficUsed >= u.TrafficLimit:
+		return "exhausted"
+	}
+	return "active"
+}
+
+// A supplied policy replaces the whole filter; omitted fields must not inherit
+// stale grants from a previous policy during PUT.
+func (p *AccessPolicy) UnmarshalJSON(b []byte) error {
+	type plain AccessPolicy
+	var v plain
+	if e := json.Unmarshal(b, &v); e != nil {
+		return e
+	}
+	*p = AccessPolicy(v)
+	if p.Mode == "" {
+		p.Mode = "all"
+	}
+	return nil
+}

@@ -1,0 +1,148 @@
+.hostDetail {
+  display: grid;
+  gap: 22px;
+  min-width: 0;
+}
+
+.hostDetailBack {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  justify-self: start;
+  color: var(--muted-foreground);
+  font-size: 13px;
+}
+
+.hostDetailBack:hover {
+  color: var(--foreground);
+}
+
+.hostDetailSummary {
+  padding: 0;
+  overflow: hidden;
+}
+
+.hostDetailHeader {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 16px 18px;
+}
+
+.hostDetailIdentity {
+  display: grid;
+  min-width: 0;
+  gap: 5px;
+  overflow-wrap: anywhere;
+}
+
+.hostDetailIdentity h1 {
+  margin: 0;
+}
+
+.hostDetailFacts {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.65fr) repeat(
+      2,
+      minmax(0, 1fr)
+    );
+  border-top: 1px solid var(--border);
+}
+
+.hostDetailFacts > div {
+  display: grid;
+  align-content: start;
+  gap: 8px;
+  min-width: 0;
+  padding: 14px 18px;
+}
+
+.hostDetailFacts > div + div {
+  border-inline-start: 1px solid var(--border);
+}
+
+.hostDetailFacts dt {
+  color: var(--muted-foreground);
+  font-size: 12px;
+}
+.hostDetailBytes {
+  display: block;
+  margin-top: 5px;
+  font-variant-numeric: tabular-nums;
+}
+.hostDetailLatency {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 11px 18px;
+  border-top: 1px solid var(--border);
+}
+.hostDetailLatency h2 {
+  font-size: 13px;
+}
+
+.hostDetailSection {
+  display: grid;
+  gap: 10px;
+}
+
+.hostDetailKernels {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.hostDetailKernels > .card {
+  align-content: start;
+  font-size: 13px;
+}
+
+.hostDetailKernels .row.wrap > .btn {
+  min-height: 30px;
+  padding: 4px 9px;
+  font-size: 12px;
+}
+
+.hostDetailInbounds {
+  min-width: 0;
+}
+
+.hostDetailInbounds .sectionHead {
+  margin-top: 0;
+}
+
+@media (max-width: 1100px) {
+  .hostDetailFacts {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .hostDetailFacts > div:nth-child(odd) {
+    border-inline-start: 0;
+  }
+  .hostDetailFacts > div:nth-child(n + 3) {
+    border-top: 1px solid var(--border);
+  }
+}
+
+@media (max-width: 680px) {
+  .hostDetailKernels {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .hostDetailFacts > div,
+  .hostDetailHeader {
+    padding: 12px;
+  }
+}
+
+@media (max-width: 420px) {
+  .hostDetailFacts {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .hostDetailFacts > div + div {
+    border-inline-start: 0;
+    border-top: 1px solid var(--border);
+  }
+}

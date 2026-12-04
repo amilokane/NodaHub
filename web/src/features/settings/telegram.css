@@ -1,0 +1,128 @@
+.settingsStack.telegramForm {
+  min-width: 0;
+  margin: 0;
+}
+.settingsRow.telegramToggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.telegramToken,
+.telegramNumber {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  gap: 6px;
+}
+.telegramToken input,
+.telegramNumber input {
+  flex: 1;
+  min-width: 0;
+  width: 100%;
+}
+.telegramToken .btn {
+  flex: none;
+  padding-inline: 9px;
+}
+.telegramThresholds {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 14px;
+  padding-top: 16px;
+  border-top: 1px solid var(--border);
+}
+.telegramThresholds label {
+  min-width: 0;
+  align-content: end;
+}
+.telegramNumber {
+  position: relative;
+}
+.telegramNumber input {
+  padding-inline-end: 35px;
+  appearance: textfield;
+  font-variant-numeric: tabular-nums;
+}
+.telegramNumber input::-webkit-inner-spin-button {
+  appearance: none;
+}
+.telegramNumber > span {
+  position: absolute;
+  inset-inline-end: 10px;
+  pointer-events: none;
+  color: var(--muted-foreground);
+  font-size: 11px;
+}
+.settingsCardHeader.telegramLogHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.telegramLogScroll {
+  max-height: 32rem;
+  overflow: auto;
+}
+.telegramLogTable {
+  width: 100%;
+  min-width: 610px;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+.telegramLogTable :is(th, td) {
+  padding: 9px 7px;
+  text-align: start;
+  vertical-align: top;
+}
+.telegramLogTable th {
+  position: sticky;
+  top: 0;
+  background: var(--muted);
+  color: var(--muted-foreground);
+  font-weight: 550;
+}
+.telegramLogTable td {
+  border-top: 1px solid var(--border);
+  overflow-wrap: anywhere;
+}
+.telegramLogTable td:last-child {
+  width: 40%;
+  color: var(--muted-foreground);
+}
+.telegramLogTable td:last-child strong {
+  color: var(--foreground);
+  font-weight: 550;
+}
+.telegramLogTable :is(time, .badge) {
+  white-space: nowrap;
+}
+.telegramLogTable time {
+  font-variant-numeric: tabular-nums;
+}
+.telegramSent {
+  color: color-mix(in oklch, var(--success) 64%, var(--foreground));
+  background: color-mix(in oklch, var(--success) 10%, var(--card));
+}
+.telegramFailed,
+.telegramLogError {
+  color: color-mix(in oklch, var(--destructive) 80%, var(--foreground));
+}
+.telegramFailed {
+  background: color-mix(in oklch, var(--destructive) 10%, var(--card));
+}
+.telegramLogEmpty {
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+  padding: 24px 12px;
+  color: var(--muted-foreground);
+}
+.telegramLogEmpty p {
+  margin: 0;
+}
+@media (max-width: 720px) {
+  .telegramThresholds {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}

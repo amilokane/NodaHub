@@ -1,0 +1,143 @@
+.card.hostRouting {
+  padding: 0;
+}
+.hostRouting form {
+  gap: 0;
+  margin: 0;
+}
+.routingGroup,
+.hostRouting footer {
+  min-width: 0;
+  padding: 14px 18px;
+}
+.routingGroup legend {
+  float: left;
+  width: 100%;
+  margin-bottom: 5px;
+  font-size: 13px;
+  font-weight: 650;
+}
+.routingToggle {
+  clear: both;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding-block: 6px;
+}
+.routingToggle .switch {
+  flex: none;
+}
+.routingUnlock,
+.hostRouting footer {
+  border-top: 1px solid var(--border);
+}
+.routingUnlock > .routingToggle {
+  font-weight: 650;
+}
+.routingEditor,
+.routingFields,
+.routingField,
+.routingPasteBody {
+  display: grid;
+  min-width: 0;
+}
+.routingEditor {
+  gap: 16px;
+  padding: 12px 0 4px;
+}
+.routingField {
+  align-content: start;
+  gap: 5px;
+}
+.routingField > .segmented {
+  justify-self: start;
+  max-width: 100%;
+  flex-wrap: wrap;
+}
+.routingLabel {
+  font-size: 13px;
+  font-weight: 540;
+}
+.routingFields {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px 16px;
+}
+.hostRouting textarea {
+  width: 100%;
+  min-width: 0;
+  padding: 7px 11px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--card);
+  color: var(--foreground);
+  resize: vertical;
+  font: 13px / 1.55 var(--font-mono);
+}
+.hostRouting [aria-invalid="true"] {
+  border-color: var(--foreground);
+}
+.hostRouting [role="alert"] {
+  color: var(--foreground);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.routingSecret {
+  display: flex;
+  gap: 6px;
+}
+.routingSecret input {
+  flex: 1;
+}
+.routingPaste {
+  border: 1px solid var(--border);
+  border-radius: 7px;
+}
+.routingPaste summary {
+  border: 0;
+  font-size: 13px;
+  font-weight: 550;
+  list-style: none;
+  background: var(--muted);
+}
+.routingPaste summary::-webkit-details-marker {
+  display: none;
+}
+.routingPaste[open] summary svg {
+  transform: rotate(90deg);
+}
+.routingPasteBody {
+  gap: 8px;
+  padding: 10px;
+}
+.routingPasteBody button {
+  justify-self: start;
+}
+.routingPresets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 18px;
+  min-width: 0;
+}
+.routingPresets label {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+.routingPresets input {
+  min-height: 0;
+}
+.hostRouting footer {
+  display: flex;
+  justify-content: flex-end;
+  padding-block: 11px;
+}
+@media (max-width: 680px) {
+  .routingFields {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .routingGroup,
+  .hostRouting footer {
+    padding-inline: 12px;
+  }
+}

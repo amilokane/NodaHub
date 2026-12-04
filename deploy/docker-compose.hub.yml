@@ -1,0 +1,15 @@
+name: nodahub-hub
+services:
+  hub:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.hub
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8080:8080"
+    environment:
+      NODAHUB_ADMIN_PASS: ${NODAHUB_ADMIN_PASS:?set initial admin password}
+    volumes:
+      - hub-data:/data
+volumes:
+  hub-data:

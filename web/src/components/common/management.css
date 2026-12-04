@@ -1,0 +1,230 @@
+.nodeTabs {
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+}
+.nodeTabs::-webkit-scrollbar {
+  display: none;
+}
+.hostTabs.nodeTabs a {
+  flex: none;
+  margin-bottom: 0;
+  white-space: nowrap;
+}
+.nodeTabs a:focus-visible {
+  outline-offset: -3px;
+}
+.managementToolbar,
+.toolbarGroup,
+.compactActions,
+.segmented,
+.hostPills,
+.inboundIdentity,
+.inboundIdentity button {
+  display: flex;
+  align-items: center;
+}
+.managementToolbar,
+.toolbarGroup,
+.hostPills {
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.managementToolbar {
+  justify-content: space-between;
+  margin: 0 0 14px;
+}
+.managementSearch {
+  flex: 1 1 200px;
+  max-width: 330px;
+  position: relative;
+}
+.managementSearch svg {
+  position: absolute;
+  top: 50%;
+  left: 11px;
+  transform: translateY(-50%);
+  color: var(--muted-foreground);
+  pointer-events: none;
+}
+.managementSearch input {
+  width: 100%;
+  padding-left: 34px;
+}
+.managementToolbar input,
+.managementToolbar select {
+  font-size: 13px;
+}
+.segmented {
+  min-width: 0;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 8px;
+  background: var(--muted);
+}
+.segmented button,
+.hostPills button {
+  display: inline-flex;
+  gap: 5px;
+  align-items: center;
+  justify-content: center;
+  white-space: nowrap;
+  font-size: 12px;
+  font-weight: 550;
+}
+.segmented button {
+  min-height: 28px;
+  border-radius: 5px;
+  padding: 4px 8px;
+  color: var(--muted-foreground);
+}
+.segmented button[aria-pressed="true"] {
+  color: var(--foreground);
+  background: var(--card);
+  box-shadow: 0 1px 3px color-mix(in oklch, var(--foreground) 12%, transparent);
+}
+.managementGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr));
+  max-width: 1320px;
+  align-items: start;
+  gap: 12px;
+}
+.managementTableWrap {
+  max-width: 100%;
+  min-width: 0;
+  overflow-x: auto;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--card);
+}
+.managementTable {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: left;
+  font-size: 13px;
+}
+.managementTable th {
+  font-size: 11px;
+  font-weight: 560;
+  color: var(--muted-foreground);
+  background: color-mix(in oklch, var(--muted) 65%, var(--card));
+  white-space: nowrap;
+}
+.managementTable th,
+.managementTable td {
+  padding: 9px 12px;
+}
+.managementTable tbody tr {
+  border-top: 1px solid var(--border);
+}
+.managementTable tbody tr:hover {
+  background: color-mix(in oklch, var(--muted) 45%, var(--card));
+}
+.statusDot {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--muted-foreground);
+}
+.statusDot.isOnline {
+  background: var(--success);
+}
+.compactActions {
+  gap: 4px;
+}
+.compactActions .btn {
+  min-height: 28px;
+  gap: 5px;
+  padding: 3px 8px;
+  font-size: 12px;
+  white-space: nowrap;
+}
+.hostPills {
+  margin-bottom: 16px;
+}
+.hostPills button {
+  max-width: 100%;
+  border-radius: 99px;
+  border: 1px solid var(--border);
+  padding: 4px 10px;
+  color: var(--muted-foreground);
+}
+.hostPills button span:first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.hostPills button:hover {
+  background: var(--muted);
+}
+.hostPills button[aria-pressed="true"] {
+  background: var(--primary);
+  color: var(--primary-foreground);
+  border-color: var(--primary);
+}
+.hostPills .pillCount {
+  opacity: 0.76;
+  font-variant-numeric: tabular-nums;
+}
+.inboundCard {
+  display: grid;
+  gap: 10px;
+  padding: 14px;
+}
+.inboundIdentity {
+  min-width: 0;
+  gap: 7px;
+}
+.inboundIdentity button {
+  min-width: 0;
+  text-align: left;
+  font-weight: 630;
+}
+.inboundIdentity button span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.inboundIdentity button:hover {
+  text-decoration: underline;
+}
+.inboundIdentity .badge {
+  margin-left: auto;
+  white-space: nowrap;
+  flex: none;
+}
+.fingerprint {
+  overflow-wrap: anywhere;
+  color: var(--muted-foreground);
+  font: 12px / 1.5 var(--font-mono);
+}
+.inboundCard .fingerprint {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.inboundActions .switch {
+  margin-left: auto;
+}
+.inboundTable {
+  min-width: 640px;
+}
+.inboundTable .inboundIdentity {
+  max-width: 280px;
+}
+.inboundTable .inboundActions {
+  justify-content: flex-end;
+}
+.inboundTable .switch {
+  margin-left: 6px;
+}
+.inboundShare input {
+  font: 12px / 1.5 var(--font-mono);
+}
+@media (max-width: 760px) {
+  .managementSearch {
+    max-width: none;
+  }
+}

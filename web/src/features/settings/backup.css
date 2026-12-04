@@ -1,0 +1,128 @@
+.backupPicker {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  margin-block: 18px;
+  padding: 22px 16px;
+  border: 1px dashed var(--border);
+  border-radius: 8px;
+  background: var(--background);
+  cursor: pointer;
+}
+.backupPicker:hover,
+.backupPicker:focus-within {
+  border-color: var(--ring);
+  background: var(--muted);
+}
+.backupPicker:has(:focus-visible) {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+.backupPicker svg,
+.backupNotice svg {
+  color: var(--muted-foreground);
+  flex: none;
+}
+.backupPicker > span {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.backupPicker input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  cursor: pointer;
+}
+.backupError {
+  margin-bottom: 15px;
+  font-size: 13px;
+  color: var(--destructive);
+}
+.backupDetails {
+  display: grid;
+  gap: 15px;
+  margin-bottom: 18px;
+}
+.backupPreview {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 1px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--border);
+}
+.backupPreview > div {
+  display: grid;
+  align-content: start;
+  gap: 3px;
+  padding: 11px 14px;
+  background: var(--card);
+}
+.backupPreview dt {
+  color: var(--muted-foreground);
+  font-size: 12px;
+}
+.backupPreview dd {
+  overflow-wrap: anywhere;
+  font-size: 14px;
+  font-weight: 550;
+}
+.backupNotice,
+.backupConfirm {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  font-size: 13px;
+}
+.backupNotice {
+  padding: 12px;
+  border-radius: 7px;
+  background: var(--muted);
+  color: var(--foreground);
+}
+.backupNotice svg,
+.backupConfirm input {
+  margin-top: 2px;
+}
+.backupConfirm {
+  cursor: pointer;
+}
+.backupConfirm input {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  min-height: 0;
+}
+.btn.backupRestore {
+  border-color: transparent;
+  background: color-mix(in oklch, var(--destructive) 92%, black);
+  color: white;
+}
+.btn.backupRestore:not(:disabled):hover {
+  background: color-mix(in oklch, var(--destructive) 83%, black);
+}
+.dark .btn.backupRestore {
+  color: var(--background);
+  background: var(--destructive);
+}
+.dark .btn.backupRestore:not(:disabled):hover {
+  background: color-mix(in oklch, var(--destructive) 90%, white);
+}
+.btn.backupRestore:disabled {
+  cursor: default;
+}
+@media (max-width: 540px) {
+  .backupPreview {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .backupPreview > div:first-child {
+    grid-column: 1 / -1;
+  }
+}

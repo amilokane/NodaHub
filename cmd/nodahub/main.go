@@ -1,0 +1,87 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"github.com/nodahub/nodahub/internal/agent"
+	"github.com/nodahub/nodahub/internal/config"
+	"github.com/nodahub/nodahub/internal/db"
+	"github.com/nodahub/nodahub/internal/hub"
+	"github.com/nodahub/nodahub/internal/version"
+	"github.com/nodahub/nodahub/web"
+	"log"
+	"net"
+	"net/http"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"strconv"
+	"syscall"
+	"time"
+)
+
+func main() {
+	if e := run(); e != nil {
+		log.Fatal(e)
+	}
+}
+func run() error {
+	if len(os.Args) < 2 {
+		return errors.New("usage: nodahub hub|agent|version")
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	args := os.Args[2:]
+	switch os.Args[1] {
+	case "version":
+		fmt.Printf("%s commit=%s built=%s\n", version.Version, version.Commit, version.BuildTime)
+		return nil
+	case "agent":
+		cfg, e := config.LoadAgent(args)
+		if e != nil {
+			return e
+		}
+		sup := agent.NewMultiKernelSupervisor(cfg.DataDir)
+		defer sup.Close()
+		return (&agent.Client{Config: cfg, Supervisor: sup, Handler: sup.Handle, RuntimeStatus: sup.Status}).Run(ctx)
+	case "hub":
+		cfg, e := config.LoadHub(args)
+		if e != nil {
+			return e
+		}
+		if e = os.MkdirAll(cfg.DataDir, 0700); e != nil {
+			return e
+		}
+		s, e := db.Open(filepath.Join(cfg.DataDir, "nodahub.db"))
+		if e != nil {
+			return e
+		}
+		defer s.Close()
+		if _, e = hub.BootstrapAdmin(cfg, s); e != nil {
+			return e
+		}
+		files, e := web.DistFS()
+		if e != nil {
+			return e
+		}
+		h := hub.NewServer(cfg, s, files)
+		stopScheduler := h.StartScheduler(ctx)
+		defer stopScheduler()
+		srv := http.Server{Addr: net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.Port)), Handler: h, ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 30 * time.Second, IdleTimeout: 90 * time.Second}
+		done := make(chan error, 1)
+		go func() { done <- srv.ListenAndServe() }()
+		select {
+		case e := <-done:
+			return e
+		case <-ctx.Done():
+		}
+		shutdown, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		e = srv.Shutdown(shutdown)
+		h.WS.Close()
+		return e
+	default:
+		return errors.New("unknown subcommand")
+	}
+}

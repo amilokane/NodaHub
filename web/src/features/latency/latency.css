@@ -1,0 +1,237 @@
+.latencyTrigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  max-width: 100%;
+  min-height: 24px;
+  border-radius: 5px;
+  padding: 2px 4px;
+  font-size: 11px;
+  color: var(--muted-foreground);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.latencyTrigger:hover,
+.latencyTrigger[aria-expanded="true"] {
+  background: var(--muted);
+  color: var(--foreground);
+}
+.latencyName {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.latencyTrigger b,
+.latencyResults b {
+  flex: none;
+  font-weight: 600;
+}
+[data-latency="0"] {
+  color: var(--success);
+}
+[data-latency="1"] {
+  color: var(--warning);
+}
+[data-latency="2"],
+[data-latency="3"] {
+  color: var(--destructive);
+}
+.latencyMore {
+  flex: none;
+  border-left: 1px solid var(--border);
+  padding-left: 5px;
+}
+.latencyPanel {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  width: min(345px, calc(100vw - 16px));
+  max-height: calc(100dvh - 16px);
+  overflow: auto;
+  padding: 13px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--popover);
+  color: var(--popover-foreground);
+  box-shadow: 0 5px 22px color-mix(in oklch, var(--foreground) 12%, transparent);
+  font-size: 13px;
+  text-align: start;
+  white-space: normal;
+}
+.latencyPanel header {
+  display: grid;
+  gap: 2px;
+}
+.latencyPanel small {
+  font-size: 11px;
+  color: var(--muted-foreground);
+}
+.latencyResults,
+.latencyChoices {
+  overflow-y: auto;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.latencyResults {
+  max-height: min(32dvh, 260px);
+  margin-block: 9px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.latencyResults li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: baseline;
+  gap: 8px;
+  padding: 6px 0;
+  border-top: 1px solid var(--border);
+}
+.latencyResults li > span,
+.latencyHostName {
+  overflow-wrap: anywhere;
+}
+.latencyNoResult {
+  grid-column: 2 / -1;
+}
+.latencyEmpty {
+  margin: 10px 0;
+  color: var(--muted-foreground);
+  font-size: 12px;
+}
+.latencyEmpty a,
+.latencySettingsLink {
+  color: var(--foreground);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.latencySettingsLink {
+  display: inline-block;
+  margin-bottom: 8px;
+  font-size: 12px;
+}
+.latencyPanel footer,
+.latencyFooter {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  border-top: 1px solid var(--border);
+  padding-top: 9px;
+}
+.latencyPanel footer .btn {
+  flex: 1 1 auto;
+  min-height: 28px;
+  gap: 5px;
+  padding: 4px 7px;
+  font-size: 11px;
+}
+.latencyDialogBody,
+.latencyTrend {
+  display: grid;
+  gap: 14px;
+}
+.latencyHostName {
+  font-size: 13px;
+  font-weight: 550;
+}
+.latencyMode {
+  justify-self: start;
+}
+.latencySelection,
+.latencySelection > div,
+.latencyTrend header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+}
+.latencySelection {
+  color: var(--muted-foreground);
+  font-size: 12px;
+}
+.latencySelection button {
+  color: var(--foreground);
+  padding-block: 2px;
+}
+.latencySelection button:hover {
+  text-decoration: underline;
+}
+.latencyChoices {
+  max-height: min(40dvh, 340px);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+.latencyChoices li {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  padding: 9px 11px;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.latencyChoices li + li {
+  border-top: 1px solid var(--border);
+}
+.latencyChoices label {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--foreground);
+  cursor: pointer;
+}
+.latencyChoices input[type="checkbox"] {
+  width: 15px;
+  height: 15px;
+  min-height: 0;
+  padding: 0;
+  accent-color: var(--primary);
+}
+.latencyChoices code {
+  margin-inline-start: auto;
+  color: var(--muted-foreground);
+  font: 11px var(--font-mono);
+  overflow-wrap: anywhere;
+}
+.latencyFooter {
+  justify-content: flex-end;
+}
+dialog:has(.latencyTrend) {
+  width: min(760px, 94vw);
+}
+.latencyTrendEmpty {
+  display: grid;
+  min-height: 180px;
+  place-items: center;
+  color: var(--muted-foreground);
+}
+.latencyPlot {
+  width: 100%;
+  min-width: 0;
+  height: clamp(220px, 48dvh, 360px);
+}
+.latencyPlot .dashTip {
+  max-height: 190px;
+  overflow-y: auto;
+}
+.latencyPlot .recharts-tooltip-wrapper {
+  pointer-events: auto;
+}
+.latencyPlot .dashTip dt {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.latencyPlot .dashTip dd {
+  text-align: end;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .latencySpin {
+    animation: latencyRotation 1s linear infinite;
+  }
+}
+@keyframes latencyRotation {
+  to {
+    transform: rotate(360deg);
+  }
+}

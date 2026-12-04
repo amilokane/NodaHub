@@ -1,0 +1,498 @@
+package hub
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"github.com/go-chi/chi/v5"
+	"github.com/google/uuid"
+	"github.com/nodahub/nodahub/internal/crypto"
+	"github.com/nodahub/nodahub/internal/kernel"
+	"github.com/nodahub/nodahub/internal/model"
+	p "github.com/nodahub/nodahub/internal/protocol"
+	"github.com/nodahub/nodahub/internal/sub"
+	"net"
+	"net/http"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+)
+
+func (s *Server) kernelRoutes(a chi.Router) {
+	a.Get("/api/kernels", func(w http.ResponseWriter, r *http.Request) { reply(w, 200, kernel.Default.Capabilities()) })
+	a.Post("/api/crypto/uuid", func(w http.ResponseWriter, r *http.Request) {
+		reply(w, 200, map[string]string{"uuid": uuid.NewString()})
+	})
+	a.Post("/api/crypto/reality-keypair", func(w http.ResponseWriter, r *http.Request) {
+		priv, pub, e := crypto.RealityKeyPair()
+		result(w, map[string]string{"private_key": priv, "public_key": pub, "short_id": crypto.RandomHex(8)}, e)
+	})
+	a.Post("/api/crypto/ss2022-key", func(w http.ResponseWriter, r *http.Request) {
+		var v struct{ Method string }
+		if r.ContentLength != 0 && !body(w, r, &v) {
+			return
+		}
+		size := 32
+		switch v.Method {
+		case "2022-blake3-aes-128-gcm":
+			size = 16
+		case "aes-256-gcm", "chacha20-ietf-poly1305", "", "2022-blake3-aes-256-gcm", "2022-blake3-chacha20-poly1305":
+		default:
+			fail(w, 400, "unknown method")
+			return
+		}
+		k, e := crypto.SS2022PSK(size)
+		result(w, map[string]string{"key": k}, e)
+	})
+	a.Get("/api/inbounds", s.listInbounds)
+	a.Get("/api/inbounds/{id}/uri", s.inboundURI)
+	a.Get("/api/nodes/{id}/inbounds", s.inbounds)
+	a.Post("/api/nodes/{id}/inbounds", s.inbounds)
+	a.Put("/api/inbounds/{id}", s.inbounds)
+	a.Delete("/api/inbounds/{id}", s.inbounds)
+	for _, action := range []string{"preview", "sync", "install", "restart", "logs"} {
+		method := "POST"
+		if action == "preview" || action == "logs" {
+			method = "GET"
+		}
+		a.MethodFunc(method, "/api/nodes/{id}/kernels/{kernel}/"+action, s.kernelAction)
+	}
+}
+
+func (s *Server) inboundURI(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(chi.URLParam(r, "id"), 10, 64)
+	if err != nil || id <= 0 {
+		fail(w, 400, "invalid inbound id")
+		return
+	}
+	in, err := s.store.GetInbound(id)
+	if err != nil {
+		result(w, nil, err)
+		return
+	}
+	node, err := s.store.GetNode(in.NodeID)
+	if err != nil {
+		result(w, nil, err)
+		return
+	}
+	// An administrator can prepare a URI before enabling the inbound.
+	in.Enabled = true
+	ep, available, err := s.shareEndpoint(node, in)
+	if err != nil {
+		result(w, nil, err)
+		return
+	}
+	if !available {
+		fail(w, 400, "no sharing credentials: configure inbound credentials or grant access to an active user")
+		return
+	}
+	reply(w, 200, map[string]any{"id": id, "name": in.Name, "protocol": in.Protocol, "kernel_type": in.KernelType, "uri": ep.URI()})
+}
+
+func (s *Server) shareEndpoint(node model.Node, in model.Inbound) (sub.Endpoint, bool, error) {
+	adapter, found := kernel.Default.Get(in.KernelType)
+	if !found {
+		return sub.Endpoint{}, false, errors.New("unknown kernel")
+	}
+	// Match spec.Credentials runtime priority: when active authorized users
+	// exist for this inbound, the kernel serves those users; otherwise it falls
+	// back to the inbound's own default credentials.
+	ctx := kernel.ExportContext{Node: node, Inbounds: []model.Inbound{in}}
+	users, err := s.store.AuthorizedUsers(node, ctx.Inbounds)
+	if err != nil {
+		return sub.Endpoint{}, false, err
+	}
+	if len(users[in.ID]) > 0 {
+		users[in.ID] = users[in.ID][:1]
+		ctx.Users = users
+	}
+	endpoints, err := adapter.ExportEndpoints(ctx)
+	if err != nil {
+		return sub.Endpoint{}, false, err
+	}
+	if len(endpoints) == 0 || !hasShareCredentials(endpoints[0]) {
+		return sub.Endpoint{}, false, nil
+	}
+	return sub.Endpoint{ProxyEndpoint: endpoints[0], Node: node, KernelType: in.KernelType, Source: "managed"}, true, nil
+}
+
+func hasShareCredentials(ep kernel.ProxyEndpoint) bool {
+	switch ep.Protocol {
+	case "vless", "vmess":
+		return ep.UUID != ""
+	case "tuic":
+		return ep.UUID != "" && ep.Password != ""
+	default:
+		return ep.Password != ""
+	}
+}
+
+func (s *Server) listInbounds(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	kind, proto := q.Get("kernel_type"), q.Get("protocol")
+	if kind != "" && kind != "singbox" && kind != "xray" {
+		fail(w, 400, "invalid kernel_type")
+		return
+	}
+	var rows []model.Inbound
+	var err error
+	if q.Has("node_id") {
+		id, e := strconv.ParseInt(q.Get("node_id"), 10, 64)
+		if e != nil {
+			fail(w, 400, "invalid node_id")
+			return
+		}
+		rows, err = s.store.ListInboundsByNode(id)
+	} else {
+		rows, err = s.store.ListAllInbounds()
+	}
+	if err != nil {
+		result(w, nil, err)
+		return
+	}
+	rows = slices.DeleteFunc(rows, func(in model.Inbound) bool {
+		return (kind != "" && in.KernelType != kind) || (proto != "" && in.Protocol != proto)
+	})
+	reply(w, 200, rows)
+}
+
+func overlap(a, b string) bool {
+	x, y := net.ParseIP(a), net.ParseIP(b)
+	return x.Equal(y) || x.IsUnspecified() && (x.To4() == nil || y.To4() != nil) || y.IsUnspecified() && (y.To4() == nil || x.To4() != nil)
+}
+func (s *Server) inbounds(w http.ResponseWriter, r *http.Request) {
+	id, _ := strconv.ParseInt(chi.URLParam(r, "id"), 10, 64)
+	s.inboundMu.Lock()
+	defer s.inboundMu.Unlock()
+	n := id
+	var old model.Inbound
+	var e error
+	if r.Method == "PUT" || r.Method == "DELETE" {
+		old, e = s.store.GetInbound(id)
+		n = old.NodeID
+	} else {
+		_, e = s.store.GetNode(n)
+	}
+	if e != nil {
+		result(w, nil, e)
+		return
+	}
+	var entries []model.Inbound
+	if old.ID != 0 {
+		entries, e = s.store.DetourEntriesForInbound(old.ID)
+		if e != nil {
+			result(w, nil, e)
+			return
+		}
+		entries = append(entries, old)
+	}
+	if r.Method == "DELETE" {
+		e = s.store.DeleteInbound(id)
+		if e == nil {
+			s.syncEntries(entries)
+		}
+		result(w, ok, e)
+		return
+	}
+	rows, e := s.store.ListInboundsByNode(n)
+	if e != nil || r.Method == "GET" {
+		result(w, rows, e)
+		return
+	}
+	v := model.Inbound{Enabled: true, Listen: "0.0.0.0", ConfigJSON: "{}"}
+	if !body(w, r, &v) {
+		return
+	}
+	v.ID = old.ID
+	v.NodeID = n
+	if v.Listen == "" {
+		v.Listen = "0.0.0.0"
+	}
+	a, found := kernel.Default.Get(v.KernelType)
+	if !found {
+		fail(w, 400, "unknown kernel")
+		return
+	}
+	if e = a.ValidateInbound(v); e != nil {
+		fail(w, 400, e.Error())
+		return
+	}
+	if v.CertID != nil {
+		if _, e = s.store.GetCertificate(*v.CertID); e != nil {
+			result(w, nil, e)
+			return
+		}
+	}
+	for _, other := range rows {
+		if !other.Enabled || !v.Enabled || other.ID == v.ID || other.Port != v.Port || !overlap(other.Listen, v.Listen) {
+			continue
+		}
+		b, ok := kernel.Default.Get(other.KernelType)
+		if !ok {
+			fail(w, 409, "unknown port owner")
+			return
+		}
+		for _, network := range b.PortNetworks(other) {
+			if slices.Contains(a.PortNetworks(v), network) {
+				fail(w, 409, "listen port conflict: "+network)
+				return
+			}
+		}
+	}
+	status := 201
+	if r.Method == "POST" {
+		v, e = s.store.CreateInbound(v)
+	} else {
+		status = 200
+		e = s.store.UpdateInbound(v)
+		if e == nil {
+			v, e = s.store.GetInbound(id)
+		}
+	}
+	if e != nil {
+		result(w, nil, e)
+		return
+	}
+	s.syncEntries(append(entries, v))
+	reply(w, status, v)
+}
+func (s *Server) desired(id int64, t string) (v p.PushKernelConfigPayload, e error) {
+	a, ok := kernel.Default.Get(t)
+	if !ok {
+		return v, errors.New("unknown kernel")
+	}
+	n, e := s.store.GetNode(id)
+	if e != nil {
+		return v, e
+	}
+	ins, e := s.store.ListInboundsByNode(id)
+	if e != nil {
+		return v, e
+	}
+	if !nodeAvailable(n, time.Now()) {
+		ins = nil
+	}
+	us, e := s.store.AuthorizedUsers(n, ins)
+	if e != nil {
+		return v, e
+	}
+	render := kernel.RenderContext{Node: n, Inbounds: ins, Users: us}
+	if len(ins) > 0 {
+		render.Relays, e = s.relayOutbounds(id, t)
+		if e != nil {
+			return v, e
+		}
+	}
+	cfg, e := a.RenderServerConfig(render)
+	if e != nil {
+		return v, e
+	}
+	var ids []int64
+	for _, i := range ins {
+		if i.Enabled && i.KernelType == t && i.CertID != nil {
+			ids = append(ids, *i.CertID)
+		}
+	}
+	cs, e := s.store.ListCertificatesByIDs(ids)
+	if e != nil {
+		return v, e
+	}
+	h := sha256.New()
+	h.Write(cfg)
+	for _, c := range cs {
+		f := p.CertificateFiles{ID: c.ID, CertPEM: c.CertPEM, KeyPEM: c.KeyPEM}
+		v.Certificates = append(v.Certificates, f)
+		if e = json.NewEncoder(h).Encode(f); e != nil {
+			return v, e
+		}
+	}
+	v.ConfigHash = fmt.Sprintf("%x", h.Sum(nil))
+	v.Config = cfg
+	v.KernelType = t
+	return v, nil
+}
+func (s *Server) SyncNodeKernelConfig(ctx context.Context, id int64, t string) (string, error) {
+	lock := &s.syncLocks[uint64(id)%32]
+	lock.Lock()
+	defer lock.Unlock()
+	epoch := s.restoreEpoch.Load()
+	session := s.WS.currentPeer(id)
+	v, e := s.desired(id, t)
+	if e != nil {
+		return "", e
+	}
+	env, e := s.WS.sendToPeer(ctx, session, p.PushKernelConfig, v)
+	if e != nil {
+		return "", e
+	}
+	var ack p.ConfigAckPayload
+	if env.Type != p.ConfigAck || json.Unmarshal(env.Payload, &ack) != nil {
+		return "", errors.New("invalid config ACK")
+	}
+	s.gate.Lock()
+	defer s.gate.Unlock()
+	if s.restoreEpoch.Load() != epoch {
+		return "", errors.New("database restored during kernel sync")
+	}
+	ks, e := s.store.ListKernels(id)
+	if e != nil {
+		return "", e
+	}
+	k := model.NodeKernel{KernelType: t}
+	for _, current := range ks {
+		if current.KernelType == t {
+			k = current
+			break
+		}
+	}
+	if !ack.OK {
+		e = fmt.Errorf("apply failed: %s", ack.Error)
+	} else if ack.ConfigHash != v.ConfigHash {
+		e = errors.New("config hash mismatch")
+	} else {
+		k.ConfigHash = ack.ConfigHash
+	}
+	k.LastError = ""
+	if e != nil {
+		k.LastError = e.Error()
+	}
+	if err := s.store.UpsertKernel(id, k); err != nil {
+		return "", errors.Join(e, err)
+	}
+	if e != nil {
+		return "", e
+	}
+	return ack.ConfigHash, nil
+}
+func (s *Server) backgroundSync(id int64, t string) {
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	s.SyncNodeKernelConfig(ctx, id, t)
+}
+func (s *Server) reconcile(id int64, reported map[string]p.KernelRuntimeInfo) {
+	ins, e := s.store.ListInboundsByNode(id)
+	if e != nil {
+		return
+	}
+	seen := map[string]bool{}
+	for t, k := range reported {
+		if k.ConfigHash != "" {
+			ins = append(ins, model.Inbound{KernelType: t})
+		}
+	}
+	for _, i := range ins {
+		t := i.KernelType
+		if !seen[t] {
+			seen[t] = true
+			v, e := s.desired(id, t)
+			if e == nil && v.ConfigHash != reported[t].ConfigHash {
+				s.backgroundSync(id, t)
+			}
+		}
+	}
+}
+func (s *Server) kernelAction(w http.ResponseWriter, r *http.Request) {
+	id, _ := strconv.ParseInt(chi.URLParam(r, "id"), 10, 64)
+	epoch := s.restoreEpoch.Load()
+	session := s.WS.currentPeer(id)
+	t := chi.URLParam(r, "kernel")
+	a, found := kernel.Default.Get(t)
+	if !found {
+		fail(w, 400, "unknown kernel")
+		return
+	}
+	if _, e := s.store.GetNode(id); e != nil {
+		result(w, nil, e)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Minute)
+	defer cancel()
+	var cmd string
+	var payload any
+	switch r.URL.Path[strings.LastIndex(r.URL.Path, "/")+1:] {
+	case "preview":
+		v, e := s.desired(id, t)
+		result(w, map[string]string{"kernel_type": t, "config": string(v.Config), "config_hash": v.ConfigHash}, e)
+		return
+	case "sync":
+		hash, e := s.SyncNodeKernelConfig(ctx, id, t)
+		if e != nil {
+			fail(w, 502, e.Error())
+			return
+		}
+		reply(w, 200, map[string]string{"status": "ok", "config_hash": hash})
+		return
+	case "restart":
+		cmd = p.RestartKernel
+		payload = p.RestartKernelPayload{KernelType: t}
+	case "install":
+		var v struct {
+			Version string
+			SHA256  string `json:"sha256"`
+		}
+		if !body(w, r, &v) {
+			return
+		}
+		cfg, e := s.store.GetAll()
+		if e != nil {
+			result(w, nil, e)
+			return
+		}
+		cmd = p.InstallKernel
+		payload = p.InstallKernelPayload{KernelType: t, Version: v.Version, SHA256: v.SHA256, ReleaseRepo: a.Capabilities().ReleaseRepo, GitHubProxy: cfg.GitHubProxy}
+	case "logs":
+		n := 100
+		if raw := r.URL.Query().Get("lines"); raw != "" {
+			var e error
+			n, e = strconv.Atoi(raw)
+			if e != nil || n < 1 || n > 500 {
+				fail(w, 400, "lines must be 1..500")
+				return
+			}
+		}
+		cmd = p.FetchLogs
+		payload = p.FetchLogsPayload{KernelType: t, Lines: n}
+	}
+	env, e := s.WS.sendToPeer(ctx, session, cmd, payload)
+	if e != nil {
+		fail(w, 502, e.Error())
+		return
+	}
+	if cmd == p.InstallKernel && env.Type == p.CommandAck {
+		s.gate.Lock()
+		defer s.gate.Unlock()
+		if s.restoreEpoch.Load() != epoch {
+			fail(w, http.StatusConflict, "database restored during kernel install")
+			return
+		}
+		var ack p.InstallAckPayload
+		if json.Unmarshal(env.Payload, &ack) == nil {
+			k := ack.Runtime
+			e = s.store.UpsertKernel(id, model.NodeKernel{KernelType: t, Installed: k.Installed, Version: k.Version, Running: k.Running, ConfigHash: k.ConfigHash, Status: k.Status, LastError: ack.Error})
+			if e != nil {
+				result(w, nil, e)
+				return
+			}
+			if ack.OK {
+				go s.backgroundSync(id, t)
+			}
+		}
+	}
+	var ack p.LogsAckPayload
+	want := p.CommandAck
+	if cmd == p.FetchLogs {
+		want = p.LogsAck
+	}
+	if env.Type != want || json.Unmarshal(env.Payload, &ack) != nil || !ack.OK {
+		fail(w, 502, "agent command failed: "+ack.Error)
+		return
+	}
+	if cmd == p.FetchLogs {
+		reply(w, 200, map[string]any{"lines": ack.Lines})
+		return
+	}
+	reply(w, 200, ok)
+}

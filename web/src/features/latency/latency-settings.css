@@ -1,0 +1,151 @@
+.latencySettingsCard {
+  container-type: inline-size;
+}
+.latencySettingsCard h3 {
+  font-size: 13px;
+  margin-bottom: 9px;
+}
+.latencySettingsHead,
+.latencyConfigured li,
+.latencyTargetControls,
+.latencyTargetControls label {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.latencySettingsHead {
+  justify-content: space-between;
+  gap: 12px;
+}
+.latencySettingsHead p {
+  margin-top: 5px;
+  font-size: 13px;
+}
+.latencySettingsCount {
+  padding: 1px 7px;
+  border-radius: 99px;
+  background: var(--muted);
+  color: var(--muted-foreground);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+.latencySettingsBody {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 28px;
+  margin-block: 18px;
+  padding-top: 16px;
+  border-top: 1px solid var(--border);
+}
+.latencyPresetGrid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+.latencyPresetGrid .btn {
+  justify-content: flex-start;
+  gap: 6px;
+  min-height: 32px;
+  padding: 4px 8px;
+  line-height: 1.35;
+  text-align: start;
+}
+.latencyPresetGrid svg {
+  flex-shrink: 0;
+}
+.latencyPresetGrid .presetAdded {
+  background: var(--muted);
+  color: var(--muted-foreground);
+  opacity: 1;
+}
+.latencySettingsCard .btn:disabled {
+  cursor: default;
+}
+.latencyCustomTarget {
+  display: block;
+}
+.latencyCustomFields {
+  display: grid;
+  grid-template-columns: minmax(60px, 1fr) minmax(84px, 1.5fr) 74px auto;
+  align-items: end;
+  gap: 8px;
+}
+.latencyCustomFields label {
+  gap: 5px;
+  font-size: 12px;
+  color: var(--muted-foreground);
+}
+.latencyTargetErrors {
+  display: grid;
+  gap: 2px;
+  margin-top: 5px;
+  font-size: 12px;
+}
+.latencyConfigured ul,
+.latencySettingsEmpty {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+.latencyConfigured ul {
+  max-height: 24rem;
+  overflow: auto;
+  scrollbar-width: thin;
+}
+.latencySettingsEmpty {
+  padding: 20px 12px;
+  border-style: dashed;
+  text-align: center;
+  font-size: 13px;
+}
+.latencyConfigured li {
+  padding: 8px 10px;
+  gap: 5px 12px;
+}
+.latencyConfigured li + li {
+  border-top: 1px solid var(--border);
+}
+.latencyTargetAddress {
+  flex: 1 1 145px;
+  display: grid;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.latencyTargetControls {
+  gap: 2px;
+}
+.latencyTargetControls label {
+  gap: 6px;
+  margin-right: 6px;
+  font-size: 12px;
+}
+.latencyTargetControls .btn {
+  min-height: 30px;
+  width: 30px;
+  padding: 0;
+  border-color: transparent;
+}
+.latencySettingsCard footer {
+  display: flex;
+  justify-content: flex-end;
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+}
+@container (max-width: 780px) {
+  .latencySettingsBody {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 20px;
+  }
+}
+@container (max-width: 460px) {
+  .latencyCustomFields {
+    grid-template-columns: 1fr 1fr;
+  }
+  .latencyPresetGrid .btn {
+    font-size: 12px;
+  }
+}
+@container (max-width: 310px) {
+  .latencyPresetGrid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}

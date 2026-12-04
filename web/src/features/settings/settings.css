@@ -1,0 +1,146 @@
+.settingsHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+.settingsVersion {
+  flex: none;
+  margin: 0;
+  padding: 2px 9px;
+  font-family: var(--font-mono);
+  border: 1px solid var(--border);
+  background: var(--card);
+}
+.settingsTabs {
+  overflow-x: auto;
+  overflow-y: hidden;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+}
+.settingsTabs::-webkit-scrollbar {
+  display: none;
+}
+.hostTabs.settingsTabs a {
+  flex: none;
+  margin-bottom: 0;
+  white-space: nowrap;
+}
+.settingsTabs a:focus-visible {
+  outline-offset: -3px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .settingsTabs {
+    scroll-behavior: smooth;
+  }
+}
+.settingsCanvas {
+  max-width: 820px;
+}
+.settingsCanvas[data-tab="latency"] {
+  max-width: 1120px;
+}
+.settingsStack {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 18px;
+}
+.settingsCard,
+.settingsCanvas .latencySettingsCard {
+  padding: clamp(16px, 2.2vw, 26px);
+}
+.settingsCardHeader {
+  margin-bottom: 16px;
+}
+.settingsCardHeader p,
+.settingsIdentity p {
+  margin-top: 4px;
+  font-size: 13px;
+  line-height: 1.55;
+}
+.settingsForm {
+  margin: 0;
+  gap: 0;
+}
+.settingsForm fieldset {
+  min-width: 0;
+}
+.settingsRow {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 42%);
+  align-items: center;
+  gap: 12px 28px;
+  padding: 17px 0;
+  border-top: 1px solid var(--border);
+}
+.settingsRowLabel {
+  display: grid;
+  gap: 4px;
+}
+.settingsRowLabel :is(strong, label) {
+  color: var(--foreground);
+  font-size: 14px;
+  font-weight: 550;
+}
+.settingsRowLabel :is(p, small),
+.settingsFieldError {
+  font-size: 12px;
+  font-weight: 400;
+}
+.settingsField {
+  display: grid;
+  gap: 4px;
+}
+.settingsFieldError {
+  color: var(--destructive);
+}
+.settingsField input,
+.settingsField select {
+  width: 100%;
+  font-size: 13px;
+}
+.settingsActions {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-top: 16px;
+  border-top: 1px solid var(--border);
+}
+.settingsIdentity {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  overflow-wrap: anywhere;
+}
+.settingsAvatar {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  color: var(--muted-foreground);
+  background: var(--muted);
+}
+.settingsPassword form {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  border-top: 1px solid var(--border);
+  padding-top: 18px;
+}
+.settingsPassword form > :is(button, p) {
+  grid-column: 1 / -1;
+}
+.settingsPassword form > button {
+  justify-self: end;
+}
+@media (max-width: 600px) {
+  .settingsRow,
+  .settingsPassword form {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .settingsTabs {
+    gap: 16px;
+  }
+}

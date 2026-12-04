@@ -1,0 +1,383 @@
+package db
+
+import (
+	"database/sql"
+	_ "embed"
+	"encoding/json"
+	"errors"
+	"strconv"
+	"time"
+
+	"github.com/nodahub/nodahub/internal/crypto"
+	"github.com/nodahub/nodahub/internal/model"
+	"github.com/nodahub/nodahub/internal/version"
+	_ "modernc.org/sqlite"
+)
+
+//go:embed schema.sql
+var schema string
+
+//go:embed schema_v5.sql
+var schemaV5 string
+
+const SchemaVersion = 5
+
+type Store struct{ DB *sql.DB }
+
+func Open(path string) (*Store, error) {
+	d, e := sql.Open("sqlite", path)
+	if e != nil {
+		return nil, e
+	}
+	d.SetMaxOpenConns(1)
+	d.SetMaxIdleConns(1)
+	s := &Store{d}
+	if _, e = d.Exec(`PRAGMA journal_mode=WAL;PRAGMA busy_timeout=5000;PRAGMA foreign_keys=ON;CREATE TABLE IF NOT EXISTS schema_migrations(version INTEGER PRIMARY KEY)`); e == nil {
+		e = s.migrate()
+	}
+	if e != nil {
+		d.Close()
+		return nil, e
+	}
+	return s, nil
+}
+func (s *Store) migrate() error {
+	tx, e := s.DB.Begin()
+	if e != nil {
+		return e
+	}
+	defer tx.Rollback()
+	var v int
+	if e = tx.QueryRow(`SELECT COALESCE(MAX(version),0) FROM schema_migrations`).Scan(&v); e != nil {
+		return e
+	}
+	if v > SchemaVersion {
+		return errors.New("unsupported schema version")
+	}
+	// Phase 1 never populates the future-feature tables. Refuse to discard
+	// manually inserted records if upgrading a non-standard database.
+	if v == 1 {
+		for _, table := range []string{"traffic_hourly", "inbounds", "certificates", "users", "sub_templates"} {
+			var populated bool
+			if e = tx.QueryRow("SELECT EXISTS(SELECT 1 FROM " + table + ")").Scan(&populated); e != nil {
+				return e
+			}
+			if populated {
+				return errors.New("manual migration required for nonempty legacy table: " + table)
+			}
+			if _, e = tx.Exec("DROP TABLE " + table); e != nil {
+				return e
+			}
+		}
+	}
+	if v < 2 {
+		if _, e = tx.Exec(schema + latencySchema); e != nil {
+			return e
+		}
+		if _, e = tx.Exec(`INSERT INTO schema_migrations VALUES(2)`); e != nil {
+			return e
+		}
+	}
+	if v < 3 {
+		if _, e = tx.Exec(`ALTER TABLE certificates ADD COLUMN acme_email TEXT NOT NULL DEFAULT ''; INSERT INTO schema_migrations VALUES(3)`); e != nil {
+			return e
+		}
+	}
+	if v < 4 {
+		// Already-deployed v2/v3 databases predate the latency tables.
+		if v >= 2 {
+			if _, e = tx.Exec(latencySchema); e != nil {
+				return e
+			}
+		}
+		if _, e = tx.Exec(`INSERT INTO schema_migrations VALUES(4)`); e != nil {
+			return e
+		}
+	}
+	if v < 5 {
+		if _, e = tx.Exec(schemaV5); e != nil {
+			return e
+		}
+	}
+	return tx.Commit()
+}
+func (s *Store) Close() error { return s.DB.Close() }
+func (s *Store) AdminCount() (int, error) {
+	var n int
+	e := s.DB.QueryRow(`SELECT COUNT(*) FROM admins`).Scan(&n)
+	return n, e
+}
+func (s *Store) CreateAdmin(user, hash string) (model.Admin, error) {
+	a := model.Admin{Username: user, PasswordHash: hash, CreatedAt: time.Now().UTC()}
+	r, e := s.DB.Exec(`INSERT INTO admins(username,password_hash,created_at) VALUES(?,?,?)`, user, hash, a.CreatedAt)
+	if e == nil {
+		a.ID, e = r.LastInsertId()
+	}
+	return a, e
+}
+func scanAdmin(r *sql.Row) (a model.Admin, e error) {
+	e = r.Scan(&a.ID, &a.Username, &a.PasswordHash, &a.CreatedAt)
+	return
+}
+func (s *Store) AdminByUsername(u string) (model.Admin, error) {
+	return scanAdmin(s.DB.QueryRow(`SELECT * FROM admins WHERE username=?`, u))
+}
+func (s *Store) AdminByID(id int64) (model.Admin, error) {
+	return scanAdmin(s.DB.QueryRow(`SELECT * FROM admins WHERE id=?`, id))
+}
+func affected(r sql.Result, e error) error {
+	if e != nil {
+		return e
+	}
+	n, e := r.RowsAffected()
+	if n == 0 && e == nil {
+		return sql.ErrNoRows
+	}
+	return e
+}
+func (s *Store) UpdatePassword(id int64, hash string) error {
+	return affected(s.DB.Exec(`UPDATE admins SET password_hash=? WHERE id=?`, hash, id))
+}
+
+const nodeColumns = `id,token,config,os,arch,agent_version,last_seen_at,created_at,updated_at`
+const columns = nodeColumns + `,(SELECT COUNT(*) FROM inbounds WHERE node_id=nodes.id)`
+
+func scanNode(r interface{ Scan(...any) error }) (n model.Node, e error) {
+	var b string
+	var cfg model.Node
+	e = r.Scan(&n.ID, &n.Token, &b, &n.OS, &n.Arch, &n.AgentVersion, &n.LastSeenAt, &n.CreatedAt, &n.UpdatedAt, &n.InboundCount)
+	if e != nil {
+		return
+	}
+	if e = json.Unmarshal([]byte(b), &cfg); e != nil {
+		return
+	}
+	cfg.ID, cfg.Token, cfg.OS, cfg.Arch, cfg.AgentVersion, cfg.LastSeenAt, cfg.CreatedAt, cfg.UpdatedAt = n.ID, n.Token, n.OS, n.Arch, n.AgentVersion, n.LastSeenAt, n.CreatedAt, n.UpdatedAt
+	cfg.InboundCount = n.InboundCount
+	return cfg, nil
+}
+func (s *Store) CreateNode(n model.Node) (model.Node, error) {
+	n.Latency, n.DiskUsed, n.DiskTotal = nil, 0, 0
+	b, e := json.Marshal(n)
+	if e != nil {
+		return n, e
+	}
+	t, now := crypto.RandomHex(32), time.Now().UTC()
+	r, e := s.DB.Exec(`INSERT INTO nodes(token,config,created_at,updated_at)VALUES(?,?,?,?)`, t, string(b), now, now)
+	if e != nil {
+		return n, e
+	}
+	id, e := r.LastInsertId()
+	if e != nil {
+		return n, e
+	}
+	return s.GetNode(id)
+}
+func (s *Store) getNode(r *sql.Row) (model.Node, error) {
+	n, e := scanNode(r)
+	if e == nil {
+		n.Kernels, e = s.ListKernels(n.ID)
+	}
+	return n, e
+}
+func (s *Store) GetNode(id int64) (model.Node, error) {
+	return s.getNode(s.DB.QueryRow(`SELECT `+columns+` FROM nodes WHERE id=?`, id))
+}
+func (s *Store) GetByToken(t string) (model.Node, error) {
+	return s.getNode(s.DB.QueryRow(`SELECT `+columns+` FROM nodes WHERE token=?`, t))
+}
+func (s *Store) ListNodes() ([]model.Node, error) {
+	out := []model.Node{}
+	r, e := s.DB.Query(`SELECT ` + nodeColumns + `, COALESCE(counts.total, 0)
+		FROM nodes LEFT JOIN (SELECT node_id, COUNT(*) AS total FROM inbounds GROUP BY node_id) counts
+		ON counts.node_id = nodes.id ORDER BY created_at, id`)
+	if e != nil {
+		return nil, e
+	}
+	defer r.Close()
+	byID := make(map[int64]int)
+	for r.Next() {
+		n, e := scanNode(r)
+		if e != nil {
+			return nil, e
+		}
+		n.Kernels = []model.NodeKernel{}
+		byID[n.ID] = len(out)
+		out = append(out, n)
+	}
+	if e = r.Err(); e != nil {
+		return nil, e
+	}
+	if len(out) == 0 {
+		return out, nil
+	}
+	kernels, e := s.DB.Query(`SELECT node_id, state FROM node_kernels ORDER BY node_id, kernel_type`)
+	if e != nil {
+		return nil, e
+	}
+	defer kernels.Close()
+	for kernels.Next() {
+		var id int64
+		var state string
+		var kernel model.NodeKernel
+		if e = kernels.Scan(&id, &state); e != nil {
+			return nil, e
+		}
+		if e = json.Unmarshal([]byte(state), &kernel); e != nil {
+			return nil, e
+		}
+		if i, ok := byID[id]; ok {
+			out[i].Kernels = append(out[i].Kernels, kernel)
+		}
+	}
+	return out, kernels.Err()
+}
+func (s *Store) UpdateNode(n model.Node) error {
+	n.Latency, n.DiskUsed, n.DiskTotal = nil, 0, 0
+	n.Token = ""
+	n.Kernels = nil
+	b, e := json.Marshal(n)
+	if e != nil {
+		return e
+	}
+	return affected(s.DB.Exec(`UPDATE nodes SET config=json_set(?,
+		'$.routing',json_extract(config,'$.routing'),
+		'$.upload_used',json_extract(config,'$.upload_used'),
+		'$.download_used',json_extract(config,'$.download_used'),
+		'$.traffic_used',json_extract(config,'$.traffic_used'),
+		'$.last_reset_month',json_extract(config,'$.last_reset_month')),updated_at=? WHERE id=?`, string(b), time.Now().UTC(), n.ID))
+}
+func (s *Store) SetNodeRouting(nodeID int64, routing *model.NodeRouting) error {
+	data, err := json.Marshal(routing)
+	if err != nil {
+		return err
+	}
+	return affected(s.DB.Exec(`UPDATE nodes SET config=json_set(config, '$.routing', json(?)),updated_at=? WHERE id=?`,
+		string(data), time.Now().UTC(), nodeID))
+}
+func (s *Store) DeleteNode(id int64) error {
+	return affected(s.DB.Exec(`DELETE FROM nodes WHERE id=?`, id))
+}
+func (s *Store) ResetToken(id int64) (string, error) {
+	t := crypto.RandomHex(32)
+	return t, affected(s.DB.Exec(`UPDATE nodes SET token=?,updated_at=? WHERE id=?`, t, time.Now().UTC(), id))
+}
+func (s *Store) UpdateLastSeenAndMeta(id int64, os, arch, version string) error {
+	return affected(s.DB.Exec(`UPDATE nodes SET last_seen_at=?,os=coalesce(nullif(?,''),os),arch=coalesce(nullif(?,''),arch),agent_version=coalesce(nullif(?,''),agent_version) WHERE id=?`, time.Now().UTC(), os, arch, version, id))
+}
+func (s *Store) ListKernels(id int64) ([]model.NodeKernel, error) {
+	out := []model.NodeKernel{}
+	r, e := s.DB.Query(`SELECT state FROM node_kernels WHERE node_id=? ORDER BY kernel_type`, id)
+	if e != nil {
+		return nil, e
+	}
+	defer r.Close()
+	for r.Next() {
+		var b string
+		var k model.NodeKernel
+		if e = r.Scan(&b); e != nil {
+			return nil, e
+		}
+		if e = json.Unmarshal([]byte(b), &k); e != nil {
+			return nil, e
+		}
+		out = append(out, k)
+	}
+	return out, r.Err()
+}
+func (s *Store) UpsertKernel(id int64, k model.NodeKernel) error {
+	b, e := json.Marshal(k)
+	if e != nil {
+		return e
+	}
+	_, e = s.DB.Exec(`INSERT INTO node_kernels VALUES(?,?,?) ON CONFLICT(node_id,kernel_type) DO UPDATE SET state=excluded.state`, id, k.KernelType, string(b))
+	return e
+}
+func (s *Store) GetAll() (model.SystemSettings, error) {
+	m := model.SystemSettings{SubPath: "sub", DefaultTheme: "system", TrafficRetentionDays: 365, LatencyTargets: []model.LatencyTarget{}, Version: version.Version}
+	m.Telegram = model.DefaultTelegramConfig()
+	r, e := s.DB.Query(`SELECT key,value FROM settings`)
+	if e != nil {
+		return m, e
+	}
+	defer r.Close()
+	for r.Next() {
+		var k, v string
+		if e = r.Scan(&k, &v); e != nil {
+			return m, e
+		}
+		switch k {
+		case "telegram_config":
+			if e = json.Unmarshal([]byte(v), &m.Telegram); e != nil {
+				return m, e
+			}
+		case "sub_path":
+			m.SubPath = v
+		case "github_proxy":
+			m.GitHubProxy = v
+		case "hub_public_url":
+			m.HubPublicURL = v
+		case "default_theme":
+			m.DefaultTheme = v
+		case "latency_targets":
+			if e = json.Unmarshal([]byte(v), &m.LatencyTargets); e != nil {
+				return m, e
+			}
+		case "traffic_retention_days":
+			m.TrafficRetentionDays, e = strconv.Atoi(v)
+			if e != nil {
+				return m, e
+			}
+		}
+	}
+	return m, r.Err()
+}
+func (s *Store) SetMany(m model.SystemSettings) error {
+	if m.LatencyTargets == nil {
+		m.LatencyTargets = []model.LatencyTarget{}
+	}
+	targets, e := json.Marshal(m.LatencyTargets)
+	if e != nil {
+		return e
+	}
+	telegram, e := json.Marshal(m.Telegram)
+	if e != nil {
+		return e
+	}
+	tx, e := s.DB.Begin()
+	if e != nil {
+		return e
+	}
+	defer tx.Rollback()
+	for k, v := range map[string]string{
+		"sub_path": m.SubPath, "github_proxy": m.GitHubProxy, "hub_public_url": m.HubPublicURL,
+		"default_theme": m.DefaultTheme, "traffic_retention_days": strconv.Itoa(m.TrafficRetentionDays),
+		"latency_targets": string(targets), "telegram_config": string(telegram),
+	} {
+		if _, e = tx.Exec(`INSERT INTO settings VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value`, k, v); e != nil {
+			return e
+		}
+	}
+	return tx.Commit()
+}
+func (s *Store) DashboardCounts() (m model.DashboardSummary, e error) {
+	e = s.DB.QueryRow(`WITH active_users AS (
+			SELECT expire_at FROM users WHERE enabled AND (expire_at = 0 OR expire_at > unixepoch())
+				AND (traffic_limit = 0 OR traffic_used < traffic_limit)
+		)
+		SELECT (SELECT COUNT(*) FROM nodes),
+			(SELECT COUNT(*) FROM inbounds),
+			(SELECT COUNT(*) FROM inbounds WHERE enabled),
+			(SELECT COUNT(*) FROM users),
+			(SELECT COUNT(*) FROM active_users),
+			(SELECT COUNT(*) FROM active_users WHERE expire_at BETWEEN unixepoch() AND unixepoch('now','+7 days')),
+			(SELECT COUNT(*) FROM certificates),
+			(SELECT COUNT(*) FROM certificates WHERE not_after BETWEEN unixepoch() AND unixepoch('now','+30 days'))`).
+		Scan(&m.NodesTotal, &m.InboundsTotal, &m.InboundsEnabled, &m.UsersTotal,
+			&m.UsersActive, &m.UsersExpiring, &m.CertsTotal, &m.CertsExpiring)
+	if e == nil {
+		m.TopUsers, e = s.queryUsers(usersWithPulls + ` WHERE users.id IN (SELECT id FROM users ORDER BY traffic_used DESC, id LIMIT 5)
+			GROUP BY users.id ORDER BY traffic_used DESC, users.id`)
+	}
+	return
+}

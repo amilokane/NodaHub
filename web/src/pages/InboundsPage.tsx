@@ -1,0 +1,73 @@
+import { Cable, Globe2, Network } from "lucide-react";
+import { useTranslation } from "react-i18next";
+import { Link, Navigate, useSearchParams } from "react-router-dom";
+import { type Node, useResource } from "../api";
+import { ErrorState } from "../components/common";
+import { Skeleton } from "../components/ui";
+import { ExternalNodesTab } from "../features/external/ExternalNodesTab";
+import { InboundManager } from "../features/kernels/InboundManager";
+import type { Inbound, KernelCapabilities } from "../features/kernels/types";
+import { RelaysTab } from "../features/relays/RelaysTab";
+import "../features/hosts/hosts.css";
+
+function ManagedTab() {
+  const hosts = useResource<Node[]>("nodes", 10000);
+  const list = useResource<Inbound[]>("inbounds");
+  const kernels = useResource<KernelCapabilities[]>("kernels");
+  for (const q of [hosts, list, kernels]) {
+    if (q.error) return <ErrorState error={q.error} retry={q.refetch} />;
+  }
+  if (hosts.isPending || list.isPending || kernels.isPending)
+    return <Skeleton />;
+  return (
+    <InboundManager
+      hideHeader
+      hosts={hosts.data ?? []}
+      records={list.data ?? []}
+      kernels={kernels.data ?? []}
+    />
+  );
+}
+
+const tabs = [
+  ["managed", Network],
+  ["external", Globe2],
+  ["relays", Cable],
+] as const;
+
+export default function InboundsPage() {
+  const { t } = useTranslation();
+  const [params] = useSearchParams();
+  const active = tabs.find(([tab]) => tab === params.get("tab"))?.[0];
+  function tabLink(tab: (typeof tabs)[number][0]) {
+    const next = new URLSearchParams(params);
+    next.set("tab", tab);
+    return { search: next.toString() };
+  }
+  if (!active) return <Navigate replace to={tabLink("managed")} />;
+  return (
+    <>
+      <header className="hostPageHead">
+        <div>
+          <h1>{t("nodes")}</h1>
+          <p>{t("nodeTabs.description")}</p>
+        </div>
+      </header>
+      <nav className="hostTabs nodeTabs" aria-label={t("nodes")}>
+        {tabs.map(([tab, Icon]) => (
+          <Link
+            key={tab}
+            to={tabLink(tab)}
+            aria-current={active === tab ? "page" : undefined}
+          >
+            <Icon size={15} aria-hidden="true" />
+            {t(`nodeTabs.${tab}`)}
+          </Link>
+        ))}
+      </nav>
+      {active === "managed" && <ManagedTab />}
+      {active === "external" && <ExternalNodesTab />}
+      {active === "relays" && <RelaysTab />}
+    </>
+  );
+}

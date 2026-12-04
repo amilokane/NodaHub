@@ -1,0 +1,422 @@
+package sub
+
+import (
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net"
+	"net/url"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/nodahub/nodahub/internal/kernel"
+	"github.com/nodahub/nodahub/internal/kernel/singbox"
+	"github.com/nodahub/nodahub/internal/model"
+	"gopkg.in/yaml.v3"
+)
+
+type obj = map[string]any
+
+func ValidateTemplate(format, content string) error {
+	var config obj
+	var err error
+	switch format {
+	case "mihomo":
+		err = yaml.Unmarshal([]byte(content), &config)
+	case "singbox":
+		err = json.Unmarshal([]byte(content), &config)
+	default:
+		return errors.New("invalid format")
+	}
+	if err != nil || config == nil {
+		return errors.New("template must be a configuration object")
+	}
+	return nil
+}
+
+type Endpoint struct {
+	kernel.ProxyEndpoint
+	Node        model.Node
+	KernelType  string
+	DialerProxy string
+	Source      string
+	Insecure    bool
+}
+
+func Export(u model.User, ns []model.Node, ins []model.Inbound, now time.Time) ([]Endpoint, error) {
+	return ExportAll(u, ns, ins, nil, nil, now)
+}
+
+func ExportAll(u model.User, ns []model.Node, ins []model.Inbound, exts []model.ExternalNode, relays []model.Relay, now time.Time) ([]Endpoint, error) {
+	out := []Endpoint{}
+	if u.Status(now.Unix()) != "active" {
+		return out, nil
+	}
+	nodes := map[int64]model.Node{}
+	for _, n := range ns {
+		if n.Enabled && (n.ExpireAt == nil || n.ExpireAt.After(now)) && (n.TrafficLimit == 0 || n.TrafficUsed < n.TrafficLimit) {
+			nodes[n.ID] = n
+		}
+	}
+	used := map[string]bool{"PROXY": true, "Auto": true, "DIRECT": true, "direct": true, "GLOBAL": true, "REJECT": true}
+	add := func(ep Endpoint, base string) Endpoint {
+		ep.Name = base
+		for j := 2; used[ep.Name]; j++ {
+			ep.Name = fmt.Sprintf("%s-%d", base, j)
+		}
+		used[ep.Name] = true
+		out = append(out, ep)
+		return ep
+	}
+	managed := make(map[int64]Endpoint)
+	external := make(map[int64]Endpoint)
+	for _, i := range ins {
+		n, ok := nodes[i.NodeID]
+		if !ok || !i.Enabled || !model.PolicyAllows(u.Policy, n, i) {
+			continue
+		}
+		a, ok := kernel.Default.Get(i.KernelType)
+		if !ok {
+			return nil, errors.New("unknown kernel")
+		}
+		eps, e := a.ExportEndpoints(kernel.ExportContext{Node: n, Inbounds: []model.Inbound{i}, Users: map[int64][]model.User{i.ID: {u}}})
+		if e != nil {
+			return nil, e
+		}
+		for _, ep := range eps {
+			base := ep.Name
+			if base == "" {
+				base = n.Name + "-" + i.Protocol
+			}
+			managed[i.ID] = add(Endpoint{ProxyEndpoint: ep, Node: n, KernelType: i.KernelType, Source: "managed"}, base)
+		}
+	}
+	for _, n := range exts {
+		// A managed ID allowlist cannot grant access to an external node.
+		if !n.Enabled || (u.Policy.Mode == "filtered" && (len(u.Policy.NodeIDs) != 0 || len(u.Policy.InboundIDs) != 0)) ||
+			!model.PolicyAllows(u.Policy, model.Node{Tags: n.Tags}, model.Inbound{Protocol: n.Protocol}) {
+			continue
+		}
+		ep, err := ExternalNodeToEndpoint(n)
+		if err != nil {
+			return nil, fmt.Errorf("external node %d: %w", n.ID, err)
+		}
+		external[n.ID] = add(ep, ep.Name)
+	}
+	for _, r := range relays {
+		entry, ok := managed[r.EntryInboundID]
+		if !ok || !r.Enabled || r.Mode != "client_chain" {
+			continue
+		}
+		var exit Endpoint
+		switch {
+		case r.ExitType == "inbound" && r.ExitInboundID != nil:
+			exit, ok = managed[*r.ExitInboundID]
+		case r.ExitType == "external" && r.ExitExternalID != nil:
+			exit, ok = external[*r.ExitExternalID]
+		default:
+			continue
+		}
+		if ok {
+			exit.DialerProxy, exit.Source = entry.Name, "relay"
+			exit.Node.Tags = r.Tags
+			add(exit, r.Name)
+		}
+	}
+	return out, nil
+}
+func DetectFormat(ua, q string) string {
+	switch strings.ToLower(q) {
+	case "mihomo", "singbox", "uri", "base64":
+		return strings.ToLower(q)
+	}
+	ua = strings.ToLower(ua)
+	switch {
+	case strings.Contains(ua, "mihomo"), strings.Contains(ua, "clash"), strings.Contains(ua, "stash"):
+		return "mihomo"
+	case strings.Contains(ua, "sing-box"), strings.Contains(ua, "singbox"),
+		strings.Contains(ua, "hiddify"), strings.Contains(ua, "karing"):
+		return "singbox"
+	}
+	for _, product := range strings.FieldsFunc(ua, func(r rune) bool { return r < 'a' || r > 'z' }) {
+		switch product {
+		case "sfa", "sfi", "sfm":
+			return "singbox"
+		}
+	}
+	return "base64"
+}
+func first(v []string) string {
+	if len(v) > 0 {
+		return v[0]
+	}
+	return ""
+}
+func (e Endpoint) URI() string {
+	if e.DialerProxy != "" {
+		return ""
+	}
+	c := e.Config
+	scheme := e.Protocol
+	auth := url.User(e.Password)
+	q := url.Values{}
+	add := func(k, v string) {
+		if v != "" {
+			q.Set(k, v)
+		}
+	}
+	switch scheme {
+	case "vmess":
+		tls := ""
+		if c.Security == "tls" {
+			tls = "tls"
+		}
+		path := c.WSPath
+		typ := "none"
+		if c.Transport == "grpc" {
+			path = c.GRPCServiceName
+			typ = "gun"
+		}
+		fields := obj{"v": "2", "ps": e.Name, "add": e.Host, "port": strconv.Itoa(e.Port), "id": e.UUID, "aid": "0", "scy": "auto", "net": c.Transport, "type": typ, "host": c.WSHost, "path": path, "tls": tls, "sni": e.ServerName(), "alpn": strings.Join(c.ALPN, ","), "fp": c.Fingerprint}
+		if e.Insecure {
+			fields["allowInsecure"] = true
+		}
+		b, _ := json.Marshal(fields)
+		return "vmess://" + base64.StdEncoding.EncodeToString(b)
+	case "shadowsocks":
+		scheme = "ss"
+		if strings.HasPrefix(c.SSMethod, "2022-") {
+			auth = url.UserPassword(c.SSMethod, e.Password)
+		} else {
+			auth = url.User(base64.RawURLEncoding.EncodeToString([]byte(c.SSMethod + ":" + e.Password)))
+		}
+	case "tuic":
+		auth = url.UserPassword(e.UUID, e.Password)
+		add("congestion_control", c.TUICCongestion)
+	case "hysteria2":
+		if c.Hy2UpMbps > 0 {
+			add("upmbps", strconv.Itoa(c.Hy2UpMbps))
+		}
+		if c.Hy2DownMbps > 0 {
+			add("downmbps", strconv.Itoa(c.Hy2DownMbps))
+		}
+		if c.Hy2ObfsPass != "" {
+			add("obfs", "salamander")
+			add("obfs-password", c.Hy2ObfsPass)
+		}
+	case "vless", "trojan":
+		if scheme == "vless" {
+			auth = url.User(e.UUID)
+			add("encryption", "none")
+		}
+		add("security", c.Security)
+		add("type", c.Transport)
+		add("flow", c.Flow)
+		add("pbk", c.RealityPublicKey)
+		add("sid", first(c.RealityShortIDs))
+		switch c.Transport {
+		case "grpc":
+			add("serviceName", c.GRPCServiceName)
+		case "ws":
+			add("path", c.WSPath)
+			add("host", c.WSHost)
+		case "xhttp":
+			add("path", c.XHTTPPath)
+			add("host", c.XHTTPHost)
+			add("mode", c.XHTTPMode)
+		}
+	}
+	if e.Insecure {
+		if scheme == "hysteria2" || scheme == "anytls" {
+			q.Set("insecure", "1")
+		} else {
+			q.Set("allowInsecure", "1")
+		}
+	}
+	add("sni", e.ServerName())
+	add("fp", c.Fingerprint)
+	add("alpn", strings.Join(c.ALPN, ","))
+	u := url.URL{Scheme: scheme, User: auth, Host: net.JoinHostPort(e.Host, strconv.Itoa(e.Port)), RawQuery: q.Encode(), Fragment: e.Name}
+	return u.String()
+}
+func opt(m obj, k, v string) {
+	if v != "" {
+		m[k] = v
+	}
+}
+func (e Endpoint) proxy(mih bool) obj {
+	if !mih {
+		out := singbox.ClientOutbound(e.ProxyEndpoint, e.Name, e.Insecure)
+		opt(out, "detour", e.DialerProxy)
+		return out
+	}
+	c := e.Config
+	p := obj{"type": e.Protocol, "server": e.Host, "name": e.Name, "port": e.Port, "udp": true}
+	opt(p, "dialer-proxy", e.DialerProxy)
+	if e.Insecure {
+		p["skip-cert-verify"] = true
+	}
+	opt(p, "uuid", e.UUID)
+	opt(p, "password", e.Password)
+	opt(p, "flow", c.Flow)
+	switch e.Protocol {
+	case "vmess":
+		p["alterId"], p["cipher"] = 0, "auto"
+	case "shadowsocks":
+		p["type"], p["cipher"] = "ss", c.SSMethod
+	case "tuic":
+		opt(p, "congestion-controller", c.TUICCongestion)
+	case "hysteria2":
+		if c.Hy2ObfsPass != "" {
+			p["obfs"], p["obfs-password"] = "salamander", c.Hy2ObfsPass
+		}
+		if c.Hy2UpMbps > 0 {
+			p["up"] = fmt.Sprintf("%d Mbps", c.Hy2UpMbps)
+		}
+		if c.Hy2DownMbps > 0 {
+			p["down"] = fmt.Sprintf("%d Mbps", c.Hy2DownMbps)
+		}
+	}
+	if c.Security == "tls" || c.Security == "reality" {
+		fp := c.Fingerprint
+		if c.Security == "reality" {
+			p["reality-opts"] = obj{"public-key": c.RealityPublicKey, "short-id": first(c.RealityShortIDs)}
+			if fp == "" {
+				fp = "chrome"
+			}
+		}
+		if e.Protocol == "vless" || e.Protocol == "vmess" {
+			p["tls"] = true
+			opt(p, "servername", e.ServerName())
+		} else {
+			opt(p, "sni", e.ServerName())
+		}
+		opt(p, "client-fingerprint", fp)
+		if len(c.ALPN) > 0 {
+			p["alpn"] = c.ALPN
+		}
+	}
+	tr := obj{}
+	switch c.Transport {
+	case "ws":
+		opt(tr, "path", c.WSPath)
+		if c.WSHost != "" {
+			tr["headers"] = obj{"Host": c.WSHost}
+		}
+	case "grpc":
+		tr["grpc-service-name"] = c.GRPCServiceName
+	case "xhttp":
+		opt(tr, "path", c.XHTTPPath)
+		opt(tr, "host", c.XHTTPHost)
+		opt(tr, "mode", c.XHTTPMode)
+	default:
+		return p
+	}
+	p["network"], p[c.Transport+"-opts"] = c.Transport, tr
+	return p
+}
+
+// Keep administrator-defined groups and outbounds referenced by template rules.
+// Generated entries replace same-name placeholders; their credentials and
+// membership always come from the authorized endpoint list.
+func mergeNamed(generated []obj, existing any, key string) []obj {
+	used := make(map[string]bool)
+	for _, entry := range generated {
+		if name, ok := entry[key].(string); ok {
+			used[name] = true
+		}
+	}
+	entries, _ := existing.([]any)
+	for _, v := range entries {
+		entry, ok := v.(obj)
+		if !ok {
+			continue
+		}
+		name, _ := entry[key].(string)
+		if name != "" && !used[name] {
+			used[name] = true
+			generated = append(generated, entry)
+		}
+	}
+	return generated
+}
+func Render(format string, eps []Endpoint, tmpl string) ([]byte, error) {
+	body, _, err := RenderWithCount(format, eps, tmpl)
+	return body, err
+}
+
+// RenderWithCount reports the number of authorized endpoints represented in
+// the output. Generated groups and custom template outbounds are excluded.
+func RenderWithCount(format string, eps []Endpoint, tmpl string) ([]byte, int, error) {
+	if format == "uri" || format == "base64" {
+		lines := make([]string, 0, len(eps))
+		for _, e := range eps {
+			if e.DialerProxy == "" {
+				lines = append(lines, e.URI())
+			}
+		}
+		b := []byte(strings.Join(lines, "\n"))
+		if format == "base64" {
+			b = []byte(base64.StdEncoding.EncodeToString(b))
+		}
+		return b, len(lines), nil
+	}
+	cfg := obj{}
+	nodes := []obj{}
+	names := []string{}
+	mih := format == "mihomo"
+	unsupported := make(map[string]bool)
+	if format == "singbox" {
+		for _, ep := range eps {
+			if ep.Config.Transport == "xhttp" {
+				unsupported[ep.Name] = true
+			}
+		}
+	}
+	for _, e := range eps {
+		if unsupported[e.Name] || unsupported[e.DialerProxy] {
+			continue
+		}
+		nodes = append(nodes, e.proxy(mih))
+		names = append(names, e.Name)
+	}
+	const testURL = "https://www.gstatic.com/generate_204"
+	if mih {
+		cfg["mixed-port"] = 7890
+		cfg["mode"] = "rule"
+		cfg["rules"] = []string{"MATCH,PROXY"}
+		if tmpl != "" {
+			if err := yaml.Unmarshal([]byte(tmpl), &cfg); err != nil || cfg == nil {
+				return nil, 0, errors.New("invalid mihomo template")
+			}
+		}
+		cfg["proxies"] = nodes
+		if len(names) == 0 {
+			names = []string{"DIRECT"}
+		}
+		groups := []obj{{"name": "PROXY", "type": "select", "proxies": append([]string{"Auto"}, names...)}, {"name": "Auto", "type": "url-test", "proxies": names, "url": testURL, "interval": 300}}
+		cfg["proxy-groups"] = mergeNamed(groups, cfg["proxy-groups"], "name")
+		data, err := yaml.Marshal(cfg)
+		return data, len(nodes), err
+	}
+	if format != "singbox" {
+		return nil, 0, errors.New("unknown format")
+	}
+	cfg["inbounds"] = []obj{{"type": "mixed", "tag": "mixed-in", "listen": "127.0.0.1", "listen_port": 2080}}
+	cfg["route"] = obj{"final": "PROXY"}
+	if tmpl != "" {
+		if err := json.Unmarshal([]byte(tmpl), &cfg); err != nil || cfg == nil {
+			return nil, 0, errors.New("invalid singbox template")
+		}
+	}
+	if len(names) == 0 {
+		names = []string{"direct"}
+	}
+	out := []obj{{"type": "selector", "tag": "PROXY", "outbounds": append([]string{"Auto"}, names...)}, {"type": "urltest", "tag": "Auto", "url": testURL, "interval": "5m", "outbounds": names}}
+	out = append(append(out, nodes...), obj{"tag": "direct", "type": "direct"})
+	cfg["outbounds"] = mergeNamed(out, cfg["outbounds"], "tag")
+	data, err := json.MarshalIndent(cfg, "", "  ")
+	return data, len(nodes), err
+}

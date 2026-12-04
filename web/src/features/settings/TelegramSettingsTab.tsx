@@ -1,0 +1,320 @@
+import { Bell, Eye, EyeOff, RefreshCw, Send } from "lucide-react";
+import { useState } from "react";
+import { useForm } from "react-hook-form";
+import { useTranslation } from "react-i18next";
+import { toast } from "sonner";
+import {
+  type NotificationLog,
+  type Settings,
+  type TelegramConfig,
+  api,
+  client,
+  useResource,
+} from "../../api";
+import {
+  Badge,
+  Button,
+  Card,
+  Input,
+  Label,
+  Skeleton,
+  Switch,
+} from "../../components/ui";
+import "./telegram.css";
+
+const logPath = "notifications/logs?limit=50";
+const rules = [
+  "host_offline",
+  "latency_alert",
+  "quota_alert",
+  "expiry_alert",
+] as const;
+const eventTypes = [...rules, "host_online", "test"] as const;
+const thresholds = [
+  { name: "cooldown_minutes", min: 1, max: 1440, unit: "minutes" },
+  { name: "latency_threshold_ms", min: 10, max: undefined, unit: "ms" },
+  { name: "loss_threshold_pct", min: 1, max: 100, unit: "percent" },
+  { name: "quota_threshold_pct", min: 1, max: 100, unit: "percent" },
+] as const;
+
+function NotificationLogs() {
+  const { t, i18n } = useTranslation();
+  const logs = useResource<NotificationLog[]>(logPath);
+  const time = new Intl.DateTimeFormat(i18n.language, {
+    month: "short",
+    day: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+
+  return (
+    <Card className="settingsCard">
+      <header className="settingsCardHeader telegramLogHeader">
+        <h2 id="telegram-log-title">{t("telegramSettings.logs")}</h2>
+        <Button disabled={logs.isFetching} onClick={() => void logs.refetch()}>
+          <RefreshCw size={14} />
+          {t("refresh")}
+        </Button>
+      </header>
+      {logs.error && (
+        <p role="alert">
+          {t("telegramSettings.logsError", { detail: logs.error.message })}
+        </p>
+      )}
+      {logs.isPending && <Skeleton />}
+      {logs.data &&
+        (logs.data.length > 0 ? (
+          <div className="telegramLogScroll">
+            <table
+              aria-labelledby="telegram-log-title"
+              className="telegramLogTable"
+            >
+              <thead>
+                <tr>
+                  {(
+                    ["time", "event", "target", "status", "summary"] as const
+                  ).map((field) => (
+                    <th scope="col" key={field}>
+                      {t(`telegramSettings.columns.${field}`)}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {logs.data.map((log) => {
+                  const event = eventTypes.find(
+                    (key) => key === log.event_type,
+                  );
+                  return (
+                    <tr key={log.id}>
+                      <td>
+                        <time
+                          dateTime={new Date(
+                            log.created_at * 1000,
+                          ).toISOString()}
+                        >
+                          {time.format(log.created_at * 1000)}
+                        </time>
+                      </td>
+                      <td>
+                        <Badge>
+                          {event
+                            ? t(`telegramSettings.events.${event}`)
+                            : log.event_type}
+                        </Badge>
+                      </td>
+                      <td className="font-mono">{log.target_key}</td>
+                      <td>
+                        <Badge
+                          className={
+                            log.status === "sent"
+                              ? "telegramSent"
+                              : "telegramFailed"
+                          }
+                        >
+                          {t(`telegramSettings.${log.status}`)}
+                        </Badge>
+                      </td>
+                      <td>
+                        <strong>{log.title}</strong>
+                        <div>{log.message}</div>
+                        {log.error && (
+                          <div className="telegramLogError">{log.error}</div>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        ) : (
+          <div className="telegramLogEmpty">
+            <Bell size={18} aria-hidden="true" />
+            <p>{t("telegramSettings.empty")}</p>
+          </div>
+        ))}
+    </Card>
+  );
+}
+
+export function TelegramSettingsTab({ settings }: { settings: Settings }) {
+  const { t } = useTranslation();
+  const [visible, setVisible] = useState(false);
+  const [testing, setTesting] = useState(false);
+  const {
+    register,
+    watch,
+    getValues,
+    handleSubmit,
+    reset,
+    formState: { isSubmitting },
+  } = useForm<TelegramConfig>({
+    values: settings.telegram,
+    resetOptions: { keepDirtyValues: true },
+  });
+  const enabled = watch("enabled");
+  const canTest = !!watch("bot_token")?.trim() && !!watch("chat_id")?.trim();
+
+  async function test() {
+    const { bot_token, chat_id, api_base } = getValues();
+    setTesting(true);
+    try {
+      await api("notifications/test", "POST", { bot_token, chat_id, api_base });
+      toast.success(t("telegramSettings.tested"));
+    } catch (error) {
+      toast.error(
+        t("telegramSettings.testError", { detail: (error as Error).message }),
+      );
+    } finally {
+      void client.invalidateQueries({ queryKey: [logPath] });
+      setTesting(false);
+    }
+  }
+
+  async function save(telegram: TelegramConfig) {
+    try {
+      const updated = await api<Settings>("settings", "PUT", { telegram });
+      client.setQueryData(["settings"], updated);
+      reset(updated.telegram);
+      toast.success(t("saved"));
+    } catch (error) {
+      toast.error((error as Error).message);
+    }
+  }
+
+  return (
+    <div className="settingsStack">
+      <form
+        className="settingsStack telegramForm"
+        onSubmit={handleSubmit(save)}
+      >
+        <Card className="settingsCard">
+          <header className="settingsCardHeader">
+            <h2>{t("telegramSettings.bot")}</h2>
+            <p>{t("telegramSettings.botHint")}</p>
+          </header>
+          <Label className="settingsRow telegramToggle">
+            <span className="settingsRowLabel">
+              {t("telegramSettings.enable")}
+            </span>
+            <Switch
+              role="switch"
+              disabled={isSubmitting}
+              {...register("enabled")}
+            />
+          </Label>
+          <div className="settingsRow">
+            <Label className="settingsRowLabel" htmlFor="telegram-token">
+              {t("telegramSettings.token")}
+            </Label>
+            <div className="telegramToken">
+              <Input
+                className="font-mono"
+                id="telegram-token"
+                autoComplete="off"
+                autoCapitalize="none"
+                spellCheck={false}
+                required={enabled}
+                disabled={isSubmitting}
+                type={visible ? "text" : "password"}
+                {...register("bot_token")}
+              />
+              <Button
+                aria-label={t(
+                  visible ? "telegramSettings.hide" : "telegramSettings.show",
+                )}
+                title={t(
+                  visible ? "telegramSettings.hide" : "telegramSettings.show",
+                )}
+                onClick={() => setVisible(!visible)}
+              >
+                {visible ? <EyeOff size={16} /> : <Eye size={16} />}
+              </Button>
+            </div>
+          </div>
+          <Label className="settingsRow">
+            <span className="settingsRowLabel">
+              {t("telegramSettings.chat")}
+            </span>
+            <Input
+              className="font-mono"
+              required={enabled}
+              disabled={isSubmitting}
+              {...register("chat_id")}
+            />
+          </Label>
+          <Label className="settingsRow">
+            <span className="settingsRowLabel">
+              {t("telegramSettings.base")}
+            </span>
+            <Input
+              type="url"
+              className="font-mono"
+              placeholder={t("telegramSettings.basePlaceholder")}
+              autoCapitalize="none"
+              spellCheck={false}
+              disabled={isSubmitting}
+              {...register("api_base")}
+            />
+          </Label>
+          <footer className="settingsActions">
+            <Button
+              disabled={!canTest || testing || isSubmitting}
+              onClick={test}
+            >
+              <Send size={14} />
+              {t(
+                testing ? "telegramSettings.testing" : "telegramSettings.test",
+              )}
+            </Button>
+            <Button
+              type="submit"
+              className="primary"
+              disabled={isSubmitting || testing}
+            >
+              {t(isSubmitting ? "loading" : "telegramSettings.save")}
+            </Button>
+          </footer>
+        </Card>
+        <Card className="settingsCard">
+          <header className="settingsCardHeader">
+            <h2>{t("telegramSettings.rules")}</h2>
+          </header>
+          {rules.map((rule) => (
+            <Label key={rule} className="settingsRow telegramToggle">
+              <span className="settingsRowLabel">
+                {t(`telegramSettings.ruleLabels.${rule}`)}
+              </span>
+              <Switch
+                role="switch"
+                disabled={isSubmitting}
+                {...register(`events.${rule}`)}
+              />
+            </Label>
+          ))}
+          <div className="telegramThresholds">
+            {thresholds.map(({ name, min, max, unit }) => (
+              <Label key={name}>
+                {t(`telegramSettings.thresholds.${name}`)}
+                <span className="telegramNumber">
+                  <Input
+                    type="number"
+                    min={min}
+                    max={max}
+                    step={1}
+                    required
+                    disabled={isSubmitting}
+                    {...register(name, { valueAsNumber: true })}
+                  />
+                  <span>{t(`telegramSettings.units.${unit}`)}</span>
+                </span>
+              </Label>
+            ))}
+          </div>
+        </Card>
+      </form>
+      <NotificationLogs />
+    </div>
+  );
+}

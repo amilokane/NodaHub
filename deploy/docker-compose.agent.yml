@@ -1,0 +1,15 @@
+name: nodahub-agent
+services:
+  agent:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.agent
+    restart: unless-stopped
+    network_mode: host
+    environment:
+      NODAHUB_HUB_URL: ${NODAHUB_HUB_URL:?set public Hub URL}
+      NODAHUB_NODE_TOKEN: ${NODAHUB_NODE_TOKEN:?set node token}
+    volumes:
+      - agent-data:/agent-data
+volumes:
+  agent-data:

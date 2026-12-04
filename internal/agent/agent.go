@@ -1,0 +1,201 @@
+package agent
+
+import (
+	"context"
+	"errors"
+	"github.com/gorilla/websocket"
+	"github.com/nodahub/nodahub/internal/config"
+	p "github.com/nodahub/nodahub/internal/protocol"
+	"github.com/nodahub/nodahub/internal/version"
+	"math/rand/v2"
+	"net/http"
+	"net/url"
+	"os"
+	"runtime"
+	"sync"
+	"time"
+)
+
+type CommandHandler func(context.Context, p.Envelope) (p.Envelope, error)
+type Client struct {
+	Config        config.AgentConfig
+	Supervisor    *MultiKernelSupervisor
+	Handler       CommandHandler
+	RuntimeStatus func() map[string]p.KernelRuntimeInfo
+}
+
+func (c *Client) Run(ctx context.Context) error {
+	u, e := url.Parse(c.Config.HubURL)
+	if e != nil {
+		return e
+	}
+	switch u.Scheme {
+	case "https", "wss":
+		u.Scheme = "wss"
+	case "http", "ws":
+		u.Scheme = "ws"
+	default:
+		return errors.New("invalid hub scheme")
+	}
+	if u.Host == "" || u.User != nil || c.Config.HeartbeatInterval <= 0 {
+		return errors.New("invalid agent configuration")
+	}
+	u.Path = u.JoinPath("ws/agent").Path
+	u.RawQuery = ""
+	u.Fragment = ""
+	start := time.Now()
+	delay := time.Second
+	for ctx.Err() == nil {
+		conn, resp, e := websocket.DefaultDialer.DialContext(ctx, u.String(), http.Header{"Authorization": []string{"Bearer " + c.Config.NodeToken}})
+		if e == nil {
+			connected := time.Now()
+			c.session(ctx, conn, start)
+			if time.Since(connected) > time.Minute {
+				delay = time.Second
+			}
+		} else if resp != nil {
+			resp.Body.Close()
+		}
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-time.After(delay + time.Duration(rand.Int64N(int64(delay/4)))):
+		}
+		delay = min(30*time.Second, delay*2)
+	}
+	return nil
+}
+func (c *Client) session(parent context.Context, conn *websocket.Conn, start time.Time) {
+	ctx, cancel := context.WithCancel(parent)
+	var wg sync.WaitGroup
+	defer func() { cancel(); conn.Close(); wg.Wait() }()
+	conn.SetReadLimit(1 << 20)
+	var writeMu sync.Mutex
+	send := func(env p.Envelope) error {
+		writeMu.Lock()
+		defer writeMu.Unlock()
+		conn.SetWriteDeadline(time.Now().Add(5 * time.Second))
+		return conn.WriteJSON(env)
+	}
+	host, _ := os.Hostname()
+	status := c.RuntimeStatus
+	if status == nil {
+		status = func() map[string]p.KernelRuntimeInfo { return map[string]p.KernelRuntimeInfo{} }
+	}
+	hello, _ := p.NewEnvelope(p.Hello, "", p.HelloPayload{AgentVersion: version.Version, OS: runtime.GOOS, Arch: runtime.GOARCH, Hostname: host, Kernels: status()})
+	if send(hello) != nil {
+		return
+	}
+	messages := make(chan p.Envelope)
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		defer cancel()
+		for {
+			var m p.Envelope
+			if conn.ReadJSON(&m) != nil {
+				return
+			}
+			select {
+			case messages <- m:
+			case <-ctx.Done():
+				return
+			}
+		}
+	}()
+	tick := time.NewTicker(c.Config.HeartbeatInterval)
+	defer tick.Stop()
+	interval := c.Config.TrafficInterval
+	if interval <= 0 {
+		interval = 10 * time.Second
+	}
+	report := time.NewTicker(interval)
+	defer report.Stop()
+	s := sampler{}
+	s.cpu()
+	// Keep kernel commands and ping responsive during a multi-target probe.
+	// One worker per session also bounds concurrency across overlapping requests.
+	probes := make(chan p.Envelope, 1)
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case m := <-probes:
+				ack := handleProbe(ctx, m.Payload)
+				env, err := p.NewEnvelope(p.ProbeLatencyAck, m.RequestID, ack)
+				if err != nil || send(env) != nil {
+					cancel()
+					return
+				}
+			}
+		}
+	}()
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case m := <-messages:
+				var env p.Envelope
+				var e error
+				if m.Type == p.ProbeLatency {
+					select {
+					case probes <- m:
+						continue
+					default:
+						busy := p.ProbeLatencyAckPayload{CommandAckPayload: p.CommandAckPayload{Error: "probe busy"}}
+						env, e = p.NewEnvelope(p.ProbeLatencyAck, m.RequestID, busy)
+					}
+				} else if m.Type == p.Ping {
+					env, e = p.NewEnvelope(p.Pong, m.RequestID, p.PongPayload{})
+				} else if c.Handler != nil {
+					env, e = c.Handler(ctx, m)
+				} else {
+					e = errors.New("unsupported command")
+				}
+				if e != nil {
+					env, _ = p.NewEnvelope(p.CommandAck, m.RequestID, p.CommandAckPayload{Error: e.Error()})
+				}
+				env.RequestID = m.RequestID
+				if send(env) != nil {
+					cancel()
+					return
+				}
+			}
+		}
+	}()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-report.C:
+			if c.Supervisor != nil {
+				entries, _ := c.Supervisor.traffic(true)
+				if len(entries) > 0 {
+					env, _ := p.NewEnvelope(p.TrafficReport, "", map[string]any{"entries": entries})
+					if send(env) != nil {
+						return
+					}
+				}
+			}
+		case <-tick.C:
+			h := s.sample(c.Config.DataDir)
+			h.UptimeSec = int64(time.Since(start).Seconds())
+			h.Kernels = status()
+			if c.Supervisor != nil {
+				_, m := c.Supervisor.traffic(false)
+				h.UpRate, h.DownRate, h.ActiveConnections = m.UpRate, m.DownRate, m.ActiveConnections
+			}
+			env, _ := p.NewEnvelope(p.Heartbeat, "", h)
+			if send(env) != nil {
+				return
+			}
+
+		}
+	}
+}

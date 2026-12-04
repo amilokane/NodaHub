@@ -1,0 +1,81 @@
+package crypto
+
+import (
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/pem"
+	"errors"
+	"github.com/golang-jwt/jwt/v5"
+	"golang.org/x/crypto/bcrypt"
+	"golang.org/x/crypto/curve25519"
+	"math/big"
+	"net"
+	"time"
+)
+
+func RandomHex(n int) string { b := make([]byte, n); rand.Read(b); return hex.EncodeToString(b) }
+func HashPassword(pass string) (string, error) {
+	b, e := bcrypt.GenerateFromPassword([]byte(pass), bcrypt.DefaultCost)
+	return string(b), e
+}
+func CheckPassword(hash, pass string) bool {
+	return bcrypt.CompareHashAndPassword([]byte(hash), []byte(pass)) == nil
+}
+
+type Claims struct {
+	AdminID  int64  `json:"admin_id"`
+	Username string `json:"username"`
+	jwt.RegisteredClaims
+}
+
+func IssueJWT(secret string, id int64, user string, ttl time.Duration) (string, error) {
+	return jwt.NewWithClaims(jwt.SigningMethodHS256, Claims{id, user, jwt.RegisteredClaims{ExpiresAt: jwt.NewNumericDate(time.Now().Add(ttl))}}).SignedString([]byte(secret))
+}
+func ParseJWT(secret, token string) (*Claims, error) {
+	c := new(Claims)
+	_, e := jwt.ParseWithClaims(token, c, func(*jwt.Token) (any, error) { return []byte(secret), nil }, jwt.WithValidMethods([]string{"HS256"}), jwt.WithExpirationRequired())
+	return c, e
+}
+func RealityKeyPair() (private, public string, err error) {
+	b := make([]byte, 32)
+	rand.Read(b)
+	pub, e := curve25519.X25519(b, curve25519.Basepoint)
+	return base64.RawURLEncoding.EncodeToString(b), base64.RawURLEncoding.EncodeToString(pub), e
+}
+func SS2022PSK(size int) (string, error) {
+	if size != 16 && size != 32 {
+		return "", errors.New("invalid key size")
+	}
+	b := make([]byte, size)
+	rand.Read(b)
+	return base64.StdEncoding.EncodeToString(b), nil
+}
+func SelfSigned(host string, ttl time.Duration, sans ...string) (cert, key []byte, err error) {
+	k, e := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if e != nil {
+		return nil, nil, e
+	}
+	serial, e := rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 128))
+	if e != nil {
+		return nil, nil, e
+	}
+	c := x509.Certificate{SerialNumber: serial, Subject: pkix.Name{CommonName: host}, NotBefore: time.Now().Add(-time.Minute), NotAfter: time.Now().Add(ttl), KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}}
+	for _, host := range append([]string{host}, sans...) {
+		if ip := net.ParseIP(host); ip != nil {
+			c.IPAddresses = append(c.IPAddresses, ip)
+		} else {
+			c.DNSNames = append(c.DNSNames, host)
+		}
+	}
+	der, e := x509.CreateCertificate(rand.Reader, &c, &c, &k.PublicKey, k)
+	if e != nil {
+		return nil, nil, e
+	}
+	d, e := x509.MarshalECPrivateKey(k)
+	return pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: d}), e
+}

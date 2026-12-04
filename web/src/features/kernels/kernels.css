@@ -1,0 +1,105 @@
+.kernelOverview {
+  display: grid;
+  gap: 12px;
+}
+.kernelToolbar {
+  justify-content: flex-start;
+  margin: 0 0 4px;
+}
+.kernelCounts {
+  margin-inline-start: auto;
+  font-variant-numeric: tabular-nums;
+}
+.kernelHost {
+  min-width: 0;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--card);
+}
+.kernelHostHead,
+.kernelHostLink {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.kernelHostHead {
+  flex-wrap: wrap;
+  padding: 11px 16px;
+  border-bottom: 1px solid var(--border);
+  background: color-mix(in oklch, var(--muted) 40%, var(--card));
+  border-radius: 12px 12px 0 0;
+}
+.kernelHostLink {
+  max-width: 100%;
+}
+.kernelHostLink strong {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.kernelHostLink svg {
+  flex: none;
+  color: var(--muted-foreground);
+}
+.kernelHostLink:hover strong {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.kernelPlatform {
+  margin-inline-start: auto;
+  font-family: var(--font-mono);
+  overflow-wrap: anywhere;
+}
+.kernelGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 325px), 1fr));
+}
+.kernelGrid .kernelControl {
+  border: 0;
+  border-radius: 12px;
+  padding: 12px 16px;
+}
+.kernelControl {
+  gap: 9px;
+  align-content: start;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+}
+.kernelControl h2 {
+  font-size: 14px;
+}
+.kernelMeta,
+.kernelMeta > div {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.kernelMeta {
+  column-gap: 14px;
+  font-size: 12px;
+}
+.kernelMeta dt {
+  color: var(--muted-foreground);
+}
+.kernelMeta dd {
+  font-family: var(--font-mono);
+}
+.kernelControl .row.wrap > .btn {
+  min-height: 28px;
+  padding: 3px 8px;
+  font-size: 12px;
+}
+@media (min-width: 980px) {
+  .kernelGrid > .kernelControl + .kernelControl {
+    border-inline-start: 1px solid var(--border);
+    border-start-start-radius: 0;
+    border-end-start-radius: 0;
+  }
+}
+@media (max-width: 760px) {
+  .kernelCounts {
+    flex-basis: 100%;
+  }
+}

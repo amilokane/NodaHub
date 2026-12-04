@@ -1,0 +1,108 @@
+.relayCard,
+.relayHop,
+.relayMeta {
+  display: grid;
+  min-width: 0;
+  gap: 5px;
+  overflow-wrap: anywhere;
+}
+.relayCard {
+  gap: 14px;
+}
+.relayCard .switch {
+  flex: none;
+}
+.relayPath {
+  display: grid;
+  align-items: center;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  gap: 12px;
+}
+.relayPath > svg,
+.relayForm p {
+  color: var(--muted-foreground);
+}
+.relayHop {
+  height: 100%;
+  align-content: start;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: color-mix(in oklch, var(--muted) 45%, var(--card));
+}
+.relayHop .badge {
+  background: var(--card);
+}
+.relayFooter,
+.relayActions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.relayFooter {
+  justify-content: space-between;
+}
+.relayMeta {
+  flex: 1 1 180px;
+  font-size: 13px;
+}
+.relayMeta:empty {
+  flex-basis: 0;
+}
+.relayMeta p {
+  white-space: pre-wrap;
+}
+.relayActions {
+  justify-content: flex-end;
+}
+.relayForm legend {
+  padding-bottom: 6px;
+  font-size: 13px;
+  font-weight: 550;
+}
+.relayForm p {
+  font-size: 13px;
+}
+.relaySegments {
+  width: fit-content;
+  max-width: 100%;
+  margin-bottom: 5px;
+}
+.relaySegments button {
+  white-space: normal;
+}
+.relayForm select,
+.relayForm textarea {
+  width: 100%;
+}
+.relayForm textarea {
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  padding: 7px 11px;
+  resize: vertical;
+}
+.relayNotice {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--ring);
+  border-radius: 6px;
+  background: var(--muted);
+  font-size: 13px;
+}
+.relayNotice svg {
+  flex: none;
+  margin-top: 2px;
+}
+@media (max-width: 540px) {
+  .relayPath {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 5px;
+  }
+  .relayPath > svg {
+    margin-left: 13px;
+    transform: rotate(90deg);
+  }
+}
