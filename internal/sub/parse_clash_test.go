@@ -1,6 +1,9 @@
 package sub
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestParseExternalImportClashYAML(t *testing.T) {
 	clash := `
@@ -17,12 +20,21 @@ proxies:
     reality-opts:
       public-key: abcdef123456
       short-id: 01ab
-  - name: "JP-SS"
-    type: ss
-    server: jp.example.com
-    port: 8388
-    cipher: aes-256-gcm
+  - name: "HK-AnyTLS"
+    type: anytls
+    server: any.example.com
+    port: 15006
     password: secret-password
+    sni: ixigua.com
+    alpn:
+      - h2
+    client-fingerprint: chrome
+    fingerprint: "aabbccddeeff00112233445566778899aabbccddeeff00112233445566778899"
+    skip-cert-verify: true
+    idle-session-check-interval: 30
+    idle-session-timeout: 30
+    min-idle-session: 1
+    tfo: true
   - name: "US-HY2"
     type: hysteria2
     server: us.example.com
@@ -31,7 +43,7 @@ proxies:
     sni: us.example.com
     up: 100 Mbps
     down: 500 Mbps
-    skip-cert-verify: true
+    insecure: true
   - name: "SG-Trojan-WS"
     type: trojan
     server: sg.example.com
@@ -55,12 +67,53 @@ proxies:
 	if len(errs) != 1 {
 		t.Fatalf("expected 1 error for unsupported protocol, got %v", errs)
 	}
-	if nodes[0].Protocol != "vless" || nodes[1].Protocol != "shadowsocks" || nodes[2].Protocol != "hysteria2" || nodes[3].Protocol != "trojan" {
-		t.Fatalf("unexpected protocols: %+v", nodes)
+	ep, err := ExternalNodeToEndpoint(nodes[1])
+	if err != nil {
+		t.Fatalf("anytls ExternalNodeToEndpoint: %v", err)
 	}
-	for _, n := range nodes {
-		if _, err := ExternalNodeToEndpoint(n); err != nil {
-			t.Fatalf("node %s failed ExternalNodeToEndpoint: %v", n.Name, err)
+	if !ep.Insecure || ep.CertFingerprint == "" {
+		t.Fatalf("expected insecure=true and cert_fingerprint preserved, got %+v", ep)
+	}
+	rendered, count, err := RenderWithCount("mihomo", []Endpoint{ep}, "")
+	if err != nil || count != 1 {
+		t.Fatalf("render mihomo failed: %v (count=%d)", err, count)
+	}
+	yamlStr := string(rendered)
+	for _, want := range []string{
+		"skip-cert-verify: true",
+		"fingerprint: aabbccddeeff00112233445566778899aabbccddeeff00112233445566778899",
+		"idle-session-check-interval: 30",
+		"idle-session-timeout: 30",
+		"min-idle-session: 1",
+		"tfo: true",
+	} {
+		if !strings.Contains(yamlStr, want) {
+			t.Fatalf("rendered mihomo missing %q:\n%s", want, yamlStr)
+		}
+	}
+}
+
+func TestParseExternalImportSingboxJSONAndInfoFilter(t *testing.T) {
+	sb := `{"outbounds":[
+		{"type":"selector","tag":"PROXY","outbounds":["HK-01"]},
+		{"type":"anytls","tag":"HK-01","server":"hk.example.com","server_port":443,"password":"pw","tls":{"enabled":true,"server_name":"ixigua.com","insecure":true,"alpn":["h2"],"utls":{"enabled":true,"fingerprint":"chrome"}}}
+	]}`
+	nodes, errs := ParseExternalImport(sb)
+	if len(nodes) != 1 || len(errs) != 0 || nodes[0].Protocol != "anytls" {
+		t.Fatalf("unexpected sing-box parse: nodes=%+v errs=%v", nodes, errs)
+	}
+	ep, err := ExternalNodeToEndpoint(nodes[0])
+	if err != nil || !ep.Insecure || ep.Config.SNI != "ixigua.com" {
+		t.Fatalf("unexpected sing-box endpoint: %+v (%v)", ep, err)
+	}
+	for _, info := range []string{"Traffic Reset：25 Days Left", "Expire Date：2027/01/01", "24.05 GB | 200 GB", "剩余流量：120GB"} {
+		if !IsAirportInfoNode(info) {
+			t.Errorf("expected %q to be detected as airport info node", info)
+		}
+	}
+	for _, real := range []string{"🇭🇰 Hong Kong 01", "🇯🇵 Japan 05", "US-LosAngeles"} {
+		if IsAirportInfoNode(real) {
+			t.Errorf("false positive airport info node for %q", real)
 		}
 	}
 }

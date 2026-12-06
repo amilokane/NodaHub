@@ -27,6 +27,8 @@ export function ImportExternalModal({ onClose }: { onClose: () => void }) {
   const [userAgent, setUserAgent] = useState("");
   const [content, setContent] = useState("");
   const [tags, setTags] = useState("");
+  const [filterInfo, setFilterInfo] = useState(true);
+  const [forceInsecure, setForceInsecure] = useState(false);
   const [result, setResult] = useState<ImportResult | null>(null);
   const load = useMutation({
     mutationFn: () =>
@@ -38,10 +40,14 @@ export function ImportExternalModal({ onClose }: { onClose: () => void }) {
               url: url.trim(),
               user_agent: userAgent || undefined,
               tags: splitTags(tags),
+              filter_info: filterInfo,
+              force_insecure: forceInsecure,
             }
           : {
               content,
               tags: splitTags(tags),
+              filter_info: filterInfo,
+              force_insecure: forceInsecure,
             },
       ),
     onSuccess: async (response) => {
@@ -164,6 +170,28 @@ export function ImportExternalModal({ onClose }: { onClose: () => void }) {
             {t("tags")}
             <Input value={tags} onChange={(e) => setTags(e.target.value)} />
           </Label>
+          <label
+            className="row"
+            style={{ gap: "0.5rem", alignItems: "center", cursor: "pointer" }}
+          >
+            <input
+              type="checkbox"
+              checked={filterInfo}
+              onChange={(e) => setFilterInfo(e.target.checked)}
+            />
+            <span>{t("externalNodes.filterInfo")}</span>
+          </label>
+          <label
+            className="row"
+            style={{ gap: "0.5rem", alignItems: "center", cursor: "pointer" }}
+          >
+            <input
+              type="checkbox"
+              checked={forceInsecure}
+              onChange={(e) => setForceInsecure(e.target.checked)}
+            />
+            <span>{t("externalNodes.forceInsecure")}</span>
+          </label>
           {load.error && <p role="alert">{load.error.message}</p>}
           <div className="externalFooter">
             <Button onClick={onClose}>{t("cancel")}</Button>

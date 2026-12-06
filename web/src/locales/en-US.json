@@ -1328,6 +1328,8 @@
     "subscriptionUrlPlaceholder": "https://sub.example.com/api/v1/client/subscribe?token=...",
     "subscriptionUA": "Fetch User-Agent",
     "uaAuto": "Auto-detect (Clash YAML first, fallback to Base64)",
+    "filterInfo": "Filter out subscription traffic/expiry info placeholders",
+    "forceInsecure": "Force skip TLS certificate verification (skip-cert-verify)",
     "imported": "Nodes imported successfully · {{n}}",
     "importErrors": "Failed lines · {{n}}",
     "lineError": "Line {{line}} · {{reason}}",

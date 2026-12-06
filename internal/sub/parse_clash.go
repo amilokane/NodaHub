@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"regexp"
 	"strconv"
 	"strings"
 
@@ -12,17 +13,58 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// ParseExternalImport accepts Clash/Mihomo YAML subscriptions, Base64-encoded
-// proxy URI lists, or plain multi-line proxy URIs.
+// ParseExternalImport accepts Clash/Mihomo YAML subscriptions, sing-box JSON
+// subscriptions, Base64-encoded proxy URI lists, or plain multi-line proxy URIs.
 func ParseExternalImport(content string) ([]model.ExternalNode, []string) {
 	trimmed := strings.TrimSpace(strings.TrimPrefix(content, "\uFEFF"))
 	if trimmed == "" {
 		return []model.ExternalNode{}, []string{}
 	}
+	if nodes, errs, ok := parseSingboxJSON(trimmed); ok {
+		return nodes, errs
+	}
 	if nodes, errs, ok := parseClashYAML(trimmed); ok {
 		return nodes, errs
 	}
 	return ParseExternalURIs(trimmed)
+}
+
+var infoBandwidthPattern = regexp.MustCompile(`(?i)\b\d+(?:\.\d+)?\s*(?:kb|mb|gb|tb)\s*[|/]\s*\d+(?:\.\d+)?\s*(?:kb|mb|gb|tb)\b`)
+
+// IsAirportInfoNode reports whether a node name looks like a non-proxy
+// informational placeholder inserted by subscription providers (traffic, expiry, notices).
+func IsAirportInfoNode(name string) bool {
+	lower := strings.ToLower(strings.TrimSpace(name))
+	if lower == "" {
+		return false
+	}
+	if infoBandwidthPattern.MatchString(lower) {
+		return true
+	}
+	for _, kw := range []string{
+		"traffic reset", "expire date", "expired", "remaining traffic", "reset day",
+		"剩余流量", "套餐到期", "到期时间", "过期时间", "距离下次重置", "流量重置",
+		"官网", "最新网址", "防失联", "群组", "客服", "续费", "公告", "使用说明",
+	} {
+		if strings.Contains(lower, kw) {
+			return true
+		}
+	}
+	return false
+}
+
+// ApplyForceInsecure enables skip-cert-verify / insecure on every node config.
+func ApplyForceInsecure(nodes []model.ExternalNode) {
+	for i := range nodes {
+		var cfg model.ExternalNodeConfig
+		if json.Unmarshal([]byte(nodes[i].ConfigJSON), &cfg) != nil {
+			continue
+		}
+		cfg.Insecure = true
+		if b, err := json.Marshal(cfg); err == nil {
+			nodes[i].ConfigJSON = string(b)
+		}
+	}
 }
 
 type clashDocument struct {
@@ -55,6 +97,20 @@ func parseClashYAML(content string) ([]model.ExternalNode, []string, bool) {
 	return nodes, errs, true
 }
 
+var clashMappedKeys = map[string]bool{
+	"name": true, "type": true, "server": true, "port": true,
+	"uuid": true, "password": true, "cipher": true, "flow": true,
+	"tls": true, "sni": true, "servername": true, "alpn": true,
+	"skip-cert-verify": true, "skip_cert_verify": true, "insecure": true,
+	"allow-insecure": true, "allowInsecure": true, "tls-skip-cert-verify": true,
+	"client-fingerprint": true, "fingerprint": true,
+	"network": true, "ws-opts": true, "grpc-opts": true, "xhttp-opts": true,
+	"reality-opts": true, "obfs": true, "obfs-password": true,
+	"up": true, "down": true, "congestion-controller": true,
+	// Exclude group/proxy-chain references that may not exist in NodaHub templates.
+	"dialer-proxy": true,
+}
+
 func parseClashProxy(m map[string]any) (model.ExternalNode, error) {
 	typ := strings.ToLower(strings.TrimSpace(yamlString(m["type"])))
 	name := strings.TrimSpace(yamlString(m["name"]))
@@ -71,8 +127,19 @@ func parseClashProxy(m map[string]any) (model.ExternalNode, error) {
 		n.Name = net.JoinHostPort(host, strconv.Itoa(port))
 	}
 	var c model.ExternalNodeConfig
-	c.Insecure = yamlBool(m["skip-cert-verify"])
+	c.Insecure = yamlBool(m["skip-cert-verify"]) ||
+		yamlBool(m["skip_cert_verify"]) ||
+		yamlBool(m["insecure"]) ||
+		yamlBool(m["allow-insecure"]) ||
+		yamlBool(m["allowInsecure"]) ||
+		yamlBool(m["tls-skip-cert-verify"])
+	if tlsMap, ok := yamlMap(m["tls"]); ok {
+		if yamlBool(tlsMap["insecure"]) || yamlBool(tlsMap["skip-cert-verify"]) {
+			c.Insecure = true
+		}
+	}
 	c.Fingerprint = yamlString(m["client-fingerprint"])
+	c.CertFingerprint = strings.TrimSpace(yamlString(m["fingerprint"]))
 	c.ALPN = yamlStringSlice(m["alpn"])
 
 	netType := strings.ToLower(strings.TrimSpace(yamlString(m["network"])))
@@ -170,6 +237,18 @@ func parseClashProxy(m map[string]any) (model.ExternalNode, error) {
 		return n, fmt.Errorf("unsupported proxy protocol %q", typ)
 	}
 
+	// Preserve all unmapped Clash/Mihomo fields losslessly for Mihomo export.
+	extra := map[string]any{}
+	for k, v := range m {
+		if clashMappedKeys[k] || v == nil {
+			continue
+		}
+		extra[k] = sanitizeJSONValue(v)
+	}
+	if len(extra) > 0 {
+		c.ClashExtra = extra
+	}
+
 	c, err := normalizeExternalConfig(n, c)
 	if err != nil {
 		return n, err
@@ -180,6 +259,144 @@ func parseClashProxy(m map[string]any) (model.ExternalNode, error) {
 	}
 	n.ConfigJSON = string(rawJSON)
 	return n, nil
+}
+
+func parseSingboxJSON(content string) ([]model.ExternalNode, []string, bool) {
+	if !strings.HasPrefix(content, "{") {
+		return nil, nil, false
+	}
+	var doc struct {
+		Outbounds []map[string]any `json:"outbounds"`
+	}
+	if err := json.Unmarshal([]byte(content), &doc); err != nil || len(doc.Outbounds) == 0 {
+		return nil, nil, false
+	}
+	nodes := make([]model.ExternalNode, 0, len(doc.Outbounds))
+	errs := []string{}
+	for _, ob := range doc.Outbounds {
+		typ := strings.ToLower(strings.TrimSpace(yamlString(ob["type"])))
+		switch typ {
+		case "direct", "block", "dns", "selector", "urltest":
+			continue
+		}
+		node, err := parseSingboxOutbound(ob, typ)
+		if err != nil {
+			tag := yamlString(ob["tag"])
+			if tag != "" {
+				errs = append(errs, fmt.Sprintf("outbound %q: %s", tag, err))
+			} else {
+				errs = append(errs, err.Error())
+			}
+			continue
+		}
+		nodes = append(nodes, node)
+	}
+	return nodes, errs, true
+}
+
+func parseSingboxOutbound(m map[string]any, typ string) (model.ExternalNode, error) {
+	n := model.ExternalNode{
+		Name:     strings.TrimSpace(yamlString(m["tag"])),
+		Protocol: typ,
+		Host:     strings.TrimSpace(yamlString(m["server"])),
+		Port:     yamlInt(m["server_port"]),
+		Enabled:  true,
+		Tags:     []string{},
+	}
+	if n.Name == "" && n.Host != "" && n.Port > 0 {
+		n.Name = net.JoinHostPort(n.Host, strconv.Itoa(n.Port))
+	}
+	var c model.ExternalNodeConfig
+	if tlsMap, ok := yamlMap(m["tls"]); ok && yamlBool(tlsMap["enabled"]) {
+		c.Security = "tls"
+		c.SNI = yamlString(tlsMap["server_name"])
+		c.Insecure = yamlBool(tlsMap["insecure"])
+		c.ALPN = yamlStringSlice(tlsMap["alpn"])
+		if utls, ok := yamlMap(tlsMap["utls"]); ok && yamlBool(utls["enabled"]) {
+			c.Fingerprint = yamlString(utls["fingerprint"])
+		}
+		if reality, ok := yamlMap(tlsMap["reality"]); ok && yamlBool(reality["enabled"]) {
+			c.Security = "reality"
+			c.RealityPublicKey = yamlString(reality["public_key"])
+			c.RealityShortID = yamlString(reality["short_id"])
+		}
+	}
+	if tr, ok := yamlMap(m["transport"]); ok {
+		switch strings.ToLower(yamlString(tr["type"])) {
+		case "ws":
+			c.Transport = "ws"
+			c.WSPath = yamlString(tr["path"])
+			if h, ok := yamlMap(tr["headers"]); ok {
+				c.WSHost = yamlString(h["Host"])
+				if c.WSHost == "" {
+					c.WSHost = yamlString(h["host"])
+				}
+			}
+		case "grpc":
+			c.Transport = "grpc"
+			c.GRPCServiceName = yamlString(tr["service_name"])
+		}
+	}
+	switch typ {
+	case "vless":
+		c.UUID = yamlString(m["uuid"])
+		c.Flow = yamlString(m["flow"])
+	case "vmess":
+		c.UUID = yamlString(m["uuid"])
+	case "trojan", "anytls":
+		c.Password = yamlString(m["password"])
+	case "shadowsocks":
+		c.SSMethod = yamlString(m["method"])
+		c.Password = yamlString(m["password"])
+	case "hysteria2":
+		c.Password = yamlString(m["password"])
+		c.Hy2UpMbps = yamlInt(m["up_mbps"])
+		c.Hy2DownMbps = yamlInt(m["down_mbps"])
+		if obfs, ok := yamlMap(m["obfs"]); ok {
+			c.Hy2ObfsPass = yamlString(obfs["password"])
+		}
+	case "tuic":
+		c.UUID = yamlString(m["uuid"])
+		c.Password = yamlString(m["password"])
+		c.TUICCongestion = yamlString(m["congestion_control"])
+	default:
+		return n, fmt.Errorf("unsupported sing-box outbound type %q", typ)
+	}
+	c, err := normalizeExternalConfig(n, c)
+	if err != nil {
+		return n, err
+	}
+	b, err := json.Marshal(c)
+	if err != nil {
+		return n, err
+	}
+	n.ConfigJSON = string(b)
+	return n, nil
+}
+
+func sanitizeJSONValue(v any) any {
+	switch x := v.(type) {
+	case map[string]any:
+		out := make(map[string]any, len(x))
+		for k, val := range x {
+			out[k] = sanitizeJSONValue(val)
+		}
+		return out
+	case map[any]any:
+		out := make(map[string]any, len(x))
+		for k, val := range x {
+			out[fmt.Sprint(k)] = sanitizeJSONValue(val)
+		}
+		return out
+	case []any:
+		out := make([]any, len(x))
+		for i, item := range x {
+			out[i] = sanitizeJSONValue(item)
+		}
+		return out
+	default:
+		return v
+	}
 }
 
 func yamlString(v any) string {

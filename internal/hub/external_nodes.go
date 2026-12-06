@@ -132,10 +132,12 @@ func (s *Server) externalNodes(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) importExternalNodes(w http.ResponseWriter, r *http.Request) {
 	var input struct {
-		URL       string   `json:"url"`
-		Content   string   `json:"content"`
-		UserAgent string   `json:"user_agent"`
-		Tags      []string `json:"tags"`
+		URL           string   `json:"url"`
+		Content       string   `json:"content"`
+		UserAgent     string   `json:"user_agent"`
+		Tags          []string `json:"tags"`
+		FilterInfo    *bool    `json:"filter_info"`
+		ForceInsecure bool     `json:"force_insecure"`
 	}
 	if !body(w, r, &input) {
 		return
@@ -166,6 +168,22 @@ func (s *Server) importExternalNodes(w http.ResponseWriter, r *http.Request) {
 		}
 		nodes, errs = sub.ParseExternalImport(content)
 	}
+	filterInfo := input.FilterInfo == nil || *input.FilterInfo
+	filteredCount := 0
+	if filterInfo {
+		kept := make([]model.ExternalNode, 0, len(nodes))
+		for _, n := range nodes {
+			if sub.IsAirportInfoNode(n.Name) {
+				filteredCount++
+				continue
+			}
+			kept = append(kept, n)
+		}
+		nodes = kept
+	}
+	if input.ForceInsecure {
+		sub.ApplyForceInsecure(nodes)
+	}
 	for i := range nodes {
 		nodes[i].Tags = input.Tags
 	}
@@ -176,7 +194,7 @@ func (s *Server) importExternalNodes(w http.ResponseWriter, r *http.Request) {
 		result(w, nil, err)
 		return
 	}
-	reply(w, http.StatusOK, map[string]any{"imported": imported, "errors": errs})
+	reply(w, http.StatusOK, map[string]any{"imported": imported, "errors": errs, "filtered_info": filteredCount})
 }
 
 func isSingleHTTPURL(raw string) bool {

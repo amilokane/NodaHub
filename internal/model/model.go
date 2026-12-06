@@ -107,28 +107,30 @@ type ExternalNode struct {
 }
 
 type ExternalNodeConfig struct {
-	UUID             string   `json:"uuid,omitempty"`
-	Password         string   `json:"password,omitempty"`
-	Transport        string   `json:"transport,omitempty"`
-	WSPath           string   `json:"ws_path,omitempty"`
-	WSHost           string   `json:"ws_host,omitempty"`
-	GRPCServiceName  string   `json:"grpc_service_name,omitempty"`
-	XHTTPPath        string   `json:"xhttp_path,omitempty"`
-	XHTTPHost        string   `json:"xhttp_host,omitempty"`
-	XHTTPMode        string   `json:"xhttp_mode,omitempty"`
-	Security         string   `json:"security,omitempty"`
-	SNI              string   `json:"sni,omitempty"`
-	ALPN             []string `json:"alpn,omitempty"`
-	Insecure         bool     `json:"insecure,omitempty"`
-	RealityPublicKey string   `json:"reality_public_key,omitempty"`
-	RealityShortID   string   `json:"reality_short_id,omitempty"`
-	Fingerprint      string   `json:"fingerprint,omitempty"`
-	Flow             string   `json:"flow,omitempty"`
-	SSMethod         string   `json:"ss_method,omitempty"`
-	Hy2UpMbps        int      `json:"hy2_up_mbps,omitempty"`
-	Hy2DownMbps      int      `json:"hy2_down_mbps,omitempty"`
-	Hy2ObfsPass      string   `json:"hy2_obfs_pass,omitempty"`
-	TUICCongestion   string   `json:"tuic_congestion,omitempty"`
+	UUID             string         `json:"uuid,omitempty"`
+	Password         string         `json:"password,omitempty"`
+	Transport        string         `json:"transport,omitempty"`
+	WSPath           string         `json:"ws_path,omitempty"`
+	WSHost           string         `json:"ws_host,omitempty"`
+	GRPCServiceName  string         `json:"grpc_service_name,omitempty"`
+	XHTTPPath        string         `json:"xhttp_path,omitempty"`
+	XHTTPHost        string         `json:"xhttp_host,omitempty"`
+	XHTTPMode        string         `json:"xhttp_mode,omitempty"`
+	Security         string         `json:"security,omitempty"`
+	SNI              string         `json:"sni,omitempty"`
+	ALPN             []string       `json:"alpn,omitempty"`
+	Insecure         bool           `json:"insecure,omitempty"`
+	CertFingerprint  string         `json:"cert_fingerprint,omitempty"`
+	RealityPublicKey string         `json:"reality_public_key,omitempty"`
+	RealityShortID   string         `json:"reality_short_id,omitempty"`
+	Fingerprint      string         `json:"fingerprint,omitempty"`
+	Flow             string         `json:"flow,omitempty"`
+	SSMethod         string         `json:"ss_method,omitempty"`
+	Hy2UpMbps        int            `json:"hy2_up_mbps,omitempty"`
+	Hy2DownMbps      int            `json:"hy2_down_mbps,omitempty"`
+	Hy2ObfsPass      string         `json:"hy2_obfs_pass,omitempty"`
+	TUICCongestion   string         `json:"tuic_congestion,omitempty"`
+	ClashExtra       map[string]any `json:"clash_extra,omitempty"`
 }
 
 type Relay struct {

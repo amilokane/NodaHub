@@ -1328,6 +1328,8 @@
     "subscriptionUrlPlaceholder": "https://sub.example.com/api/v1/client/subscribe?token=...",
     "subscriptionUA": "拉取客户端标识（User-Agent）",
     "uaAuto": "自动识别（优先 Clash YAML，回退 Base64）",
+    "filterInfo": "自动过滤机场流量 / 到期提示假节点",
+    "forceInsecure": "强制跳过 TLS 证书验证（skip-cert-verify，自签机场节点推荐）",
     "imported": "成功导入 {{n}} 个节点",
     "importErrors": "以下 {{n}} 行未能导入",
     "lineError": "第 {{line}} 行 · {{reason}}",

@@ -39,15 +39,17 @@ func ValidateTemplate(format, content string) error {
 
 type Endpoint struct {
 	kernel.ProxyEndpoint
-	Node           model.Node
-	KernelType     string
-	DialerProxy    string
-	Source         string
-	Insecure       bool
-	NodeRole       string
-	AccessMode     string
-	RelayRequired  bool
-	BlockCNInbound bool
+	Node            model.Node
+	KernelType      string
+	DialerProxy     string
+	Source          string
+	Insecure        bool
+	CertFingerprint string
+	ClashExtra      map[string]any
+	NodeRole        string
+	AccessMode      string
+	RelayRequired   bool
+	BlockCNInbound  bool
 }
 
 func (e Endpoint) WithRelay(name string) Endpoint {
@@ -274,11 +276,21 @@ func (e Endpoint) proxy(mih bool) obj {
 		return out
 	}
 	c := e.Config
-	p := obj{"type": e.Protocol, "server": e.Host, "name": e.Name, "port": e.Port, "udp": true}
+	p := obj{}
+	// Preserve lossless Clash/Mihomo extension parameters imported from third-party
+	// subscriptions (e.g. AnyTLS session options, ech-opts, tfo, smux, padding).
+	for k, v := range e.ClashExtra {
+		p[k] = v
+	}
+	p["type"], p["server"], p["name"], p["port"] = e.Protocol, e.Host, e.Name, e.Port
+	if _, hasUDP := p["udp"]; !hasUDP {
+		p["udp"] = true
+	}
 	opt(p, "dialer-proxy", e.DialerProxy)
 	if e.Insecure {
 		p["skip-cert-verify"] = true
 	}
+	opt(p, "fingerprint", e.CertFingerprint)
 	opt(p, "uuid", e.UUID)
 	opt(p, "password", e.Password)
 	opt(p, "flow", c.Flow)
