@@ -76,7 +76,8 @@ export function hostTuningStatusOptions(node: Node) {
   });
 }
 
-const installCommand = "sudo bash deploy/install-tuning.sh";
+const installCommand =
+  "curl -fsSL https://raw.githubusercontent.com/amilokane/NodaHub/main/deploy/install-tuning.sh | sudo bash";
 
 const stateTone: Record<JobState, string> = {
   queued: "info",

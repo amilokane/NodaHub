@@ -303,7 +303,8 @@ func (s *Server) install(w http.ResponseWriter, r *http.Request) {
 volumes:
   agent-data:
 `, url, n.Token)
-	reply(w, 200, model.InstallInfo{HubURL: url, NodeToken: n.Token, BinaryCmd: "nodahub " + args, SystemdCmd: "sudo bash deploy/install-agent.sh --bin ./nodahub --hub-url " + url + " --node-token " + n.Token, DockerCompose: compose})
+	systemdCmd := "curl -fsSL https://raw.githubusercontent.com/amilokane/NodaHub/main/deploy/install-agent.sh | sudo bash -s -- --hub-url " + url + " --node-token " + n.Token
+	reply(w, 200, model.InstallInfo{HubURL: url, NodeToken: n.Token, BinaryCmd: "nodahub " + args, SystemdCmd: systemdCmd, DockerCompose: compose})
 }
 
 var publicURLPattern = regexp.MustCompile(`^https?://[a-zA-Z0-9.\[\]:-]+(/[a-zA-Z0-9._~%/-]*)?$`)

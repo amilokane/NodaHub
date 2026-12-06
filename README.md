@@ -4,7 +4,7 @@
 
 **轻量、单二进制、控制面与数据面分离的自托管代理节点与订阅管理平台**
 
-[![Version](https://img.shields.io/badge/version-1.0.6-2563eb?style=flat-square)](internal/version/version.go)
+[![Version](https://img.shields.io/badge/version-1.0.7-2563eb?style=flat-square)](internal/version/version.go)
 [![Go](https://img.shields.io/badge/Go-1.27+-00ADD8?style=flat-square&logo=go&logoColor=white)](go.mod)
 [![Frontend](https://img.shields.io/badge/React_19-TypeScript-3178C6?style=flat-square&logo=react&logoColor=white)](web/package.json)
 [![Database](https://img.shields.io/badge/SQLite-WAL-003B57?style=flat-square&logo=sqlite&logoColor=white)](internal/db)
@@ -105,7 +105,7 @@ curl -fsSL https://raw.githubusercontent.com/amilokane/NodaHub/main/deploy/insta
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/amilokane/NodaHub/main/deploy/install.sh \
-  | sudo env NODAHUB_INSTALL_DIR=/srv/nodahub NODAHUB_REF=v1.0.6 bash -s -- hub.example.com
+  | sudo env NODAHUB_INSTALL_DIR=/srv/nodahub NODAHUB_REF=v1.0.7 bash -s -- hub.example.com
 ```
 
 </details>
@@ -127,23 +127,24 @@ curl -fsSL https://raw.githubusercontent.com/amilokane/NodaHub/main/deploy/insta
 
 脚本会通过终端隐藏输入提示读取节点令牌（不留命令历史），使用 `network_mode: host` 并授予回程探测所需的 `NET_RAW` 能力。在控制台创建并启动入站后，按所选协议放行对应 TCP/UDP 端口即可。
 
-#### 方式 B：Linux systemd 二进制安装
+#### 方式 B：Linux systemd 一键安装（零 Docker，最省内存）
 
 <details>
-<summary>展开查看 systemd 安装、升级与卸载步骤</summary>
+<summary>展开查看 systemd 一键安装、离线安装、升级与卸载步骤</summary>
 
-准备对应架构（`amd64` / `arm64`）的 `nodahub` Linux 可执行文件后运行：
+在任意 Linux `amd64` / `arm64` 节点上直接运行，脚本会自动从 GitHub Releases 下载对应架构二进制并校验 `SHA256SUMS.txt`：
 
 ```bash
-sudo bash deploy/install-agent.sh \
-  --bin ./nodahub \
-  --hub-url https://hub.example.com \
-  --node-token '粘贴完整节点令牌'
+curl -fsSL https://raw.githubusercontent.com/amilokane/NodaHub/main/deploy/install-agent.sh \
+  | sudo bash -s -- \
+    --hub-url https://hub.example.com \
+    --node-token '粘贴完整节点令牌'
 ```
 
+- 离线安装或指定本地二进制可附加 `--bin ./nodahub`，指定版本可附加 `--version v1.0.7`；
 - Agent 以专用非 root 系统用户 `nodahub-agent` 运行，仅授予回程探测所需的 `CAP_NET_RAW` 能力；
 - 配置文件位于 `/etc/nodahub-agent.env`（权限 `0600`），数据目录默认位于 `/var/lib/nodahub-agent`；
-- 升级时向同一脚本传入新二进制即可保留原配置和数据；卸载运行 `sudo bash deploy/install-agent.sh --uninstall`。
+- 升级时重新运行脚本即可保留原配置和数据；卸载运行 `curl -fsSL https://raw.githubusercontent.com/amilokane/NodaHub/main/deploy/install-agent.sh | sudo bash -s -- --uninstall`。
 
 </details>
 

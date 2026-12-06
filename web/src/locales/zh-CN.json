@@ -586,7 +586,7 @@
   "reset_day": "每月重置日（1–31，0 表示关闭）",
   "noMonthlyReset": "不按月重置",
   "policyInbounds": "允许的入站",
-  "systemdLocation": "从仓库根目录执行，并将 Linux 版 nodahub 二进制放在 ./nodahub。",
+  "systemdLocation": "在 Linux 节点直接执行即可自动下载对应架构二进制并校验 SHA-256，无需 Docker；离线环境可通过 --bin 指定本地二进制。",
   "composeLocation": "在 Linux 节点上，将这段内容保存到 NodaHub 仓库根目录的 compose.yaml，再运行 docker compose up -d --build。",
   "pendingDelete": "待 Agent 确认停用后删除",
   "pendingDisable": "待 Agent 确认停用",
