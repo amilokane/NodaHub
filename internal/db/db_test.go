@@ -22,7 +22,7 @@ func TestStore(t *testing.T) {
 		t.Fatal(e)
 	}
 	defer s.Close()
-	checkV5Schema(t, s)
+	checkSchema(t, s)
 	for _, name := range []string{"schema_migrations", "admins", "nodes", "node_kernels", "certificates", "users", "inbounds", "traffic_hourly", "sub_templates", "settings"} {
 		var n int
 		if e = s.DB.QueryRow(`SELECT count(*) FROM sqlite_master WHERE type='table' AND name=?`, name).Scan(&n); e != nil || n != 1 {
@@ -84,15 +84,15 @@ func TestStore(t *testing.T) {
 	}
 }
 
-func checkV5Schema(t *testing.T, s *Store) {
+func checkSchema(t *testing.T, s *Store) {
 	t.Helper()
 	var version, tables, indexes int
 	err := s.DB.QueryRow(`SELECT (SELECT MAX(version) FROM schema_migrations),
-		(SELECT count(*) FROM sqlite_master WHERE type='table' AND name IN ('notification_logs','sub_pull_logs','external_nodes','relays')),
+		(SELECT count(*) FROM sqlite_master WHERE type='table' AND name IN ('notification_logs','sub_pull_logs','external_nodes','relays','node_routes','pending_stop_tokens')),
 		(SELECT count(*) FROM sqlite_master WHERE type='index' AND name IN ('idx_notify_created','idx_notify_event_key','idx_sub_pull_user_time'))`).
 		Scan(&version, &tables, &indexes)
-	if err != nil || version != 5 || tables != 4 || indexes != 3 {
-		t.Fatalf("v5 schema: version=%d, tables=%d, indexes=%d, err=%v", version, tables, indexes, err)
+	if err != nil || version != SchemaVersion || tables != 6 || indexes != 3 {
+		t.Fatalf("schema: version=%d, tables=%d, indexes=%d, err=%v", version, tables, indexes, err)
 	}
 }
 
@@ -102,7 +102,7 @@ func TestRejectNewerSchema(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.DB.Exec(`INSERT INTO schema_migrations VALUES(6)`); err != nil {
+	if _, err := s.DB.Exec(`INSERT INTO schema_migrations VALUES(?)`, SchemaVersion+1); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.Close(); err != nil {

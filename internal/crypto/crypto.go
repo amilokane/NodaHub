@@ -3,7 +3,9 @@ package crypto
 import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
+	"crypto/hmac"
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/base64"
@@ -30,11 +32,20 @@ func CheckPassword(hash, pass string) bool {
 type Claims struct {
 	AdminID  int64  `json:"admin_id"`
 	Username string `json:"username"`
+	Session  string `json:"session"`
 	jwt.RegisteredClaims
 }
 
-func IssueJWT(secret string, id int64, user string, ttl time.Duration) (string, error) {
-	return jwt.NewWithClaims(jwt.SigningMethodHS256, Claims{id, user, jwt.RegisteredClaims{ExpiresAt: jwt.NewNumericDate(time.Now().Add(ttl))}}).SignedString([]byte(secret))
+// PasswordSession binds a session to the current password without exposing its hash.
+func PasswordSession(secret, hash string) string {
+	mac := hmac.New(sha256.New, []byte(secret))
+	mac.Write([]byte("admin-session/v1:" + hash))
+	return base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
+}
+
+func IssueJWT(secret string, id int64, user, session string, ttl time.Duration) (string, error) {
+	return jwt.NewWithClaims(jwt.SigningMethodHS256, Claims{AdminID: id, Username: user, Session: session,
+		RegisteredClaims: jwt.RegisteredClaims{ExpiresAt: jwt.NewNumericDate(time.Now().Add(ttl))}}).SignedString([]byte(secret))
 }
 func ParseJWT(secret, token string) (*Claims, error) {
 	c := new(Claims)

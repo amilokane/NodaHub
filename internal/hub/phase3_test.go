@@ -78,13 +78,18 @@ func TestPhase3DistributionAndAccounting(t *testing.T) {
 	if len(cfg.Certificates) != 1 || cfg.Certificates[0].CertPEM == old.CertPEM {
 		t.Fatal("renewed material not distributed")
 	}
+	tag := fmt.Sprintf("in-%d", in.ID)
+	wantID := cfg.StatsUserIDs[tag]["alice"]
+	if wantID == 0 {
+		t.Fatal("push omitted the account ID for this inbound")
+	}
 	env, _ := p.NewEnvelope(p.TrafficReport, "", map[string]any{"entries": []p.TrafficReportPayload{{UserIdentifier: "alice", InboundTag: fmt.Sprintf("in-%d", in.ID), Upload: 6, Download: 4}, {Upload: 2}}})
 	if e = ws.WriteJSON(env); e != nil {
 		t.Fatal(e)
 	}
 	kick := read()
 	var k p.KickUserPayload
-	if kick.Type != p.KickUser || json.Unmarshal(kick.Payload, &k) != nil || len(k.Identifiers) != 1 || k.Identifiers[0] != "alice" {
+	if kick.Type != p.KickUser || json.Unmarshal(kick.Payload, &k) != nil || len(k.Identifiers) != 1 || k.Identifiers[0] != "alice" || len(k.UserIDs) != 1 || k.UserIDs[0] != wantID {
 		t.Fatal(kick.Type, k)
 	}
 	ack(kick, p.CommandAck, p.CommandAckPayload{OK: true})

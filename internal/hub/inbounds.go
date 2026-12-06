@@ -10,6 +10,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/nodahub/nodahub/internal/crypto"
 	"github.com/nodahub/nodahub/internal/kernel"
+	"github.com/nodahub/nodahub/internal/kernel/spec"
 	"github.com/nodahub/nodahub/internal/model"
 	p "github.com/nodahub/nodahub/internal/protocol"
 	"github.com/nodahub/nodahub/internal/sub"
@@ -52,6 +53,7 @@ func (s *Server) kernelRoutes(a chi.Router) {
 	a.Get("/api/nodes/{id}/inbounds", s.inbounds)
 	a.Post("/api/nodes/{id}/inbounds", s.inbounds)
 	a.Put("/api/inbounds/{id}", s.inbounds)
+	a.Patch("/api/inbounds/{id}", s.inbounds)
 	a.Delete("/api/inbounds/{id}", s.inbounds)
 	for _, action := range []string{"preview", "sync", "install", "restart", "logs"} {
 		method := "POST"
@@ -104,6 +106,9 @@ func (s *Server) shareEndpoint(node model.Node, in model.Inbound) (sub.Endpoint,
 	users, err := s.store.AuthorizedUsers(node, ctx.Inbounds)
 	if err != nil {
 		return sub.Endpoint{}, false, err
+	}
+	if in.Protocol == "shadowsocks" && len(users[in.ID]) == 0 {
+		return sub.Endpoint{}, false, nil
 	}
 	if len(users[in.ID]) > 0 {
 		users[in.ID] = users[in.ID][:1]
@@ -170,7 +175,7 @@ func (s *Server) inbounds(w http.ResponseWriter, r *http.Request) {
 	n := id
 	var old model.Inbound
 	var e error
-	if r.Method == "PUT" || r.Method == "DELETE" {
+	if r.Method == "PUT" || r.Method == "PATCH" || r.Method == "DELETE" {
 		old, e = s.store.GetInbound(id)
 		n = old.NodeID
 	} else {
@@ -187,6 +192,18 @@ func (s *Server) inbounds(w http.ResponseWriter, r *http.Request) {
 			result(w, nil, e)
 			return
 		}
+		exits, err := s.store.DetourExitsForEntry(old.ID)
+		if err != nil {
+			result(w, nil, err)
+			return
+		}
+		entries = append(entries, exits...)
+		filtered, err := s.store.SourceDependents(0, old.ID)
+		if err != nil {
+			result(w, nil, err)
+			return
+		}
+		entries = append(entries, filtered...)
 		entries = append(entries, old)
 	}
 	if r.Method == "DELETE" {
@@ -203,7 +220,24 @@ func (s *Server) inbounds(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	v := model.Inbound{Enabled: true, Listen: "0.0.0.0", ConfigJSON: "{}"}
-	if !body(w, r, &v) {
+	if r.Method == http.MethodPatch {
+		var patch struct {
+			Enabled *bool `json:"enabled"`
+		}
+		if !body(w, r, &patch) {
+			return
+		}
+		if patch.Enabled == nil {
+			fail(w, 400, "enabled is required")
+			return
+		}
+		v = old
+		v.Enabled = *patch.Enabled
+	} else if !body(w, r, &v) {
+		return
+	}
+	if r.Method == http.MethodPut && !v.UpdatedAt.IsZero() && !v.UpdatedAt.Equal(old.UpdatedAt) {
+		fail(w, http.StatusConflict, "inbound changed since it was opened; reload before saving")
 		return
 	}
 	v.ID = old.ID
@@ -216,7 +250,14 @@ func (s *Server) inbounds(w http.ResponseWriter, r *http.Request) {
 		fail(w, 400, "unknown kernel")
 		return
 	}
-	if e = a.ValidateInbound(v); e != nil {
+	if v.Protocol == "shadowsocks" {
+		var cfg kernel.InboundConfig
+		if json.Unmarshal([]byte(v.ConfigJSON), &cfg) != nil || !spec.IndividualSS(cfg.SSMethod) {
+			fail(w, 400, "managed Shadowsocks requires a multi-user SS2022 AES method")
+			return
+		}
+	}
+	if e = a.NormalizeInbound(&v); e != nil {
 		fail(w, 400, e.Error())
 		return
 	}
@@ -280,7 +321,35 @@ func (s *Server) desired(id int64, t string) (v p.PushKernelConfigPayload, e err
 		return v, e
 	}
 	render := kernel.RenderContext{Node: n, Inbounds: ins, Users: us}
+	if n.Routing != nil && (n.Routing.BlockCNInbound || n.Routing.RelayWhitelistOnly) {
+		render.AllowedSourceCIDRs, e = s.allowedSourceCIDRs(n)
+		if e != nil {
+			return v, e
+		}
+	}
 	if len(ins) > 0 {
+		incoming, err := s.store.DetoursUsingNodeExits(id, t)
+		if err != nil {
+			return v, err
+		}
+		for _, relay := range incoming {
+			exit := *relay.ExitInboundID
+			if len(us[exit]) == 0 {
+				// Adding a service identity must preserve the inbound's standalone
+				// default credential when no personal accounts have been granted.
+				for _, in := range ins {
+					if in.ID == exit && in.Protocol != "shadowsocks" {
+						var cfg spec.InboundConfig
+						if err := json.Unmarshal([]byte(in.ConfigJSON), &cfg); err != nil {
+							return v, err
+						}
+						us[exit] = spec.Credentials(render, in, cfg)
+						break
+					}
+				}
+			}
+			us[exit] = append(us[exit], s.relayUser(relay))
+		}
 		render.Relays, e = s.relayOutbounds(id, t)
 		if e != nil {
 			return v, e
@@ -292,8 +361,23 @@ func (s *Server) desired(id int64, t string) (v p.PushKernelConfigPayload, e err
 	}
 	var ids []int64
 	for _, i := range ins {
-		if i.Enabled && i.KernelType == t && i.CertID != nil {
+		if !i.Enabled || i.KernelType != t {
+			continue
+		}
+		if i.CertID != nil {
 			ids = append(ids, *i.CertID)
+		}
+		tag := fmt.Sprintf("in-%d", i.ID)
+		for _, u := range us[i.ID] {
+			if u.ID > 0 {
+				if v.StatsUserIDs == nil {
+					v.StatsUserIDs = make(map[string]map[string]int64)
+				}
+				if v.StatsUserIDs[tag] == nil {
+					v.StatsUserIDs[tag] = make(map[string]int64)
+				}
+				v.StatsUserIDs[tag][u.Username] = u.ID
+			}
 		}
 	}
 	cs, e := s.store.ListCertificatesByIDs(ids)
@@ -302,6 +386,11 @@ func (s *Server) desired(id int64, t string) (v p.PushKernelConfigPayload, e err
 	}
 	h := sha256.New()
 	h.Write(cfg)
+	if len(v.StatsUserIDs) > 0 {
+		if e = json.NewEncoder(h).Encode(v.StatsUserIDs); e != nil {
+			return v, e
+		}
+	}
 	for _, c := range cs {
 		f := p.CertificateFiles{ID: c.ID, CertPEM: c.CertPEM, KeyPEM: c.KeyPEM}
 		v.Certificates = append(v.Certificates, f)
@@ -315,14 +404,56 @@ func (s *Server) desired(id int64, t string) (v p.PushKernelConfigPayload, e err
 	return v, nil
 }
 func (s *Server) SyncNodeKernelConfig(ctx context.Context, id int64, t string) (string, error) {
+	return s.syncKernel(ctx, id, t, s.WS.currentPeer(id), false)
+}
+
+func (s *Server) syncKernel(ctx context.Context, id int64, t string, session *peer, compare bool) (hash string, err error) {
 	lock := &s.syncLocks[uint64(id)%32]
 	lock.Lock()
 	defer lock.Unlock()
 	epoch := s.restoreEpoch.Load()
-	session := s.WS.currentPeer(id)
+	m := s.WS
+	m.mu.Lock()
+	if session == nil || m.peers[id] != session || session.stopping {
+		m.mu.Unlock()
+		return "", errors.New("node is offline or stopping")
+	}
+	if session.configs == nil {
+		session.configs = make(map[string]kernelSyncState)
+	}
+	state := session.configs[t]
+	if compare && time.Now().Before(state.retryAfter) {
+		m.mu.Unlock()
+		return "", nil
+	}
+	state.syncing = true
+	session.configs[t] = state
+	m.mu.Unlock()
+	defer func() {
+		m.mu.Lock()
+		state.syncing = false
+		state.retryAfter = time.Now().Add(configRetryInterval)
+		if err != nil {
+			// An empty expected hash also marks render/send failures for retry,
+			// even if the Agent omitted kernel telemetry on its heartbeat.
+			state.hash = ""
+		} else {
+			state.hash = hash
+		}
+		session.configs[t] = state
+		m.mu.Unlock()
+	}()
 	v, e := s.desired(id, t)
 	if e != nil {
 		return "", e
+	}
+	if compare {
+		m.mu.Lock()
+		runtime, reported := session.reported[t]
+		m.mu.Unlock()
+		if runtime.Running && runtime.ConfigHash == v.ConfigHash || !reported && state.hash == v.ConfigHash {
+			return v.ConfigHash, nil
+		}
 	}
 	env, e := s.WS.sendToPeer(ctx, session, p.PushKernelConfig, v)
 	if e != nil {
@@ -372,28 +503,6 @@ func (s *Server) backgroundSync(id int64, t string) {
 	defer cancel()
 	s.SyncNodeKernelConfig(ctx, id, t)
 }
-func (s *Server) reconcile(id int64, reported map[string]p.KernelRuntimeInfo) {
-	ins, e := s.store.ListInboundsByNode(id)
-	if e != nil {
-		return
-	}
-	seen := map[string]bool{}
-	for t, k := range reported {
-		if k.ConfigHash != "" {
-			ins = append(ins, model.Inbound{KernelType: t})
-		}
-	}
-	for _, i := range ins {
-		t := i.KernelType
-		if !seen[t] {
-			seen[t] = true
-			v, e := s.desired(id, t)
-			if e == nil && v.ConfigHash != reported[t].ConfigHash {
-				s.backgroundSync(id, t)
-			}
-		}
-	}
-}
 func (s *Server) kernelAction(w http.ResponseWriter, r *http.Request) {
 	id, _ := strconv.ParseInt(chi.URLParam(r, "id"), 10, 64)
 	epoch := s.restoreEpoch.Load()
@@ -439,6 +548,10 @@ func (s *Server) kernelAction(w http.ResponseWriter, r *http.Request) {
 		cfg, e := s.store.GetAll()
 		if e != nil {
 			result(w, nil, e)
+			return
+		}
+		if v.SHA256 != "" && !model.ValidSHA256(v.SHA256) {
+			fail(w, http.StatusBadRequest, "SHA256 must contain 64 hexadecimal digits")
 			return
 		}
 		cmd = p.InstallKernel

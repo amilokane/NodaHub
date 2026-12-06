@@ -22,7 +22,11 @@ func TestResetAndRetention(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	_, e = d.DB.Exec(`INSERT INTO users(username,password,uuid,sub_token,reset_day,created_at,updated_at) VALUES('user','pw','uuid','token',3,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)`)
+	_, e = d.DB.Exec(`UPDATE nodes SET created_at='2026-05-01' WHERE id=?`, n.ID)
+	if e != nil {
+		t.Fatal(e)
+	}
+	_, e = d.DB.Exec(`INSERT INTO users(username,password,uuid,sub_token,reset_day,created_at,updated_at) VALUES('user','pw','uuid','token',3,'2026-05-01',CURRENT_TIMESTAMP)`)
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -62,6 +66,58 @@ func TestResetAndRetention(t *testing.T) {
 	e = d.DB.QueryRow(`SELECT count(*) FROM traffic_hourly`).Scan(&count)
 	if e != nil || count != 1 {
 		t.Fatal(count, e)
+	}
+}
+
+func TestMonthEndAndNewAccountReset(t *testing.T) {
+	for _, year := range []int{2024, 2025} {
+		last := time.Date(year, 3, 0, 12, 0, 0, 0, time.UTC)
+		for _, tc := range []struct {
+			created  time.Time
+			resetDay int
+			want     int64
+		}{
+			{last.AddDate(0, 0, -35), 31, 0},
+			{last, 31, 100},
+			{last.AddDate(0, 0, -2), 1, 100},
+			{last.AddDate(0, 0, -35), 0, 100},
+		} {
+			d, err := db.Open(filepath.Join(t.TempDir(), "reset.db"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			n, err := d.CreateNode(model.Node{Name: "edge", ResetDay: tc.resetDay, TrafficUsed: 100})
+			if err != nil {
+				t.Fatal(err)
+			}
+			u, err := d.SaveUser(model.User{Username: "alice", ResetDay: tc.resetDay})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err = d.DB.Exec("UPDATE nodes SET created_at=? WHERE id=?", tc.created, n.ID); err != nil {
+				t.Fatal(err)
+			}
+			if _, err = d.DB.Exec("UPDATE users SET created_at=?,traffic_used=100 WHERE id=?", tc.created, u.ID); err != nil {
+				t.Fatal(err)
+			}
+			if err = NewServer(config.HubConfig{}, d, nil).resetMonthly(last); err != nil {
+				t.Fatal(err)
+			}
+			n, err = d.GetNode(n.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			u, err = d.GetUser(u.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err = d.Close(); err != nil {
+				t.Fatal(err)
+			}
+			if u.TrafficUsed != tc.want || n.TrafficUsed != tc.want {
+				t.Fatalf("%v %+v: user=%d node=%d", last, tc, u.TrafficUsed, n.TrafficUsed)
+			}
+		}
 	}
 }
 

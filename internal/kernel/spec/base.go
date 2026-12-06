@@ -1,6 +1,8 @@
 package spec
 
 import (
+	"bytes"
+	"crypto/ecdh"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
@@ -26,6 +28,9 @@ func (b Base) Capabilities() Capabilities {
 	}
 	add := func(p, n, t, s string) {
 		v := ProtocolCap{Protocol: p, MultiUser: true, Networks: strings.Fields(n)}
+		if p == "shadowsocks" {
+			v.MultiUserMethods = []string{"2022-blake3-aes-128-gcm", "2022-blake3-aes-256-gcm"}
+		}
 		for _, tr := range strings.Fields(t) {
 			v.Transports = append(v.Transports, TransportCap{tr, strings.Fields(s)})
 		}
@@ -129,6 +134,9 @@ func (b Base) Parse(i model.Inbound) (InboundConfig, error) {
 				if err != nil || pe != nil || host == "" || pn <= 0 || pn > 65535 || c.RealityPrivateKey == "" || len(c.RealityServerNames) == 0 {
 					return c, errors.New("incomplete reality settings")
 				}
+				if err := c.normalizeRealityKeys(); err != nil {
+					return c, err
+				}
 			}
 			if len(c.ExtraJSON) > 0 {
 				var extra map[string]any
@@ -146,7 +154,66 @@ func (b Base) Parse(i model.Inbound) (InboundConfig, error) {
 	}
 	return c, errors.New("unsupported protocol, transport or security")
 }
+func IndividualSS(method string) bool {
+	return method == "2022-blake3-aes-128-gcm" || method == "2022-blake3-aes-256-gcm"
+}
 func (b Base) ValidateInbound(i model.Inbound) error { _, e := b.Parse(i); return e }
+
+func decodeRealityKey(s string) ([]byte, error) {
+	for _, enc := range []*base64.Encoding{base64.RawURLEncoding, base64.URLEncoding, base64.RawStdEncoding, base64.StdEncoding} {
+		if key, err := enc.DecodeString(s); err == nil && len(key) == 32 {
+			return key, nil
+		}
+	}
+	return nil, errors.New("expected a base64-encoded 32-byte X25519 key")
+}
+
+func (c *InboundConfig) normalizeRealityKeys() error {
+	raw, err := decodeRealityKey(c.RealityPrivateKey)
+	if err != nil {
+		return fmt.Errorf("reality_private_key: %w", err)
+	}
+	private, err := ecdh.X25519().NewPrivateKey(raw)
+	if err != nil {
+		return fmt.Errorf("reality_private_key: %w", err)
+	}
+	derived := private.PublicKey().Bytes()
+	if c.RealityPublicKey != "" {
+		provided, err := decodeRealityKey(c.RealityPublicKey)
+		if err != nil {
+			return fmt.Errorf("reality_public_key: %w", err)
+		}
+		if !bytes.Equal(derived, provided) {
+			return errors.New("reality_public_key does not match reality_private_key")
+		}
+	}
+	c.RealityPrivateKey = base64.RawURLEncoding.EncodeToString(raw)
+	c.RealityPublicKey = base64.RawURLEncoding.EncodeToString(derived)
+	return nil
+}
+
+// Preserve extension fields when filling in the key pair on save or restore.
+func (b Base) NormalizeInbound(i *model.Inbound) error {
+	c, err := b.Parse(*i)
+	if err != nil || c.Security != "reality" {
+		return err
+	}
+	var config map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(i.ConfigJSON), &config); err != nil {
+		return err
+	}
+	priv, _ := json.Marshal(c.RealityPrivateKey)
+	pub, _ := json.Marshal(c.RealityPublicKey)
+	if bytes.Equal(config["reality_private_key"], priv) && bytes.Equal(config["reality_public_key"], pub) {
+		return nil
+	}
+	config["reality_private_key"], config["reality_public_key"] = priv, pub
+	updated, err := json.Marshal(config)
+	if err == nil {
+		i.ConfigJSON = string(updated)
+	}
+	return err
+}
 func Credentials(ctx RenderContext, i model.Inbound, c InboundConfig) []model.User {
 	us := ctx.Users[i.ID]
 	if len(us) == 0 && (c.DefaultUUID != "" || c.ServerPassword != "") {

@@ -54,11 +54,11 @@ func TestAuthorizedSS2022(t *testing.T) {
 	}
 }
 func TestRealityVisionAndXHTTP(t *testing.T) {
-	for _, cfg := range []string{`{"security":"reality","flow":"xtls-rprx-vision","reality_dest":"example.org:443","reality_private_key":"private","reality_server_names":["example.org"],"reality_short_ids":["0011"],"default_uuid":"8e5d4b96-0162-4ce3-80dd-f7ebbbe8e523"}`, `{"transport":"xhttp","xhttp_path":"/test","xhttp_mode":"auto"}`} {
-		ctx := spec.RenderContext{XrayAPIAddr: "127.0.0.1:10085", Inbounds: []model.Inbound{{Enabled: true, KernelType: "xray", Protocol: "vless", Port: 443, ConfigJSON: cfg}}}
+	for _, cfg := range []string{`{"security":"reality","flow":"xtls-rprx-vision","reality_dest":"example.org:443","reality_private_key":"dwdtCnMYpX08FsFyUbJmRd9ML4frwJkqsXf7pR25LCo","reality_server_names":["example.org"],"reality_short_ids":["0011"],"default_uuid":"8e5d4b96-0162-4ce3-80dd-f7ebbbe8e523"}`, `{"transport":"xhttp","xhttp_path":"/test","xhttp_mode":"auto"}`} {
+		ctx := spec.RenderContext{Inbounds: []model.Inbound{{Enabled: true, KernelType: "xray", Protocol: "vless", Port: 443, ConfigJSON: cfg}}}
 		a := New()
 		raw, e := a.RenderServerConfig(ctx)
-		if e != nil || !strings.Contains(string(raw), "StatsService") {
+		if e != nil {
 			t.Fatal(string(raw), e)
 		}
 		if strings.Contains(cfg, "reality") {

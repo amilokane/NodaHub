@@ -10,7 +10,8 @@ import (
 
 const userCols = `id,username,sub_token,uuid,password,enabled,traffic_limit,traffic_used,upload_used,download_used,reset_day,last_reset_at,expire_at,policy_json,remark,created_at,updated_at`
 
-const usersWithPulls = `SELECT users.` + userCols + `, count(p.user_id), count(DISTINCT p.client_ip)
+const usersWithPulls = `SELECT users.` + userCols + `, count(p.user_id), count(DISTINCT p.client_ip),
+	(SELECT max(pulled_at) FROM sub_pull_logs WHERE user_id=users.id AND format<>'portal')
 	FROM users LEFT JOIN sub_pull_logs p ON p.user_id = users.id AND p.format <> 'portal'
 	AND p.pulled_at >= unixepoch('now','-24 hours')`
 
@@ -18,7 +19,7 @@ type scanner interface{ Scan(...any) error }
 
 func scanUser(r scanner) (u model.User, e error) {
 	var p string
-	e = r.Scan(&u.ID, &u.Username, &u.SubToken, &u.UUID, &u.Password, &u.Enabled, &u.TrafficLimit, &u.TrafficUsed, &u.UploadUsed, &u.DownloadUsed, &u.ResetDay, &u.LastResetAt, &u.ExpireAt, &p, &u.Remark, &u.CreatedAt, &u.UpdatedAt, &u.PullCount24h, &u.UniqueIPs24h)
+	e = r.Scan(&u.ID, &u.Username, &u.SubToken, &u.UUID, &u.Password, &u.Enabled, &u.TrafficLimit, &u.TrafficUsed, &u.UploadUsed, &u.DownloadUsed, &u.ResetDay, &u.LastResetAt, &u.ExpireAt, &p, &u.Remark, &u.CreatedAt, &u.UpdatedAt, &u.PullCount24h, &u.UniqueIPs24h, &u.LastPullAt)
 	if e == nil {
 		e = json.Unmarshal([]byte(p), &u.Policy)
 	}
@@ -28,7 +29,7 @@ func (s *Store) GetUser(id int64) (model.User, error) {
 	return scanUser(s.DB.QueryRow(usersWithPulls+` WHERE users.id=? GROUP BY users.id`, id))
 }
 func (s *Store) UserByToken(t string) (model.User, error) {
-	return scanUser(s.DB.QueryRow(`SELECT `+userCols+`,0,0 FROM users WHERE sub_token=?`, t))
+	return scanUser(s.DB.QueryRow(`SELECT `+userCols+`,0,0,NULL FROM users WHERE sub_token=?`, t))
 }
 func (s *Store) ListUsers() ([]model.User, error) {
 	return s.queryUsers(usersWithPulls + ` GROUP BY users.id ORDER BY users.id`)
@@ -49,6 +50,55 @@ func (s *Store) queryUsers(query string) ([]model.User, error) {
 	}
 	return out, r.Err()
 }
+
+// A nil field leaves the corresponding stored value intact, including when
+// another writer changes that value after the handler validates the patch.
+type UserPatch struct {
+	Username     *string             `json:"username"`
+	Enabled      *bool               `json:"enabled"`
+	TrafficLimit *int64              `json:"traffic_limit"`
+	ResetDay     *int                `json:"reset_day"`
+	ExpireAt     *int64              `json:"expire_at"`
+	Policy       *model.AccessPolicy `json:"policy"`
+	Remark       *string             `json:"remark"`
+}
+
+func setUserField[T any](dst *T, value *T) {
+	if value != nil {
+		*dst = *value
+	}
+}
+
+func (p UserPatch) Apply(u *model.User) {
+	setUserField(&u.Username, p.Username)
+	setUserField(&u.Enabled, p.Enabled)
+	setUserField(&u.TrafficLimit, p.TrafficLimit)
+	setUserField(&u.ResetDay, p.ResetDay)
+	setUserField(&u.ExpireAt, p.ExpireAt)
+	setUserField(&u.Policy, p.Policy)
+	setUserField(&u.Remark, p.Remark)
+}
+
+func (s *Store) PatchUser(id int64, p UserPatch) (model.User, error) {
+	var policy *string
+	if p.Policy != nil {
+		b, err := json.Marshal(p.Policy)
+		if err != nil {
+			return model.User{}, err
+		}
+		encoded := string(b)
+		policy = &encoded
+	}
+	err := affected(s.DB.Exec(`UPDATE users SET username=coalesce(?,username),enabled=coalesce(?,enabled),
+		traffic_limit=coalesce(?,traffic_limit),reset_day=coalesce(?,reset_day),expire_at=coalesce(?,expire_at),
+		policy_json=coalesce(?,policy_json),remark=coalesce(?,remark),updated_at=? WHERE id=?`,
+		p.Username, p.Enabled, p.TrafficLimit, p.ResetDay, p.ExpireAt, policy, p.Remark, time.Now().UTC(), id))
+	if err != nil {
+		return model.User{}, err
+	}
+	return s.GetUser(id)
+}
+
 func (s *Store) SaveUser(u model.User) (model.User, error) {
 	p, e := json.Marshal(u.Policy)
 	if e != nil {
@@ -84,6 +134,10 @@ func (s *Store) DeleteUser(id int64) error {
 func (s *Store) ResetUserToken(id int64) error {
 	return affected(s.DB.Exec(`UPDATE users SET sub_token=?,updated_at=? WHERE id=?`, crypto.RandomHex(32), time.Now().UTC(), id))
 }
+func (s *Store) ResetUserCredentials(id int64) error {
+	return affected(s.DB.Exec(`UPDATE users SET uuid=?,password=?,updated_at=? WHERE id=?`, uuid.NewString(), crypto.RandomHex(16), time.Now().UTC(), id))
+}
 func (s *Store) ResetUserTraffic(id int64) error {
-	return affected(s.DB.Exec(`UPDATE users SET traffic_used=0,upload_used=0,download_used=0,updated_at=? WHERE id=?`, time.Now().UTC(), id))
+	now := time.Now().UTC()
+	return affected(s.DB.Exec(`UPDATE users SET traffic_used=0,upload_used=0,download_used=0,last_reset_at=?,updated_at=? WHERE id=?`, now, now, id))
 }

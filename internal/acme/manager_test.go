@@ -1,6 +1,7 @@
 package acme
 
 import (
+	"context"
 	"crypto/ecdsa"
 	"crypto/tls"
 	"github.com/nodahub/nodahub/internal/model"
@@ -12,7 +13,7 @@ import (
 func TestCertificateMaterial(t *testing.T) {
 	var issuer LegoIssuer
 	c := model.Certificate{Provider: "self_signed", Domain: "proxy.example", SANDomains: []string{"alt.example", "127.0.0.1"}}
-	if e := issuer.Issue(&c); e != nil {
+	if e := issuer.Issue(context.Background(), &c); e != nil {
 		t.Fatal(e)
 	}
 	pair, e := tls.X509KeyPair([]byte(c.CertPEM), []byte(c.KeyPEM))
@@ -28,15 +29,25 @@ func TestCertificateMaterial(t *testing.T) {
 		}
 	}
 	other := c
-	if e = issuer.Issue(&other); e != nil {
+	if e = issuer.Issue(context.Background(), &other); e != nil {
 		t.Fatal(e)
 	}
 	c.Provider = "manual"
-	if e = issuer.Issue(&c); e != nil {
+	if e = issuer.Issue(context.Background(), &c); e != nil {
 		t.Fatal(e)
 	}
+	mismatch := c
+	mismatch.Domain = "other.example"
+	if issuer.Issue(context.Background(), &mismatch) == nil {
+		t.Fatal("accepted wrong certificate domain")
+	}
+	mismatch = c
+	mismatch.SANDomains = []string{"missing.example"}
+	if issuer.Issue(context.Background(), &mismatch) == nil {
+		t.Fatal("accepted wrong SAN")
+	}
 	c.KeyPEM = other.KeyPEM
-	if issuer.Issue(&c) == nil {
+	if issuer.Issue(context.Background(), &c) == nil {
 		t.Fatal("accepted mismatched key")
 	}
 }

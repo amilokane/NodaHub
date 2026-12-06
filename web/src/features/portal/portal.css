@@ -1,0 +1,252 @@
+.portal {
+  min-height: 100dvh;
+  --portal-gutter: clamp(14px, 3vw, 32px);
+}
+.portalHeader {
+  background: var(--card);
+  border-bottom: 1px solid var(--border);
+}
+.portalBar,
+.portalContent {
+  width: calc(100% - 2 * var(--portal-gutter));
+  max-width: 920px;
+  margin-inline: auto;
+}
+.portalBar,
+.portalTools,
+.portalAccountHead,
+.portalIdentity,
+.portalUsage,
+.portalTransfers,
+.portalTransfers span,
+.portalExpiry,
+.portalMetricLabel,
+.portalReset {
+  display: flex;
+  align-items: center;
+}
+.portalBar {
+  min-height: 58px;
+  justify-content: space-between;
+  gap: 12px;
+}
+.portalBar .brand {
+  --mark-size: 28px;
+  font-size: 18px;
+}
+.portalTools {
+  gap: 6px;
+}
+.portalRefresh {
+  color: var(--muted-foreground);
+}
+.portalContent {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 18px;
+  padding-block: clamp(20px, 4vw, 40px) 48px;
+}
+.portalRelayBinding {
+  display: grid;
+  min-width: 0;
+  gap: 7px;
+  padding: 14px;
+  border: 1px solid color-mix(in oklch, var(--chart-3) 20%, var(--border));
+  border-radius: 9px;
+  background: color-mix(in oklch, var(--chart-3) 4%, var(--card));
+}
+.portalRelayBinding h3 {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 14px;
+}
+.portalRelayBinding h3 svg {
+  flex: none;
+  color: var(--chart-3);
+}
+.portalRelayBinding p {
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.portalRelayControls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 4px;
+}
+.portalRelayControls input {
+  flex: 1 1 220px;
+  max-width: 100%;
+}
+.portalRelayControls button:disabled {
+  cursor: default;
+}
+.hostPills.portalRelayCandidates {
+  min-width: 0;
+  gap: 5px;
+  margin: 0;
+}
+@media (max-width: 480px) {
+  .portalRelayControls input {
+    flex-basis: 100%;
+  }
+}
+.card.portalAccount {
+  padding: 0;
+}
+.portalAccountHead {
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 18px;
+  border-bottom: 1px solid var(--border);
+}
+.portalAvatar {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  flex: none;
+  border-radius: 12px;
+  color: color-mix(in oklch, var(--info) 76%, var(--foreground));
+  background: color-mix(in oklch, var(--info) 12%, var(--card));
+  font-size: 17px;
+  font-weight: 650;
+}
+.portalIdentity {
+  flex: 1 1 min-content;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  min-width: 0;
+}
+.portalIdentity h1 {
+  margin: 0;
+  font-size: clamp(19px, 3vw, 24px);
+  overflow-wrap: anywhere;
+}
+.portalAvailability {
+  border-radius: 99px;
+  padding: 4px 9px;
+  white-space: nowrap;
+}
+.portalAccountNotice {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 16px 18px 0;
+  padding: 10px 12px;
+  border-radius: 8px;
+  color: color-mix(in oklch, var(--destructive) 70%, var(--foreground));
+  background: color-mix(in oklch, var(--destructive) 8%, var(--card));
+  font-size: 13px;
+}
+.portalAccountNotice svg {
+  flex: none;
+  margin-top: 2px;
+}
+.portalAccountMetrics {
+  display: grid;
+  gap: 16px;
+  padding: 18px;
+}
+.portalTraffic,
+.portalSchedule {
+  min-width: 0;
+}
+.portalTraffic h2,
+.portalMetricLabel {
+  color: var(--muted-foreground);
+  font-size: 13px;
+  font-weight: 550;
+  letter-spacing: normal;
+}
+.portalUsage {
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 4px 10px;
+  margin: 5px 0 10px;
+}
+.portalUsage strong {
+  font-size: clamp(22px, 3vw, 29px);
+  letter-spacing: -.04em;
+  line-height: 1.3;
+}
+.portalLimit {
+  color: var(--muted-foreground);
+}
+.portalPercent {
+  font: 12px var(--font-mono);
+  color: var(--muted-foreground);
+}
+.portalTransfers {
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  margin-top: 10px;
+}
+.portalTransfers span,
+.portalReset {
+  gap: 4px;
+  color: var(--muted-foreground);
+  font-size: 12px;
+}
+.portalTransfers b {
+  font-weight: 550;
+  color: var(--foreground);
+}
+.portalAccountMetrics svg {
+  width: 14px;
+  height: 14px;
+  flex: none;
+}
+.portalSchedule {
+  align-self: stretch;
+  padding-top: 15px;
+  border-top: 1px solid var(--border);
+}
+.portalMetricLabel,
+.portalReset {
+  gap: 6px;
+}
+.portalExpiry {
+  gap: 4px 8px;
+  flex-wrap: wrap;
+  margin-top: 6px;
+  font-size: 16px;
+  font-weight: 600;
+}
+.portalReset {
+  margin-top: 10px;
+}
+@media (min-width: 620px) {
+  .portalAccountHead {
+    padding: 18px 24px;
+  }
+  .portalAccountMetrics {
+    grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr);
+    padding: 20px 24px;
+    gap: clamp(20px, 4vw, 40px);
+  }
+  .portalSchedule {
+    padding: 0 0 0 clamp(20px, 4vw, 32px);
+    border: 0;
+    border-left: 1px solid var(--border);
+  }
+  .portalAccountNotice {
+    margin-inline: 24px;
+  }
+}
+@media (max-width: 420px) {
+  .portalRefresh span {
+    display: none;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .portalRefresh[aria-busy="true"] svg {
+    animation: portalRefreshSpin 850ms linear infinite;
+  }
+}
+@keyframes portalRefreshSpin {
+  to {
+    transform: rotate(1turn);
+  }
+}

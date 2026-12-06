@@ -2,6 +2,7 @@ package model
 
 import (
 	"encoding/json"
+	"errors"
 	"slices"
 	"time"
 )
@@ -26,15 +27,40 @@ type NodeLatencyTargets struct {
 
 type LatencyPointResult struct {
 	Name      string  `json:"name"`
+	Endpoint  string  `json:"endpoint,omitempty"` // Configured host:port at probe time, supplied by the Hub.
 	OK        bool    `json:"ok"`
 	LatencyMs int64   `json:"latency_ms"`
 	LossPct   float64 `json:"loss_pct"`
 	Error     string  `json:"error,omitempty"`
+	Route     string  `json:"route,omitempty"`
+	RouteV6   string  `json:"route_v6,omitempty"`
 }
 
 type NodeLatency struct {
 	UpdatedAt int64                `json:"updated_at"` // Unix seconds.
 	Points    []LatencyPointResult `json:"points"`
+}
+
+type RouteHop struct {
+	TTL   int     `json:"ttl"`
+	IP    string  `json:"ip,omitempty"`
+	RttMs float64 `json:"rtt_ms,omitempty"`
+	Net   string  `json:"net,omitempty"`
+}
+
+type RoutePoint struct {
+	Name    string      `json:"name"`
+	Route   string      `json:"route,omitempty"`
+	Reached bool        `json:"reached"`
+	Family  string      `json:"family,omitempty"`
+	Hops    []RouteHop  `json:"hops,omitempty"`
+	IPv6    *RoutePoint `json:"ipv6,omitempty"`
+	Error   string      `json:"error,omitempty"`
+}
+
+type NodeRoute struct {
+	CheckedAt int64        `json:"checked_at"` // Unix seconds.
+	Points    []RoutePoint `json:"points"`
 }
 
 type NodeUnlockConfig struct {
@@ -56,9 +82,12 @@ type NodeUnlockConfig struct {
 }
 
 type NodeRouting struct {
-	BlockBT      bool              `json:"block_bt"`
-	BlockPrivate bool              `json:"block_private"`
-	Unlock       *NodeUnlockConfig `json:"unlock,omitempty"`
+	BlockCNInbound     bool              `json:"block_cn_inbound,omitempty"`
+	RelayWhitelistOnly bool              `json:"relay_whitelist_only,omitempty"`
+	AllowedSourceCIDRs []string          `json:"allowed_source_cidrs,omitempty"`
+	BlockBT            bool              `json:"block_bt"`
+	BlockPrivate       bool              `json:"block_private"`
+	Unlock             *NodeUnlockConfig `json:"unlock,omitempty"`
 }
 
 type ExternalNode struct {
@@ -119,42 +148,49 @@ type Relay struct {
 }
 
 type Node struct {
-	Routing           *NodeRouting        `json:"routing,omitempty"`
-	LastResetMonth    string              `json:"last_reset_month,omitempty"`
-	ID                int64               `json:"id"`
-	Name              string              `json:"name"`
-	Host              string              `json:"host"`
-	Tags              []string            `json:"tags"`
-	Token             string              `json:"token"`
-	Enabled           bool                `json:"enabled"`
-	TrafficLimit      int64               `json:"traffic_limit"`
-	TrafficUsed       int64               `json:"traffic_used"`
-	UploadUsed        int64               `json:"upload_used"`
-	DownloadUsed      int64               `json:"download_used"`
-	TrafficMultiplier float64             `json:"traffic_multiplier"`
-	ResetDay          int                 `json:"reset_day"`
-	ExpireAt          *time.Time          `json:"expire_at"`
-	Remark            string              `json:"remark"`
-	OS                string              `json:"os"`
-	Arch              string              `json:"arch"`
-	AgentVersion      string              `json:"agent_version"`
-	LastSeenAt        *time.Time          `json:"last_seen_at"`
-	CreatedAt         time.Time           `json:"created_at"`
-	UpdatedAt         time.Time           `json:"updated_at"`
-	Online            bool                `json:"online"`
-	CPUPercent        float64             `json:"cpu_percent"`
-	MemUsed           uint64              `json:"mem_used"`
-	MemTotal          uint64              `json:"mem_total"`
-	DiskUsed          uint64              `json:"disk_used"`
-	DiskTotal         uint64              `json:"disk_total"`
-	LatencyTargets    *NodeLatencyTargets `json:"latency_targets"`
-	Latency           *NodeLatency        `json:"latency,omitempty"`
-	UpRate            int64               `json:"up_rate"`
-	DownRate          int64               `json:"down_rate"`
-	ActiveConnections int                 `json:"active_connections"`
-	InboundCount      int                 `json:"inbound_count"`
-	UptimeSec         int64               `json:"uptime_sec"`
-	Kernels           []NodeKernel        `json:"kernels"`
+	NodeRole               string              `json:"node_role,omitempty"`
+	AccessMode             string              `json:"access_mode,omitempty"`
+	PendingAction          string              `json:"pending_action,omitempty"`
+	StopConfirmed          bool                `json:"stop_confirmed,omitempty"`
+	Routing                *NodeRouting        `json:"routing,omitempty"`
+	LastResetMonth         string              `json:"last_reset_month,omitempty"`
+	LastResetAt            *time.Time          `json:"last_reset_at,omitempty"`
+	ID                     int64               `json:"id"`
+	Name                   string              `json:"name"`
+	Host                   string              `json:"host"`
+	Tags                   []string            `json:"tags"`
+	Token                  string              `json:"token"`
+	Enabled                bool                `json:"enabled"`
+	TrafficLimit           int64               `json:"traffic_limit"`
+	TrafficUsed            int64               `json:"traffic_used"`
+	UploadUsed             int64               `json:"upload_used"`
+	DownloadUsed           int64               `json:"download_used"`
+	TrafficMultiplier      float64             `json:"traffic_multiplier"`
+	ResetDay               int                 `json:"reset_day"`
+	ExpireAt               *time.Time          `json:"expire_at"`
+	Remark                 string              `json:"remark"`
+	OS                     string              `json:"os"`
+	Arch                   string              `json:"arch"`
+	AgentVersion           string              `json:"agent_version"`
+	LastSeenAt             *time.Time          `json:"last_seen_at"`
+	CreatedAt              time.Time           `json:"created_at"`
+	UpdatedAt              time.Time           `json:"updated_at"`
+	Online                 bool                `json:"online"`
+	CPUPercent             float64             `json:"cpu_percent"`
+	MemUsed                uint64              `json:"mem_used"`
+	MemTotal               uint64              `json:"mem_total"`
+	DiskUsed               uint64              `json:"disk_used"`
+	DiskTotal              uint64              `json:"disk_total"`
+	LatencyTargets         *NodeLatencyTargets `json:"latency_targets"`
+	Latency                *NodeLatency        `json:"latency,omitempty"`
+	Route                  *NodeRoute          `json:"route,omitempty"`
+	UpRate                 int64               `json:"up_rate"`
+	DownRate               int64               `json:"down_rate"`
+	ActiveConnections      int                 `json:"active_connections"`
+	ConnectionsUnavailable bool                `json:"connections_unavailable,omitempty"`
+	InboundCount           int                 `json:"inbound_count"`
+	UptimeSec              int64               `json:"uptime_sec"`
+	Kernels                []NodeKernel        `json:"kernels"`
 }
 type NodeKernel struct {
 	KernelType string `json:"kernel_type"`
@@ -190,6 +226,7 @@ type Certificate struct {
 	SANDomains    []string  `json:"san_domains"`
 	Provider      string    `json:"provider"`
 	ACMEChallenge string    `json:"acme_challenge"`
+	DNSProvider   string    `json:"dns_provider,omitempty"`
 	ACMEEmail     string    `json:"-"`
 	InUseCount    int       `json:"in_use_count"`
 	DNSConfigJSON string    `json:"-"`
@@ -202,6 +239,7 @@ type Certificate struct {
 	UpdatedAt     time.Time `json:"updated_at"`
 }
 type User struct {
+	LastPullAt   *int64       `json:"last_pull_at,omitempty"`
 	PullCount24h int          `json:"pull_count_24h"`
 	UniqueIPs24h int          `json:"unique_ips_24h"`
 	ID           int64        `json:"id"`
@@ -233,11 +271,17 @@ type SubPullLog struct {
 }
 
 type AccessPolicy struct {
-	Mode       string   `json:"mode"`
-	Protocols  []string `json:"protocols"`
-	NodeIDs    []int64  `json:"node_ids"`
-	InboundIDs []int64  `json:"inbound_ids"`
-	Tags       []string `json:"tags"`
+	Mode         string   `json:"mode"`
+	Protocols    []string `json:"protocols"`
+	NodeIDs      []int64  `json:"node_ids"`
+	InboundIDs   []int64  `json:"inbound_ids"`
+	Tags         []string `json:"tags"`
+	DenyNodes    []int64  `json:"deny_nodes,omitempty"`
+	DenyInbounds []int64  `json:"deny_inbounds,omitempty"`
+	// Legacy empty ID arrays mean no filter on that dimension. Remember
+	// when pruning the last ID instead leaves a required filter empty.
+	RequireNodeID    bool `json:"require_node_id,omitempty"`
+	RequireInboundID bool `json:"require_inbound_id,omitempty"`
 }
 type TrafficHourly struct {
 	BucketHour int64 `json:"bucket_hour"`
@@ -256,24 +300,74 @@ type SubTemplate struct {
 	CreatedAt time.Time `json:"created_at"`
 	UpdatedAt time.Time `json:"updated_at"`
 }
+type RateSample struct {
+	Ts                     int64 `json:"ts"`
+	UpRate                 int64 `json:"up_rate"`
+	DownRate               int64 `json:"down_rate"`
+	ActiveConnections      int   `json:"active_connections"`
+	ConnectionsUnavailable bool  `json:"connections_unavailable,omitempty"`
+}
+type DashboardRelay struct {
+	ID           int64  `json:"id"`
+	Name         string `json:"name"`
+	Mode         string `json:"mode"`
+	Enabled      bool   `json:"enabled"`
+	EntryNodeID  int64  `json:"entry_node_id"`
+	EntryHost    string `json:"entry_host"`
+	EntryInbound string `json:"entry_inbound"`
+	EntryProto   string `json:"entry_protocol"`
+	EntryEnabled bool   `json:"entry_enabled"`
+	EntryOnline  bool   `json:"entry_online"`
+	ExitType     string `json:"exit_type"`
+	ExitNodeID   int64  `json:"exit_node_id,omitempty"`
+	ExitHost     string `json:"exit_host"`
+	ExitName     string `json:"exit_name"`
+	ExitProto    string `json:"exit_protocol"`
+	ExitExists   bool   `json:"-"`
+	ExitEnabled  bool   `json:"exit_enabled"`
+	ExitOnline   bool   `json:"exit_online"`
+	Healthy      bool   `json:"healthy"`
+	Issue        string `json:"issue,omitempty"`
+}
 type DashboardSummary struct {
-	NodesTotal        int    `json:"nodes_total"`
-	NodesOnline       int    `json:"nodes_online"`
-	NodesExpiring     int    `json:"nodes_expiring"`
-	InboundsTotal     int    `json:"inbounds_total"`
-	InboundsEnabled   int    `json:"inbounds_enabled"`
-	UsersTotal        int    `json:"users_total"`
-	UsersActive       int    `json:"users_active"`
-	UsersExpiring     int    `json:"users_expiring"`
-	CertsTotal        int    `json:"certs_total"`
-	CertsExpiring     int    `json:"certs_expiring"`
-	TotalUpload       int64  `json:"total_upload"`
-	TotalDownload     int64  `json:"total_download"`
-	TotalUpRate       int64  `json:"total_up_rate"`
-	TotalDownRate     int64  `json:"total_down_rate"`
-	ActiveConnections int    `json:"active_connections"`
-	Nodes             []Node `json:"nodes"`
-	TopUsers          []User `json:"top_users"`
+	RecentPulls            []DashboardPullLog `json:"recent_pulls"`
+	RecentNotifications    []NotificationLog  `json:"recent_notifications"`
+	Relays                 []DashboardRelay   `json:"relays"`
+	RateSeries             []RateSample       `json:"rate_series"`
+	NodesTotal             int                `json:"nodes_total"`
+	NodesOnline            int                `json:"nodes_online"`
+	NodesExpiring          int                `json:"nodes_expiring"`
+	InboundsTotal          int                `json:"inbounds_total"`
+	InboundsEnabled        int                `json:"inbounds_enabled"`
+	ExternalNodesTotal     int                `json:"external_nodes_total"`
+	ExternalNodesEnabled   int                `json:"external_nodes_enabled"`
+	RelaysTotal            int                `json:"relays_total"`
+	RelaysEnabled          int                `json:"relays_enabled"`
+	RelaysBroken           int                `json:"relays_broken"`
+	UsersTotal             int                `json:"users_total"`
+	UsersActive            int                `json:"users_active"`
+	UsersExpiring          int                `json:"users_expiring"`
+	UsersExpiring14d       int                `json:"users_expiring_14d"`
+	UsersExhausted         int                `json:"users_exhausted"`
+	Pulls24h               int                `json:"pulls_24h"`
+	PullIPs24h             int                `json:"pull_ips_24h"`
+	CertsTotal             int                `json:"certs_total"`
+	CertsExpiring          int                `json:"certs_expiring"`
+	CertsExpiring14d       int                `json:"certs_expiring_14d"`
+	CertsFailed            int                `json:"certs_failed"`
+	TotalUpload            int64              `json:"total_upload"`
+	TotalDownload          int64              `json:"total_download"`
+	TotalUpRate            int64              `json:"total_up_rate"`
+	TotalDownRate          int64              `json:"total_down_rate"`
+	ActiveConnections      int                `json:"active_connections"`
+	ConnectionsUnavailable bool               `json:"connections_unavailable,omitempty"`
+	Nodes                  []Node             `json:"nodes"`
+	TopUsers               []User             `json:"top_users"`
+}
+type DashboardPullLog struct {
+	SubPullLog
+	Username     string `json:"username"`
+	UniqueIPs24h int    `json:"unique_ips_24h"`
 }
 type InstallInfo struct {
 	HubURL        string `json:"hub_url"`
@@ -350,14 +444,18 @@ func (p AccessPolicy) MarshalJSON() ([]byte, error) {
 	return json.Marshal(plain(p))
 }
 func PolicyAllows(p AccessPolicy, n Node, i Inbound) bool {
+	if slices.Contains(p.DenyNodes, n.ID) || slices.Contains(p.DenyInbounds, i.ID) {
+		return false
+	}
 	if p.Mode == "" || p.Mode == "all" {
 		return true
 	}
 	if p.Mode != "filtered" || len(p.NodeIDs)+len(p.Tags)+len(p.InboundIDs)+len(p.Protocols) == 0 {
 		return false
 	}
-	node := len(p.NodeIDs)+len(p.Tags) == 0 || slices.Contains(p.NodeIDs, n.ID) || slices.ContainsFunc(n.Tags, func(t string) bool { return slices.Contains(p.Tags, t) })
-	return node && (len(p.InboundIDs) == 0 || slices.Contains(p.InboundIDs, i.ID)) && (len(p.Protocols) == 0 || slices.Contains(p.Protocols, i.Protocol))
+	node := !p.RequireNodeID && len(p.NodeIDs)+len(p.Tags) == 0 || slices.Contains(p.NodeIDs, n.ID) || slices.ContainsFunc(n.Tags, func(t string) bool { return slices.Contains(p.Tags, t) })
+	inbound := !p.RequireInboundID && len(p.InboundIDs) == 0 || slices.Contains(p.InboundIDs, i.ID)
+	return node && inbound && (len(p.Protocols) == 0 || slices.Contains(p.Protocols, i.Protocol))
 }
 func (u User) Status(now int64) string {
 	switch {
@@ -375,11 +473,30 @@ func (u User) Status(now int64) string {
 // stale grants from a previous policy during PUT.
 func (p *AccessPolicy) UnmarshalJSON(b []byte) error {
 	type plain AccessPolicy
-	var v plain
+	var v struct {
+		plain
+		AllowNodes    []int64 `json:"allow_nodes"`
+		AllowInbounds []int64 `json:"allow_inbounds"`
+	}
 	if e := json.Unmarshal(b, &v); e != nil {
 		return e
 	}
-	*p = AccessPolicy(v)
+	if len(v.AllowNodes) > 0 {
+		if len(v.NodeIDs) > 0 && !slices.Equal(v.NodeIDs, v.AllowNodes) {
+			return errors.New("conflicting node allowlists")
+		}
+		v.NodeIDs = v.AllowNodes
+	}
+	if len(v.AllowInbounds) > 0 {
+		if len(v.InboundIDs) > 0 && !slices.Equal(v.InboundIDs, v.AllowInbounds) {
+			return errors.New("conflicting inbound allowlists")
+		}
+		v.InboundIDs = v.AllowInbounds
+	}
+	if v.Mode == "" && (len(v.AllowNodes) > 0 || len(v.AllowInbounds) > 0) {
+		v.Mode = "filtered"
+	}
+	*p = AccessPolicy(v.plain)
 	if p.Mode == "" {
 		p.Mode = "all"
 	}

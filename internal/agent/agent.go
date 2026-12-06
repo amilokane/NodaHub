@@ -43,13 +43,29 @@ func (c *Client) Run(ctx context.Context) error {
 	u.Path = u.JoinPath("ws/agent").Path
 	u.RawQuery = ""
 	u.Fragment = ""
+	var outbox *trafficOutbox
+	if c.Supervisor != nil {
+		outbox, e = openOutbox(c.Config.DataDir)
+		if e != nil {
+			return e
+		}
+		defer outbox.db.Close()
+		interval := c.Config.TrafficInterval
+		if interval <= 0 {
+			interval = 10 * time.Second
+		}
+		worker, stop := context.WithCancel(ctx)
+		done := make(chan struct{})
+		go func() { defer close(done); outbox.run(worker, c.Supervisor, interval) }()
+		defer func() { stop(); <-done }()
+	}
 	start := time.Now()
 	delay := time.Second
 	for ctx.Err() == nil {
 		conn, resp, e := websocket.DefaultDialer.DialContext(ctx, u.String(), http.Header{"Authorization": []string{"Bearer " + c.Config.NodeToken}})
 		if e == nil {
 			connected := time.Now()
-			c.session(ctx, conn, start)
+			c.session(ctx, conn, start, outbox)
 			if time.Since(connected) > time.Minute {
 				delay = time.Second
 			}
@@ -65,7 +81,7 @@ func (c *Client) Run(ctx context.Context) error {
 	}
 	return nil
 }
-func (c *Client) session(parent context.Context, conn *websocket.Conn, start time.Time) {
+func (c *Client) session(parent context.Context, conn *websocket.Conn, start time.Time, outbox *trafficOutbox) {
 	ctx, cancel := context.WithCancel(parent)
 	var wg sync.WaitGroup
 	defer func() { cancel(); conn.Close(); wg.Wait() }()
@@ -82,11 +98,12 @@ func (c *Client) session(parent context.Context, conn *websocket.Conn, start tim
 	if status == nil {
 		status = func() map[string]p.KernelRuntimeInfo { return map[string]p.KernelRuntimeInfo{} }
 	}
-	hello, _ := p.NewEnvelope(p.Hello, "", p.HelloPayload{AgentVersion: version.Version, OS: runtime.GOOS, Arch: runtime.GOARCH, Hostname: host, Kernels: status()})
+	hello, _ := p.NewEnvelope(p.Hello, "", p.HelloPayload{SupportsTrace: true, SupportsStop: c.Supervisor != nil, SupportsTuning: c.Supervisor != nil, AgentVersion: version.Version, OS: runtime.GOOS, Arch: runtime.GOARCH, Hostname: host, Kernels: status()})
 	if send(hello) != nil {
 		return
 	}
 	messages := make(chan p.Envelope)
+	committed := make(chan string, 1)
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
@@ -95,6 +112,14 @@ func (c *Client) session(parent context.Context, conn *websocket.Conn, start tim
 			var m p.Envelope
 			if conn.ReadJSON(&m) != nil {
 				return
+			}
+			if m.Type == p.TrafficCommitted {
+				select {
+				case committed <- m.RequestID:
+				case <-ctx.Done():
+					return
+				}
+				continue
 			}
 			select {
 			case messages <- m:
@@ -143,7 +168,25 @@ func (c *Client) session(parent context.Context, conn *websocket.Conn, start tim
 			case m := <-messages:
 				var env p.Envelope
 				var e error
-				if m.Type == p.ProbeLatency {
+				if m.Type == p.TraceRoute {
+					select {
+					case traceSlots <- struct{}{}:
+						wg.Add(1)
+						go func(m p.Envelope) {
+							defer wg.Done()
+							ack := handleTrace(ctx, m.Payload)
+							<-traceSlots
+							env, err := p.NewEnvelope(p.TraceRouteAck, m.RequestID, ack)
+							if err != nil || send(env) != nil {
+								cancel()
+							}
+						}(m)
+						continue
+					default:
+						busy := p.TraceRouteAckPayload{CommandAckPayload: p.CommandAckPayload{Error: "trace busy (limit is 4 concurrent traces)"}}
+						env, e = p.NewEnvelope(p.TraceRouteAck, m.RequestID, busy)
+					}
+				} else if m.Type == p.ProbeLatency {
 					select {
 					case probes <- m:
 						continue
@@ -169,26 +212,54 @@ func (c *Client) session(parent context.Context, conn *websocket.Conn, start tim
 			}
 		}
 	}()
+	inFlight := ""
+	lastSend := time.Time{}
+	sendNext := func() error {
+		if inFlight != "" && time.Since(lastSend) < 30*time.Second {
+			return nil
+		}
+		if outbox == nil {
+			return nil
+		}
+		env, err := outbox.next()
+		if err != nil || env == nil {
+			return err
+		}
+		inFlight = env.RequestID
+		lastSend = time.Now()
+		return send(*env)
+	}
+	if sendNext() != nil {
+		return
+	}
 	for {
 		select {
 		case <-ctx.Done():
 			return
-		case <-report.C:
-			if c.Supervisor != nil {
-				entries, _ := c.Supervisor.traffic(true)
-				if len(entries) > 0 {
-					env, _ := p.NewEnvelope(p.TrafficReport, "", map[string]any{"entries": entries})
-					if send(env) != nil {
-						return
-					}
+		case id := <-committed:
+			if id != inFlight {
+				continue
+			}
+			inFlight = ""
+			if outbox != nil {
+				if err := outbox.acknowledge(id); err != nil {
+					return
 				}
+				if sendNext() != nil {
+					return
+				}
+			}
+		case <-report.C:
+			if sendNext() != nil {
+				return
 			}
 		case <-tick.C:
 			h := s.sample(c.Config.DataDir)
 			h.UptimeSec = int64(time.Since(start).Seconds())
 			h.Kernels = status()
 			if c.Supervisor != nil {
-				_, m := c.Supervisor.traffic(false)
+				m := c.Supervisor.trafficMetrics()
+				h.ConnectionsUnavailable = h.Kernels["xray"].Running
 				h.UpRate, h.DownRate, h.ActiveConnections = m.UpRate, m.DownRate, m.ActiveConnections
 			}
 			env, _ := p.NewEnvelope(p.Heartbeat, "", h)

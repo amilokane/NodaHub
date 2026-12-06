@@ -1,121 +1,384 @@
 .hostDetail {
   display: grid;
-  gap: 22px;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  gap: 16px;
   min-width: 0;
+  container-type: inline-size;
 }
 
-.hostDetailBack {
-  display: inline-flex;
-  gap: 6px;
+.detailBreadcrumb,
+.detailIdentityLine,
+.detailHeaderActions,
+.detailMeta,
+.detailBillingLine,
+.detailLatencyActions,
+.detailLatencyHeading {
+  display: flex;
   align-items: center;
-  justify-self: start;
-  color: var(--muted-foreground);
-  font-size: 13px;
+  flex-wrap: wrap;
+  gap: 8px;
 }
-
-.hostDetailBack:hover {
+.detailBreadcrumb {
+  flex-wrap: nowrap;
+  color: var(--muted-foreground);
+  font-size: 12px;
+}
+.detailBreadcrumb a {
+  flex: none;
+}
+.detailBreadcrumb a:hover {
+  color: var(--foreground);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.detailBreadcrumb [aria-current],
+.detailRemark,
+.detailCopyAddress > span,
+.detailTargetName {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.detailBreadcrumb [aria-current] {
+  font-weight: 550;
   color: var(--foreground);
 }
-
-.hostDetailSummary {
+.card.hostDetailSummary {
   padding: 0;
-  overflow: hidden;
 }
-
+.hostDetailTop {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  background: var(--background);
+}
 .hostDetailHeader {
   display: flex;
+  align-items: flex-start;
   justify-content: space-between;
-  align-items: center;
-  gap: 12px;
   flex-wrap: wrap;
-  padding: 16px 18px;
+  gap: 14px 24px;
+  padding: 20px 22px 18px;
 }
-
 .hostDetailIdentity {
   display: grid;
+  flex: 1 1 280px;
+  gap: 7px;
   min-width: 0;
-  gap: 5px;
+}
+.detailIdentityLine {
+  gap: 5px 7px;
+}
+.detailIdentityLine h1 {
+  margin: 0 3px 0 0;
+  font-size: clamp(22px, 2.5vw, 30px);
+  line-height: 1.18;
   overflow-wrap: anywhere;
 }
-
-.hostDetailIdentity h1 {
-  margin: 0;
+.detailIdentityLine .badge {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.detailIdentityLine .detailTag {
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--border);
+}
+.detailMeta {
+  gap: 4px 0;
+  min-width: 0;
+  color: var(--muted-foreground);
+  font: 12px / 1.5 var(--font-mono);
+  overflow-wrap: anywhere;
+}
+.detailMeta > * + *::before {
+  content: "·";
+  margin-inline: 7px;
+  color: var(--muted-foreground);
+}
+.detailCopyAddress {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  padding: 2px 6px;
+  border-radius: 5px;
+  background: var(--muted);
+  color: var(--foreground);
+}
+.detailCopyAddress svg {
+  flex: none;
+  color: var(--muted-foreground);
+}
+.detailCopyAddress:hover svg {
+  color: var(--foreground);
+}
+.detailRemark {
+  font-size: 12px;
+}
+.detailHeaderActions {
+  gap: 6px;
+}
+.detailHeaderActions > .btn {
+  white-space: nowrap;
+}
+.detailHeaderActions > .actionMenuTrigger {
+  width: 35px;
+  height: 35px;
+  min-height: 35px;
 }
 
 .hostDetailFacts {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1.65fr) repeat(
-      2,
-      minmax(0, 1fr)
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.12fr) minmax(0, 1fr) minmax(
+      0,
+      0.94fr
     );
   border-top: 1px solid var(--border);
+  font-variant-numeric: tabular-nums;
 }
-
 .hostDetailFacts > div {
   display: grid;
   align-content: start;
-  gap: 8px;
+  gap: 9px;
   min-width: 0;
-  padding: 14px 18px;
+  padding: 15px 20px;
 }
-
 .hostDetailFacts > div + div {
   border-inline-start: 1px solid var(--border);
 }
-
-.hostDetailFacts dt {
+.hostDetailFacts dt,
+.detailLatencyHeading h2 {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0;
+}
+.hostDetailFacts dt,
+.hostDetailFacts dt svg,
+.detailLatencyHeading h2 svg {
+  color: var(--muted-foreground);
+}
+.hostDetailFacts dt svg {
+  width: 15px;
+  height: 15px;
+}
+.hostDetailFacts dd {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+.detailMetricValue {
+  font-size: clamp(18px, 1.65vw, 24px);
+  line-height: 1.2;
+  letter-spacing: -.045em;
+  white-space: nowrap;
+}
+.detailRateChannels,
+.detailQuotaValue,
+.detailRateChannels span {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  min-width: 0;
+}
+.detailRateChannels span {
+  align-items: center;
+  flex-wrap: nowrap;
+  gap: 2px;
+  white-space: nowrap;
+  font-size: 11px;
+}
+.detailRateChannels span:first-child svg {
+  color: var(--chart-1);
+}
+.detailRateChannels span:last-child svg {
+  color: var(--chart-2);
+}
+.detailResources {
+  display: grid;
+  gap: 4px;
+}
+.detailResource {
+  display: grid;
+  grid-template-columns: 5ch minmax(12px, 1fr) minmax(4.5ch, auto);
+  align-items: center;
+  gap: 0 7px;
+  font-size: 11px;
+  line-height: 1.35;
+}
+.detailResource strong {
+  text-align: end;
+  font-weight: 550;
+}
+.detailResource small {
+  grid-column: 2 / -1;
+  font-size: 10px;
+  white-space: nowrap;
+}
+.detailQuotaValue span,
+.detailBillingLine span:not(.badge) {
   color: var(--muted-foreground);
   font-size: 12px;
+  white-space: nowrap;
 }
-.hostDetailBytes {
-  display: block;
-  margin-top: 5px;
-  font-variant-numeric: tabular-nums;
-}
-.hostDetailLatency {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  flex-wrap: wrap;
+.detailQuotaMeter {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
   gap: 8px;
-  padding: 11px 18px;
+  align-items: center;
+}
+.detailMultiplier {
+  background: color-mix(in oklch, var(--info) 9%, var(--card));
+  color: color-mix(in oklch, var(--info) 74%, var(--foreground));
+  padding: 3px 9px;
+  font-size: 16px;
+  font-weight: 650;
+}
+
+.hostLatencyStrip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+  padding: 12px 20px;
+  border-top: 1px solid var(--border);
+  border-radius: 0 0 12px 12px;
+  background: color-mix(in oklch, var(--muted) 24%, var(--card));
+}
+.detailLatencyReadings {
+  display: grid;
+  flex: 1 1 290px;
+  gap: 7px;
+  min-width: 0;
+}
+.detailLatencyHeading {
+  gap: 0 10px;
+}
+.detailLatencyHeading time,
+.detailLatencyEmpty {
+  font-size: 11px;
+  color: var(--muted-foreground);
+}
+.detailLatencyEmpty a {
+  margin-inline-start: 6px;
+  color: var(--info);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.detailLatencyPoints {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.detailLatencyPoints li {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 3px 6px;
+  max-width: 100%;
+  padding: 3px 8px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--card);
+  font-size: 11px;
+}
+.detailLatencyPoints strong,
+.detailLatencyPoints .badge {
+  flex: none;
+  white-space: nowrap;
+}
+.detailLatencyPoints strong {
+  font-family: var(--font-mono);
+  font-weight: 600;
+}
+.detailLatencyPoints .badge {
+  border-radius: 999px;
+  padding: 1px 5px;
+  font-size: 10px;
+}
+.detailLatencyActions {
+  gap: 2px;
+  max-width: 100%;
+}
+.detailLatencyActions .btn {
+  gap: 4px;
+  padding-inline: 7px;
+  white-space: nowrap;
+}
+.detailLatencyFallback {
+  padding: 12px 20px;
   border-top: 1px solid var(--border);
 }
-.hostDetailLatency h2 {
-  font-size: 13px;
+.hostTabs.hostDetailTabs {
+  gap: clamp(12px, 2vw, 28px);
+  margin: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
 }
-
-.hostDetailSection {
-  display: grid;
-  gap: 10px;
+.hostTabs.hostDetailTabs::-webkit-scrollbar {
+  display: none;
 }
-
+.hostDetailTabs a {
+  flex: none;
+  margin: 0;
+  gap: 7px;
+  padding: 8px 2px 12px;
+  white-space: nowrap;
+}
+.hostDetailTabs a:focus-visible {
+  outline-offset: -3px;
+}
+.detailTabBadge {
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: var(--muted);
+  font-size: 10px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.hostDetailTabs a[aria-current] .detailTabBadge {
+  background: var(--primary);
+  color: var(--primary-foreground);
+}
+.detailWorkspace {
+  min-width: 0;
+}
 .hostDetailKernels {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 12px;
 }
-
-.hostDetailKernels > .card {
-  align-content: start;
-  font-size: 13px;
+.detailConfirm {
+  display: grid;
+  gap: 10px;
+  overflow-wrap: anywhere;
 }
-
-.hostDetailKernels .row.wrap > .btn {
-  min-height: 30px;
-  padding: 4px 9px;
-  font-size: 12px;
+.detailConfirm footer {
+  display: flex;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
 }
-
-.hostDetailInbounds {
-  min-width: 0;
+@container (min-width: 820px) {
+  @media (min-height: 800px) {
+    .hostDetailTop {
+      position: sticky;
+      top: 52px;
+      z-index: 1;
+      max-height: 52dvh;
+      overflow-y: auto;
+      scrollbar-width: thin;
+      padding-block-start: 6px;
+    }
+  }
 }
-
-.hostDetailInbounds .sectionHead {
-  margin-top: 0;
-}
-
-@media (max-width: 1100px) {
+@container (max-width: 819px) {
   .hostDetailFacts {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
@@ -126,18 +389,29 @@
     border-top: 1px solid var(--border);
   }
 }
-
-@media (max-width: 680px) {
+@container (max-width: 640px) {
   .hostDetailKernels {
     grid-template-columns: minmax(0, 1fr);
   }
+  .hostDetailHeader,
   .hostDetailFacts > div,
-  .hostDetailHeader {
-    padding: 12px;
+  .hostLatencyStrip {
+    padding: 12px 14px;
   }
 }
-
-@media (max-width: 420px) {
+@container (max-width: 360px) {
+  .detailLatencyActions {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    width: 100%;
+  }
+  .detailLatencyActions .btn {
+    flex-direction: column;
+    gap: 2px;
+    padding: 4px 1px;
+    font-size: 11px;
+    white-space: normal;
+  }
   .hostDetailFacts {
     grid-template-columns: minmax(0, 1fr);
   }

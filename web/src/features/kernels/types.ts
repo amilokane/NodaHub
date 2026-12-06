@@ -5,6 +5,7 @@ export interface TransportCap {
 export interface ProtocolCap {
   protocol: string;
   multi_user: boolean;
+  multi_user_methods?: string[];
   networks: string[];
   transports: TransportCap[];
 }

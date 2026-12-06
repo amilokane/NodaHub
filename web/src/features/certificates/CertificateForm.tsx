@@ -18,9 +18,10 @@ export function CertificateForm({
 }: { item?: Certificate; done: () => void }) {
   const { t } = useTranslation();
   const [provider, setProvider] = useState(item?.provider ?? "acme");
+  const storedChallenge = item?.dns_provider || item?.acme_challenge;
   const [challenge, setChallenge] = useState<Challenge>(
-    item?.acme_challenge && Object.hasOwn(credentials, item.acme_challenge)
-      ? (item.acme_challenge as Challenge)
+    storedChallenge && Object.hasOwn(credentials, storedChallenge)
+      ? (storedChallenge as Challenge)
       : "http-01",
   );
   const save = useMutation({
@@ -61,8 +62,7 @@ export function CertificateForm({
     onSuccess: done,
     onError: (e) => toast.error(e.message),
   });
-  const retainDNS =
-    item?.provider === "acme" && item.acme_challenge === challenge;
+  const retainDNS = item?.provider === "acme" && storedChallenge === challenge;
   return (
     <form
       onSubmit={(e) => {

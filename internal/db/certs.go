@@ -13,6 +13,14 @@ func scanCert(r interface{ Scan(...any) error }) (c model.Certificate, e error) 
 	e = r.Scan(&c.ID, &c.Name, &c.Domain, &san, &c.Provider, &c.ACMEChallenge, &c.ACMEEmail, &c.DNSConfigJSON, &c.CertPEM, &c.KeyPEM, &c.NotAfter, &c.AutoRenew, &c.LastError, &c.CreatedAt, &c.UpdatedAt, &c.InUseCount)
 	if e == nil {
 		e = json.Unmarshal([]byte(san), &c.SANDomains)
+		if c.ACMEChallenge == "dns-01" {
+			var dns map[string]string
+			if json.Unmarshal([]byte(c.DNSConfigJSON), &dns) == nil {
+				c.DNSProvider = dns["provider"]
+			}
+		} else if c.ACMEChallenge == "cloudflare" || c.ACMEChallenge == "dnspod" || c.ACMEChallenge == "alidns" {
+			c.DNSProvider = c.ACMEChallenge
+		}
 	}
 	return
 }
@@ -62,7 +70,7 @@ func (s *Store) DeleteCertificate(id int64) error {
 		return e
 	}
 	defer tx.Rollback()
-	if _, e = tx.Exec(`UPDATE inbounds SET enabled=0 WHERE cert_id=?`, id); e != nil {
+	if _, e = tx.Exec(`UPDATE inbounds SET enabled=0,updated_at=? WHERE cert_id=?`, time.Now().UTC(), id); e != nil {
 		return e
 	}
 	if e = affected(tx.Exec(`DELETE FROM certificates WHERE id=?`, id)); e != nil {

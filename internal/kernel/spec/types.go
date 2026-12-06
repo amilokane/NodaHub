@@ -15,10 +15,11 @@ type Capabilities struct {
 	Protocols   []ProtocolCap `json:"protocols"`
 }
 type ProtocolCap struct {
-	Protocol   string         `json:"protocol"`
-	MultiUser  bool           `json:"multi_user"`
-	Networks   []string       `json:"networks"`
-	Transports []TransportCap `json:"transports"`
+	Protocol         string         `json:"protocol"`
+	MultiUserMethods []string       `json:"multi_user_methods,omitempty"`
+	MultiUser        bool           `json:"multi_user"`
+	Networks         []string       `json:"networks"`
+	Transports       []TransportCap `json:"transports"`
 }
 type TransportCap struct {
 	Type       string   `json:"type"`
@@ -65,6 +66,7 @@ type ProxyEndpoint struct {
 type RelayOutbound struct {
 	RelayID        int64
 	EntryInboundID int64
+	Reject         bool
 	Target         ProxyEndpoint
 	Insecure       bool
 }
@@ -82,17 +84,18 @@ type CertFileRef struct {
 	KeyPEM  string `json:"key_pem"`
 }
 type RenderContext struct {
-	Node                                      model.Node
-	Inbounds                                  []model.Inbound
-	Users                                     map[int64][]model.User
-	Relays                                    []RelayOutbound
-	ClashAPISecret, ClashAPIAddr, XrayAPIAddr string
+	Node               model.Node
+	Inbounds           []model.Inbound
+	Users              map[int64][]model.User
+	Relays             []RelayOutbound
+	AllowedSourceCIDRs []string
 }
 type ExportContext = RenderContext
 type Adapter interface {
 	Type() string
 	Capabilities() Capabilities
 	ValidateInbound(model.Inbound) error
+	NormalizeInbound(*model.Inbound) error
 	PortNetworks(model.Inbound) []string
 	RenderServerConfig(RenderContext) ([]byte, error)
 	ExportEndpoints(ExportContext) ([]ProxyEndpoint, error)

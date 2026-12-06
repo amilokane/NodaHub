@@ -1,10 +1,19 @@
-import { ArrowDown, ArrowUp, Check, Plus, Trash2 } from "lucide-react";
-import { useState } from "react";
+import {
+  ArrowDown,
+  ArrowUp,
+  Check,
+  ChevronDown,
+  Plus,
+  Trash2,
+} from "lucide-react";
+import { useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import { z } from "zod";
 import { type LatencyTarget, type Settings, api, client } from "../../api";
-import { Button, Card, Input, Label, Switch } from "../../components/ui";
+import { ActionMenu } from "../../components/common/ManagementTools";
+import { Button, Card, Input, Switch } from "../../components/ui";
 import {
   LATENCY_PRESETS,
   RECOMMENDED_PRESET_NAMES,
@@ -13,10 +22,11 @@ import {
 import "./latency-settings.css";
 
 const maxTargets = 30;
+const targetFields = ["name", "host", "port"] as const;
 const recommended = RECOMMENDED_PRESET_NAMES.flatMap((name) =>
   LATENCY_PRESETS.filter((p) => p.name === name),
 );
-const ipv4 = z.string().ip({ version: "v4" });
+const ipv4 = z.ipv4();
 const dnsLabel = /^[a-z\d](?:[a-z\d-]{0,61}[a-z\d])?$/i;
 const numericHost = /^(?:0x[\da-f]+|\d+)(?:\.(?:0x[\da-f]+|\d+))*$/i;
 
@@ -47,139 +57,106 @@ function validHost(host: string) {
   );
 }
 
-function CustomTarget({
-  names,
-  onAdd,
-  disabled,
-}: {
-  names: Set<string>;
-  onAdd: (target: LatencyTarget) => void;
-  disabled: boolean;
-}) {
-  const { t } = useTranslation();
-  const [name, setName] = useState("");
-  const [host, setHost] = useState("");
-  const [port, setPort] = useState("80");
-  const [attempted, setAttempted] = useState(false);
-  const key = name.trim();
-  const address = host.trim();
-  const portValue = Number(port);
-  const nameError =
-    !key || [...key].length > 20
-      ? t("latencySettings.nameInvalid")
-      : names.has(key)
-        ? t("latencySettings.duplicate")
-        : "";
-  const hostInvalid = !validHost(address);
-  const portInvalid = !/^\d+$/.test(port) || portValue < 1 || portValue > 65535;
-  return (
-    <form
-      className="latencyCustomTarget"
-      noValidate
-      aria-label={t("latencySettings.custom")}
-      onSubmit={(event) => {
-        event.preventDefault();
-        setAttempted(true);
-        if (disabled || nameError || hostInvalid || portInvalid) return;
-        onAdd({ name: key, host: address, port: portValue, enabled: true });
-        setAttempted(false);
-        setName("");
-        setHost("");
-        setPort("80");
-      }}
-    >
-      <h3>{t("latencySettings.custom")}</h3>
-      <div className="latencyCustomFields">
-        <Label>
-          {t("name")}
-          <Input
-            value={name}
-            disabled={disabled}
-            aria-invalid={attempted && !!nameError}
-            aria-describedby={
-              attempted && nameError ? "target-name-error" : undefined
-            }
-            onChange={(event) => setName(event.target.value)}
-          />
-        </Label>
-        <Label>
-          {t("latencySettings.address")}
-          <Input
-            className="font-mono"
-            autoCapitalize="none"
-            spellCheck={false}
-            value={host}
-            disabled={disabled}
-            aria-invalid={attempted && hostInvalid}
-            aria-describedby={
-              attempted && hostInvalid ? "target-host-error" : undefined
-            }
-            onChange={(event) => setHost(event.target.value)}
-          />
-        </Label>
-        <Label>
-          {t("port")}
-          <Input
-            className="font-mono"
-            type="number"
-            min={1}
-            max={65535}
-            step={1}
-            value={port}
-            disabled={disabled}
-            aria-invalid={attempted && portInvalid}
-            aria-describedby={
-              attempted && portInvalid ? "target-port-error" : undefined
-            }
-            onChange={(event) => setPort(event.target.value)}
-          />
-        </Label>
-        <Button type="submit" disabled={disabled}>
-          <Plus size={15} />
-          {t("latencySettings.add")}
-        </Button>
-      </div>
-      {attempted && (
-        <div role="alert" className="latencyTargetErrors">
-          {nameError && <em id="target-name-error">{nameError}</em>}
-          {hostInvalid && (
-            <em id="target-host-error">{t("latencySettings.hostInvalid")}</em>
-          )}
-          {portInvalid && (
-            <em id="target-port-error">{t("latencySettings.portInvalid")}</em>
-          )}
-        </div>
-      )}
-    </form>
-  );
-}
+type TargetDraft = Omit<LatencyTarget, "port"> & { id: string; port: string };
 
 export function LatencySettingsCard({ saved }: { saved: LatencyTarget[] }) {
-  const { t, i18n } = useTranslation();
-  const [draft, setDraft] = useState<LatencyTarget[] | null>(null);
+  const { t } = useTranslation();
+  const [draft, setDraft] = useState<TargetDraft[] | null>(null);
   const [saving, setSaving] = useState(false);
-  const targets = draft ?? saved;
-  const names = new Set(targets.map((p) => p.name));
-  const full = targets.length >= maxTargets;
-  const missing = recommended.filter((p) => !names.has(p.name));
-  const recommendedNames = new Intl.ListFormat(i18n.language).format(
-    recommended.map((p) => targetDisplayName(p.name, t)),
-  );
-  const move = (index: number, offset: number) => {
-    const next = [...targets];
-    [next[index], next[index + offset]] = [next[index + offset], next[index]];
-    setDraft(next);
+  const [attempted, setAttempted] = useState(false);
+  const formRef = useRef<HTMLFormElement>(null);
+  const nextId = useRef(0);
+  const fieldLabels = {
+    name: t("name"),
+    host: t("latencySettings.address"),
+    port: t("port"),
   };
+  const rows =
+    draft ??
+    saved.map((p) => ({
+      ...p,
+      id: `saved:${p.name}`,
+      port: String(p.port),
+    }));
+  const names = rows.map((p) => p.name.trim());
+  const full = rows.length >= maxTargets;
+  const errors = rows.map((row, index) => {
+    const name = names[index];
+    return {
+      name:
+        !name || [...name].length > 20
+          ? t("latencySettings.nameInvalid")
+          : names.indexOf(name) !== names.lastIndexOf(name)
+            ? t("latencySettings.duplicate")
+            : "",
+      host: validHost(row.host.trim()) ? "" : t("latencySettings.hostInvalid"),
+      port:
+        /^\d+$/.test(row.port) &&
+        Number(row.port) >= 1 &&
+        Number(row.port) <= 65535
+          ? ""
+          : t("latencySettings.portInvalid"),
+    };
+  });
+
+  function change(next: TargetDraft[]) {
+    const clean =
+      next.length === saved.length &&
+      next.every(
+        (row, i) =>
+          row.name === saved[i].name &&
+          row.host === saved[i].host &&
+          row.port === String(saved[i].port) &&
+          row.enabled === saved[i].enabled,
+      );
+    setDraft(clean ? null : next);
+    if (clean) setAttempted(false);
+  }
+
+  function update(index: number, patch: Partial<Omit<TargetDraft, "id">>) {
+    change(rows.map((row, i) => (i === index ? { ...row, ...patch } : row)));
+  }
+
+  function move(index: number, by: number) {
+    const next = [...rows];
+    [next[index], next[index + by]] = [next[index + by], next[index]];
+    change(next);
+  }
+
+  function add(targets: LatencyTarget[]) {
+    change([
+      ...rows,
+      ...targets.map((p) => ({
+        ...p,
+        id: `new:${nextId.current++}`,
+        port: String(p.port),
+      })),
+    ]);
+  }
+
   async function save() {
     if (!draft || saving) return;
+    if (errors.some((error) => error.name || error.host || error.port)) {
+      flushSync(() => setAttempted(true));
+      formRef.current
+        ?.querySelector<HTMLInputElement>('input[aria-invalid="true"]')
+        ?.focus();
+      return;
+    }
     setSaving(true);
     try {
       const updated = await api<Settings>("settings", "PUT", {
-        latency_targets: draft,
+        latency_targets: draft.map(({ name, host, port, enabled }) => ({
+          name: name.trim(),
+          host: host.trim(),
+          port: Number(port),
+          enabled,
+        })),
       });
       client.setQueryData(["settings"], updated);
       setDraft(null);
-      void client.invalidateQueries({ queryKey: ["nodes"] });
+      setAttempted(false);
+      await client.invalidateQueries({ queryKey: ["nodes"] });
       toast.success(t("latencySettings.saved"));
     } catch (e) {
       toast.error((e as Error).message);
@@ -187,153 +164,250 @@ export function LatencySettingsCard({ saved }: { saved: LatencyTarget[] }) {
       setSaving(false);
     }
   }
+
   return (
-    <Card className="latencySettingsCard">
-      <header className="latencySettingsHead">
+    <Card className="settingsCard latencySettingsCard">
+      <header className="settingsCardHeader latencySettingsHead">
         <div>
-          <div className="row">
-            <h2>{t("settingsUI.probeLibrary")}</h2>
-            <span className="latencySettingsCount">
-              {t("latencySettings.count", {
-                used: targets.length,
-                limit: maxTargets,
-              })}
-            </span>
-          </div>
+          <h2>{t("latencySettings.title")}</h2>
           <p>{t("latencySettings.description")}</p>
         </div>
-        <Button
-          disabled={saving || full || !missing.length}
-          onClick={() =>
-            setDraft([...targets, ...missing].slice(0, maxTargets))
-          }
-          title={t("latencySettings.recommendationHint", {
-            names: recommendedNames,
-          })}
-        >
-          <Plus size={15} />
-          {t("latencySettings.recommended")}
-        </Button>
+        <span className="latencySettingsCount">
+          {t("latencySettings.count", { used: rows.length, limit: maxTargets })}
+        </span>
       </header>
-      <div className="latencySettingsBody">
-        <div className="latencySettingsEditor">
-          <div>
-            <h3>{t("latencySettings.presets")}</h3>
-            <div className="latencyPresetGrid">
-              {LATENCY_PRESETS.map((p) => {
-                const added = names.has(p.name);
-                const label = targetDisplayName(p.name, t);
-                return (
-                  <Button
-                    key={p.name}
-                    disabled={saving || added || full}
-                    className={added ? "presetAdded" : ""}
-                    aria-label={
-                      added
-                        ? t("latencySettings.presetAdded", { name: label })
-                        : label
-                    }
-                    onClick={() => setDraft([...targets, p])}
-                  >
-                    {added ? <Check size={13} /> : <Plus size={13} />}
-                    {label}
-                  </Button>
-                );
+      <form
+        ref={formRef}
+        className="latencySettingsForm"
+        aria-label={t("latencySettings.title")}
+        noValidate
+        onSubmit={(e) => {
+          e.preventDefault();
+          void save();
+        }}
+      >
+        {rows.length === 0 ? (
+          <div className="latencySettingsEmpty">
+            <p>{t("latencySettings.none")}</p>
+            <Button
+              className="subtle sm"
+              disabled={saving}
+              onClick={() => add(recommended)}
+            >
+              <Plus size={15} aria-hidden="true" />
+              {t("latencySettings.recommended", {
+                names: recommended
+                  .map((p) => targetDisplayName(p.name, t))
+                  .join(" / "),
               })}
-            </div>
+            </Button>
           </div>
-          <CustomTarget
-            names={names}
-            disabled={saving || full}
-            onAdd={(target) => setDraft([...targets, target])}
-          />
-        </div>
-        <div className="latencyConfigured">
-          <h3>{t("latencySettings.configured")}</h3>
-          {targets.length === 0 ? (
-            <p className="latencySettingsEmpty">{t("latencySettings.none")}</p>
-          ) : (
-            <ul>
-              {targets.map((p, index) => {
-                const label = targetDisplayName(p.name, t);
-                const host = p.host.includes(":") ? `[${p.host}]` : p.host;
-                return (
-                  <li key={p.name}>
-                    <div className="latencyTargetAddress">
-                      <strong>{label}</strong>
-                      <small className="font-mono">
-                        {host}:{p.port}
-                      </small>
-                    </div>
-                    <div className="latencyTargetControls">
-                      <Label>
+        ) : (
+          <table
+            className="latencyTargetTable"
+            aria-label={t("latencySettings.configured")}
+          >
+            <thead>
+              <tr>
+                {targetFields.map((field) => (
+                  <th
+                    key={field}
+                    scope="col"
+                    className={`latencyField-${field}`}
+                  >
+                    {fieldLabels[field]}
+                  </th>
+                ))}
+                <th scope="col" className="latencyField-default">
+                  {t("latencySettings.defaultEnabled")}
+                </th>
+                <th scope="col" className="latencyField-actions">
+                  {t("management.actions")}
+                </th>
+              </tr>
+            </thead>
+            {rows.map((row, index) => {
+              const label =
+                targetDisplayName(row.name.trim(), t) || String(index + 1);
+              const rowErrors = attempted
+                ? targetFields.filter((field) => errors[index][field])
+                : [];
+              return (
+                <tbody key={row.id}>
+                  <tr className="latencyTargetRow">
+                    {targetFields.map((field) => {
+                      const error = attempted && errors[index][field];
+                      return (
+                        <td key={field} className={`latencyField-${field}`}>
+                          <Input
+                            name={field}
+                            aria-label={fieldLabels[field]}
+                            placeholder={fieldLabels[field]}
+                            className={
+                              field === "name" ? undefined : "font-mono"
+                            }
+                            inputMode={field === "port" ? "numeric" : undefined}
+                            autoCapitalize={
+                              field === "host" ? "none" : undefined
+                            }
+                            spellCheck={false}
+                            value={row[field]}
+                            disabled={saving}
+                            aria-invalid={!!error}
+                            aria-describedby={
+                              error
+                                ? `latency-error-${index}-${field}`
+                                : undefined
+                            }
+                            onChange={(e) =>
+                              update(index, { [field]: e.target.value })
+                            }
+                          />
+                        </td>
+                      );
+                    })}
+                    <td className="latencyField-default">
+                      <label htmlFor={`latency-default-${index}`}>
                         <Switch
+                          id={`latency-default-${index}`}
                           role="switch"
-                          checked={p.enabled}
+                          checked={row.enabled}
                           disabled={saving}
                           aria-label={t("latencySettings.defaultFor", {
                             name: label,
                           })}
-                          onChange={(event) =>
-                            setDraft(
-                              targets.map((target, i) =>
-                                i === index
-                                  ? { ...target, enabled: event.target.checked }
-                                  : target,
-                              ),
-                            )
+                          onChange={(e) =>
+                            update(index, { enabled: e.target.checked })
                           }
                         />
-                        {t("latencySettings.defaultEnabled")}
-                      </Label>
-                      <Button
-                        disabled={saving || index === 0}
-                        aria-label={t("latencySettings.up", { name: label })}
-                        title={t("latencySettings.up", { name: label })}
-                        onClick={() => move(index, -1)}
-                      >
-                        <ArrowUp size={15} />
-                      </Button>
-                      <Button
-                        disabled={saving || index === targets.length - 1}
-                        aria-label={t("latencySettings.down", { name: label })}
-                        title={t("latencySettings.down", { name: label })}
-                        onClick={() => move(index, 1)}
-                      >
-                        <ArrowDown size={15} />
-                      </Button>
-                      <Button
-                        className="danger"
-                        disabled={saving}
-                        aria-label={t("latencySettings.remove", {
-                          name: label,
-                        })}
-                        title={t("latencySettings.remove", { name: label })}
-                        onClick={() =>
-                          setDraft(
-                            targets.filter((target) => target.name !== p.name),
-                          )
-                        }
-                      >
-                        <Trash2 size={15} />
-                      </Button>
-                    </div>
-                  </li>
+                        <span>{t("latencySettings.defaultEnabled")}</span>
+                      </label>
+                    </td>
+                    <td className="latencyField-actions">
+                      <div className="latencyTargetActions">
+                        <Button
+                          className="ghost iconBtn"
+                          disabled={saving || index === 0}
+                          aria-label={t("latencySettings.up", { name: label })}
+                          title={t("latencySettings.up", { name: label })}
+                          onClick={() => move(index, -1)}
+                        >
+                          <ArrowUp size={15} />
+                        </Button>
+                        <Button
+                          className="ghost iconBtn"
+                          disabled={saving || index === rows.length - 1}
+                          aria-label={t("latencySettings.down", {
+                            name: label,
+                          })}
+                          title={t("latencySettings.down", { name: label })}
+                          onClick={() => move(index, 1)}
+                        >
+                          <ArrowDown size={15} />
+                        </Button>
+                        <Button
+                          className="ghost iconBtn latencyTargetDelete"
+                          disabled={saving}
+                          aria-label={t("latencySettings.remove", {
+                            name: label,
+                          })}
+                          title={t("latencySettings.remove", { name: label })}
+                          onClick={() =>
+                            change(rows.filter((p) => p.id !== row.id))
+                          }
+                        >
+                          <Trash2 size={15} />
+                        </Button>
+                      </div>
+                    </td>
+                  </tr>
+                  {rowErrors.length > 0 && (
+                    <tr className="latencyTargetErrors">
+                      <td colSpan={5}>
+                        {rowErrors.map((field) => (
+                          <span
+                            key={field}
+                            id={`latency-error-${index}-${field}`}
+                          >
+                            {errors[index][field]}
+                          </span>
+                        ))}
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              );
+            })}
+          </table>
+        )}
+        <footer className="settingsActions latencySettingsToolbar">
+          <div className="latencyToolbarGroup">
+            <ActionMenu
+              align="start"
+              aria-label={t("latencySettings.addPreset")}
+              trigger={
+                <>
+                  {t("latencySettings.addPreset")}
+                  <ChevronDown size={14} aria-hidden="true" />
+                </>
+              }
+              groups={[
+                LATENCY_PRESETS.map((p) => {
+                  const added = names.includes(p.name);
+                  const label = targetDisplayName(p.name, t);
+                  return {
+                    id: p.name,
+                    label: added
+                      ? t("latencySettings.presetAdded", { name: label })
+                      : label,
+                    icon: added ? <Check size={14} /> : undefined,
+                    disabled: saving || full || added,
+                    onSelect: () => add([p]),
+                  };
+                }),
+              ]}
+            />
+            <Button
+              className="sm ghost"
+              disabled={saving || full}
+              onClick={() => {
+                flushSync(() =>
+                  add([{ name: "", host: "", port: 80, enabled: true }]),
                 );
-              })}
-            </ul>
-          )}
-        </div>
-      </div>
-      <footer>
-        <Button
-          className="primary"
-          disabled={saving || draft === null}
-          onClick={save}
-        >
-          {t(saving ? "loading" : "latencySettings.save")}
-        </Button>
-      </footer>
+                formRef.current
+                  ?.querySelector<HTMLInputElement>(
+                    'tbody:last-of-type input[name="name"]',
+                  )
+                  ?.focus();
+              }}
+            >
+              <Plus size={15} aria-hidden="true" />{" "}
+              {t("latencySettings.custom")}
+            </Button>
+          </div>
+          <div className="latencyToolbarGroup">
+            {draft && (
+              <Button
+                className="sm ghost"
+                disabled={saving}
+                onClick={() => {
+                  setDraft(null);
+                  setAttempted(false);
+                }}
+              >
+                {t("settingsUI.discard")}
+              </Button>
+            )}
+            <Button
+              className={draft ? "sm primary" : "sm subtle"}
+              type="submit"
+              disabled={saving || !draft}
+            >
+              {t(saving ? "loading" : "latencySettings.save")}
+            </Button>
+          </div>
+        </footer>
+      </form>
     </Card>
   );
 }

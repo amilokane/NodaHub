@@ -8,7 +8,45 @@ import (
 	"time"
 
 	"github.com/nodahub/nodahub/internal/model"
+	p "github.com/nodahub/nodahub/internal/protocol"
 )
+
+func TestDashboardConnectionCountAvailability(t *testing.T) {
+	f := setup(t)
+	f.login("first-password", 200)
+	n, err := f.store.CreateNode(model.Node{Name: "mixed", Enabled: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ws := userOpsSocket(t, f, n)
+	for i, running := range []bool{true, false} {
+		// Old Agents send a partial sing-box count without the availability flag.
+		heartbeat := p.HeartbeatPayload{ActiveConnections: 3, UpRate: int64(i + 1), Kernels: map[string]p.KernelRuntimeInfo{"xray": {Running: running}}}
+		env, err := p.NewEnvelope(p.Heartbeat, "", heartbeat)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := ws.WriteJSON(env); err != nil {
+			t.Fatal(err)
+		}
+		deadline := time.Now().Add(3 * time.Second)
+		for {
+			var d model.DashboardSummary
+			f.request("GET", "/api/dashboard", "", 200, &d)
+			if d.TotalUpRate == heartbeat.UpRate {
+				if d.Nodes[0].ConnectionsUnavailable != running || d.ConnectionsUnavailable != running ||
+					d.RateSeries[len(d.RateSeries)-1].ConnectionsUnavailable != running || d.ActiveConnections != 3 {
+					t.Fatalf("incorrect count availability with Xray running=%t", running)
+				}
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatal("heartbeat not reflected in dashboard")
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
+}
 
 func TestNodeInboundCounts(t *testing.T) {
 	f := setup(t)
@@ -67,7 +105,7 @@ func TestDashboardCountsAndTopUsers(t *testing.T) {
 	f.login("first-password", 200)
 	var empty map[string]json.RawMessage
 	f.request("GET", "/api/dashboard", "", 200, &empty)
-	for _, field := range []string{"nodes_expiring", "inbounds_enabled", "users_expiring"} {
+	for _, field := range []string{"nodes_expiring", "inbounds_enabled", "users_expiring", "users_expiring_14d", "certs_expiring_14d", "certs_failed"} {
 		if string(empty[field]) != "0" {
 			t.Fatalf("empty dashboard %s = %s, want 0", field, empty[field])
 		}
@@ -121,8 +159,23 @@ func TestDashboardCountsAndTopUsers(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	for _, cert := range []model.Certificate{
+		{Name: "expires tomorrow", NotAfter: tomorrow.Unix()},
+		{Name: "last day with renewal error", NotAfter: lastDay.Unix(), LastError: "renewal failed"},
+		{Name: "next month", NotAfter: later.Unix()},
+		{Name: "expired", NotAfter: past.Unix()},
+		{Name: "expired with error", NotAfter: past.Unix(), LastError: "renewal failed"},
+	} {
+		if _, err := f.store.CreateCertificate(cert); err != nil {
+			t.Fatal(err)
+		}
+	}
 	var d model.DashboardSummary
 	f.request("GET", "/api/dashboard", "", 200, &d)
+	if d.UsersExpiring14d != 3 || d.CertsExpiring14d != 2 || d.CertsExpiring != 3 || d.CertsFailed != 3 {
+		t.Fatalf("14d users=%d, 14d certs=%d, 30d certs=%d, failed certs=%d, want 3, 2, 3, 3",
+			d.UsersExpiring14d, d.CertsExpiring14d, d.CertsExpiring, d.CertsFailed)
+	}
 	if d.NodesExpiring != 2 || d.InboundsEnabled != 5 || d.UsersExpiring != 2 {
 		t.Fatalf("nodes_expiring=%d inbounds_enabled=%d users_expiring=%d, want 2, 5, 2", d.NodesExpiring, d.InboundsEnabled, d.UsersExpiring)
 	}
@@ -137,5 +190,74 @@ func TestDashboardCountsAndTopUsers(t *testing.T) {
 		if got.Username != want.name || got.TrafficUsed != want.used {
 			t.Fatalf("top_users[%d] = %q (%d), want %q (%d)", i, got.Username, got.TrafficUsed, want.name, want.used)
 		}
+	}
+	if d.UsersExhausted != 1 {
+		t.Fatalf("users_exhausted = %d, want 1", d.UsersExhausted)
+	}
+	if len(d.RateSeries) == 0 {
+		t.Fatal("expected initial rate_series sample")
+	}
+}
+
+func TestDashboardTopologyAuditAndNotifications(t *testing.T) {
+	f := setup(t)
+	f.login("first-password", 200)
+
+	entryNode, err := f.store.CreateNode(model.Node{Name: "hk-relay", Enabled: true, NodeRole: "relay"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	exitNode, err := f.store.CreateNode(model.Node{Name: "tw-res", Enabled: true, NodeRole: "residential"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	entryIn, err := f.store.CreateInbound(model.Inbound{NodeID: entryNode.ID, KernelType: "singbox", Name: "hk-in", Protocol: "vless", Port: 443, Enabled: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	exitIn, err := f.store.CreateInbound(model.Inbound{NodeID: exitNode.ID, KernelType: "singbox", Name: "tw-in", Protocol: "vless", Port: 8443, Enabled: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ext model.ExternalNode
+	f.request("POST", "/api/external-nodes", `{"name":"us-ext","protocol":"vless","host":"example.com","port":443,"config_json":"{\"uuid\":\"11111111-1111-1111-1111-111111111111\"}","enabled":true}`, 201, &ext)
+
+	f.request("POST", "/api/relays", fmt.Sprintf(`{"name":"chain-ext","mode":"client_chain","entry_inbound_id":%d,"exit_type":"external","exit_external_id":%d,"enabled":true}`, entryIn.ID, ext.ID), 201, nil)
+	f.request("POST", "/api/relays", fmt.Sprintf(`{"name":"detour-res","mode":"server_detour","entry_inbound_id":%d,"exit_type":"inbound","exit_inbound_id":%d,"enabled":true}`, entryIn.ID, exitIn.ID), 201, nil)
+
+	u, err := f.store.SaveUser(model.User{Username: "alice", Enabled: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().Unix()
+	for i, ip := range []string{"203.0.113.1", "203.0.113.2", "203.0.113.1"} {
+		if err := f.store.RecordSubPull(model.SubPullLog{
+			UserID: u.ID, ClientIP: ip, UserAgent: "Mihomo/1.18", Format: "mihomo", EndpointCount: 4, PulledAt: now - int64(i*10),
+		}, u.SubToken); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := f.store.AddNotificationLog(model.NotificationLog{
+		EventType: "host_offline", TargetKey: "node:1", Title: "Host offline", Message: "hk-relay offline", Status: "sent", CreatedAt: now,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	var d model.DashboardSummary
+	f.request("GET", "/api/dashboard", "", 200, &d)
+	if d.ExternalNodesTotal != 1 || d.ExternalNodesEnabled != 1 {
+		t.Fatalf("external nodes = %d/%d, want 1/1", d.ExternalNodesEnabled, d.ExternalNodesTotal)
+	}
+	if d.RelaysTotal != 2 || d.RelaysEnabled != 2 || d.RelaysBroken != 2 {
+		t.Fatalf("relays = %d/%d broken=%d, want 2/2 broken=2 (entry offline)", d.RelaysEnabled, d.RelaysTotal, d.RelaysBroken)
+	}
+	if d.Relays[0].Issue != "entry_offline" {
+		t.Fatalf("relay[0] issue = %q, want entry_offline", d.Relays[0].Issue)
+	}
+	if d.Pulls24h != 3 || d.PullIPs24h != 2 || len(d.RecentPulls) != 3 || d.RecentPulls[0].UniqueIPs24h != 2 {
+		t.Fatalf("pulls24h=%d ips24h=%d recent=%+v", d.Pulls24h, d.PullIPs24h, d.RecentPulls)
+	}
+	if len(d.RecentNotifications) != 1 || d.RecentNotifications[0].EventType != "host_offline" {
+		t.Fatalf("recent_notifications = %+v", d.RecentNotifications)
 	}
 }

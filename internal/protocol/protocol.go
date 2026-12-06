@@ -23,15 +23,34 @@ const PushKernelConfig = "push_kernel_config"
 const ConfigAck = "config_ack"
 const InstallKernel = "install_kernel"
 const RestartKernel = "restart_kernel"
+const StopNode = "stop_node"
 const FetchLogs = "fetch_logs"
 const LogsAck = "logs_ack"
 const TrafficReport = "traffic_report"
+
+// A distinct message type prevents older Hubs from booking retried reports twice.
+const TrafficBatch = "traffic_batch"
+const TrafficCommitted = "traffic_committed"
+
+type TrafficBatchPayload struct {
+	Stream   string                 `json:"stream"`
+	Sequence int64                  `json:"sequence"`
+	Entries  []TrafficReportPayload `json:"entries"`
+}
+
 const KickUser = "kick_user"
 const CommandAck = "command_ack"
 const Ping = "ping"
 const Pong = "pong"
 const ProbeLatency = "probe_latency"
 const ProbeLatencyAck = "probe_latency_ack"
+const TraceRoute = "trace_route"
+const TraceRouteAck = "trace_route_ack"
+
+// These two outcomes allow the Hub to omit an unavailable secondary family.
+const TraceNoIPv6Address = "target has no IPv6 address"
+const TraceNoIPv6Route = "node has no IPv6 route"
+const TraceNoRouterReplies = "no router replies"
 
 type KernelRuntimeInfo struct {
 	Installed  bool   `json:"installed"`
@@ -42,23 +61,27 @@ type KernelRuntimeInfo struct {
 	LastError  string `json:"last_error"`
 }
 type HelloPayload struct {
-	AgentVersion string                       `json:"agent_version"`
-	OS           string                       `json:"os"`
-	Arch         string                       `json:"arch"`
-	Hostname     string                       `json:"hostname"`
-	Kernels      map[string]KernelRuntimeInfo `json:"kernels"`
+	SupportsTrace  bool                         `json:"supports_trace,omitempty"`
+	SupportsTuning bool                         `json:"supports_tuning,omitempty"`
+	SupportsStop   bool                         `json:"supports_stop,omitempty"`
+	AgentVersion   string                       `json:"agent_version"`
+	OS             string                       `json:"os"`
+	Arch           string                       `json:"arch"`
+	Hostname       string                       `json:"hostname"`
+	Kernels        map[string]KernelRuntimeInfo `json:"kernels"`
 }
 type HeartbeatPayload struct {
-	CPUPercent        float64                      `json:"cpu_percent"`
-	MemUsed           uint64                       `json:"mem_used"`
-	MemTotal          uint64                       `json:"mem_total"`
-	DiskUsed          uint64                       `json:"disk_used"`
-	DiskTotal         uint64                       `json:"disk_total"`
-	UpRate            int64                        `json:"up_rate"`
-	DownRate          int64                        `json:"down_rate"`
-	ActiveConnections int                          `json:"active_connections"`
-	UptimeSec         int64                        `json:"uptime_sec"`
-	Kernels           map[string]KernelRuntimeInfo `json:"kernels"`
+	CPUPercent             float64                      `json:"cpu_percent"`
+	MemUsed                uint64                       `json:"mem_used"`
+	MemTotal               uint64                       `json:"mem_total"`
+	DiskUsed               uint64                       `json:"disk_used"`
+	DiskTotal              uint64                       `json:"disk_total"`
+	UpRate                 int64                        `json:"up_rate"`
+	DownRate               int64                        `json:"down_rate"`
+	ActiveConnections      int                          `json:"active_connections"`
+	ConnectionsUnavailable bool                         `json:"connections_unavailable,omitempty"`
+	UptimeSec              int64                        `json:"uptime_sec"`
+	Kernels                map[string]KernelRuntimeInfo `json:"kernels"`
 }
 type InstallKernelPayload struct {
 	ReleaseRepo string `json:"release_repo"`
@@ -76,10 +99,13 @@ type CertificateFiles struct {
 	KeyPEM  string `json:"key_pem"`
 }
 type PushKernelConfigPayload struct {
-	Certificates []CertificateFiles `json:"certificates,omitempty"`
-	KernelType   string             `json:"kernel_type"`
-	Config       json.RawMessage    `json:"config"`
-	ConfigHash   string             `json:"config_hash"`
+	// Per-inbound account IDs for local stats labels. Older agents use the
+	// original names in Config and ignore this map.
+	StatsUserIDs map[string]map[string]int64 `json:"stats_user_ids,omitempty"`
+	Certificates []CertificateFiles          `json:"certificates,omitempty"`
+	KernelType   string                      `json:"kernel_type"`
+	Config       json.RawMessage             `json:"config"`
+	ConfigHash   string                      `json:"config_hash"`
 }
 type CommandAckPayload struct {
 	OK    bool   `json:"ok"`
@@ -104,14 +130,51 @@ type LogsAckPayload struct {
 type TrafficReportPayload struct {
 	InboundTag     string `json:"inbound_tag,omitempty"`
 	UserIdentifier string `json:"user_identifier,omitempty"`
-	UserID         string `json:"user_id"`
+	UserID         int64  `json:"user_id,omitempty"`
+	CollectedAt    int64  `json:"collected_at_unix_nano,omitempty"`
 	Upload         int64  `json:"upload"`
 	Download       int64  `json:"download"`
 }
+
+// Older agents sent the account name (including numeric names) in user_id.
+func (v *TrafficReportPayload) UnmarshalJSON(raw []byte) error {
+	type report TrafficReportPayload
+	var data struct {
+		report
+		ID       json.RawMessage `json:"user_id"`
+		Username string          `json:"username"`
+	}
+	if err := json.Unmarshal(raw, &data); err != nil {
+		return err
+	}
+	*v = TrafficReportPayload(data.report)
+	if v.UserIdentifier == "" {
+		v.UserIdentifier = data.Username
+	}
+	if len(data.ID) == 0 {
+		return nil
+	}
+	if data.ID[0] == '"' {
+		var name string
+		if err := json.Unmarshal(data.ID, &name); err != nil {
+			return err
+		}
+		if v.UserIdentifier == "" {
+			v.UserIdentifier = name
+		}
+		return nil
+	}
+	return json.Unmarshal(data.ID, &v.UserID)
+}
+
 type KickUserPayload struct {
 	Identifiers []string `json:"identifiers,omitempty"`
 	All         bool     `json:"all,omitempty"`
-	UserID      string   `json:"user_id"`
+	// Older agents expect user_id to be a string. They ignore the numeric
+	// target fields and continue matching Identifiers.
+	UserID   int64   `json:"target_user_id,omitempty"`
+	UserIDs  []int64 `json:"target_user_ids,omitempty"`
+	Username string  `json:"user_id,omitempty"`
 }
 type PingPayload struct{}
 type PongPayload struct{}
@@ -132,4 +195,25 @@ type ProbeLatencyAckPayload struct {
 	CommandAckPayload
 	UpdatedAt int64                      `json:"updated_at"`
 	Points    []model.LatencyPointResult `json:"points"`
+}
+
+type TraceRoutePayload struct {
+	Host    string `json:"host"`
+	MaxHops int    `json:"max_hops"`
+	Family  int    `json:"family"`
+}
+
+type TraceRouteHop struct {
+	TTL   int     `json:"ttl"`
+	IP    string  `json:"ip,omitempty"`
+	RttMs float64 `json:"rtt_ms,omitempty"`
+}
+
+type TraceRouteAckPayload struct {
+	CommandAckPayload
+	Host    string          `json:"host"`
+	IP      string          `json:"ip,omitempty"`
+	Family  string          `json:"family,omitempty"`
+	Reached bool            `json:"reached"`
+	Hops    []TraceRouteHop `json:"hops"`
 }

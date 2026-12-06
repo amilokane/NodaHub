@@ -15,7 +15,11 @@ COPY cmd ./cmd
 COPY internal ./internal
 COPY web/embed.go ./web/
 COPY --from=ui /ui/dist ./web/dist
-RUN go build -trimpath -o /out/nodahub ./cmd/nodahub
+ARG VERSION
+ARG VCS_REF
+ARG BUILD_TIME
+COPY deploy/build-binary.sh ./deploy/
+RUN sh deploy/build-binary.sh
 
 FROM alpine:3.21
 RUN apk add --no-cache ca-certificates tzdata \

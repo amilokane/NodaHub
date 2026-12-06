@@ -1,0 +1,158 @@
+dialog:has(.userShareDetail) {
+  width: min(800px, 94vw);
+  padding: clamp(16px, 3vw, 24px);
+}
+
+.userShareDetail {
+  --subscription-qr-width: 156px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+}
+
+dialog:has(.userTrafficDrawer) {
+  inset: 0 0 0 auto;
+  width: min(660px, 100vw);
+  max-width: 100vw;
+  height: 100dvh;
+  max-height: 100dvh;
+  margin: 0;
+  padding: clamp(16px, 3vw, 28px);
+  border-radius: 14px 0 0 14px;
+  overscroll-behavior: contain;
+}
+
+dialog:has(.userTrafficDrawer, .userShareDetail) > .row:first-child h2 {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.userTrafficDrawer {
+  display: grid;
+  gap: 20px;
+}
+
+.userTrafficDrawer > .segmented {
+  justify-self: start;
+}
+
+.userTrafficSummary {
+  padding: 14px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  display: grid;
+  gap: 12px;
+}
+
+.userTrafficAccount {
+  display: grid;
+  grid-template-columns: auto minmax(7rem, 1fr) minmax(7rem, 1fr);
+  gap: 10px 16px;
+  align-items: start;
+}
+
+.userTrafficAccount dt {
+  margin-bottom: 4px;
+  font-size: 12px;
+  color: var(--muted-foreground);
+}
+
+.userTrafficAccount dd {
+  margin: 0;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+.userTrafficAccount .trafficBar {
+  margin-top: 5px;
+}
+
+.userTrafficQuickActions {
+  gap: 6px;
+}
+
+.userTrafficTotals {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  padding: 14px 0;
+  border-block: 1px solid var(--border);
+  font-variant-numeric: tabular-nums;
+}
+
+.userTrafficTotals > div {
+  min-width: 0;
+  padding-inline: clamp(8px, 2vw, 16px);
+}
+
+.userTrafficTotals > div + div {
+  border-inline-start: 1px solid var(--border);
+}
+
+.userTrafficTotals dt,
+.userTrafficRanking li > div:first-child {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+}
+
+.userTrafficTotals dt {
+  color: var(--muted-foreground);
+}
+
+.userTrafficTotals dd {
+  margin-top: 4px;
+  font-size: clamp(17px, 2.6vw, 24px);
+  font-weight: 600;
+  letter-spacing: -.04em;
+}
+
+.userTrafficDrawer > section {
+  min-width: 0;
+}
+
+.userTrafficDrawer h3 {
+  font-size: 14px;
+}
+
+.userTrafficRanking {
+  display: grid;
+  gap: 12px;
+  max-height: 210px;
+  padding: 4px 3px;
+  margin-top: 10px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+
+.userTrafficRanking li {
+  display: grid;
+  gap: 5px;
+}
+
+.userTrafficRanking li > div:first-child {
+  justify-content: space-between;
+}
+
+.userTrafficRanking li span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.userTrafficRanking strong {
+  flex: none;
+  font-variant-numeric: tabular-nums;
+}
+
+@media (max-width: 480px) {
+  dialog:has(.userTrafficDrawer) {
+    border-radius: 0;
+  }
+  .userTrafficAccount {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+  .userTrafficAccount > :last-child {
+    grid-column: 1 / -1;
+  }
+}

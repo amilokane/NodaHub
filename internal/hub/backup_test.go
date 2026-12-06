@@ -16,6 +16,7 @@ import (
 	"github.com/gorilla/websocket"
 	"github.com/nodahub/nodahub/internal/db"
 	"github.com/nodahub/nodahub/internal/model"
+	p "github.com/nodahub/nodahub/internal/protocol"
 	"github.com/nodahub/nodahub/internal/version"
 )
 
@@ -60,6 +61,9 @@ func TestBackupRoundTrip(t *testing.T) {
 	if err := f.store.InsertLatencySamples(node.ID, model.NodeLatency{UpdatedAt: 12, Points: []model.LatencyPointResult{{Name: "sample"}}}); err != nil {
 		t.Fatal(err)
 	}
+	if err := f.store.SaveNodeRoute(node.ID, model.NodeRoute{CheckedAt: 12, Points: []model.RoutePoint{{Name: "sample", Route: "联通 9929"}}}); err != nil {
+		t.Fatal(err)
+	}
 
 	admin, err := f.store.AdminByUsername("root")
 	if err != nil {
@@ -95,10 +99,10 @@ func TestBackupRoundTrip(t *testing.T) {
 		return b
 	}
 	original := decode(raw)
-	if original.Format != "nodahub-backup" || original.SchemaVersion != 5 || original.AppVersion != version.Version || original.ExportedAt.IsZero() || original.ExportedAt.Location() != time.UTC {
+	if original.Format != "nodahub-backup" || original.SchemaVersion != db.SchemaVersion || original.AppVersion != version.Version || original.ExportedAt.IsZero() || original.ExportedAt.Location() != time.UTC {
 		t.Fatal("invalid backup metadata")
 	}
-	if len(original.Counts) != 7 {
+	if len(original.Counts) != 8 {
 		t.Fatal(original.Counts)
 	}
 	for table, n := range original.Counts {
@@ -140,6 +144,7 @@ func TestBackupRoundTrip(t *testing.T) {
 		{"relay exit type", func(b *db.Backup) { b.Data.Relays[0]["exit_type"] = "inbound" }},
 		{"json", func(b *db.Backup) { b.Data.Nodes[0]["config"] = "[" }},
 		{"settings", func(b *db.Backup) { b.Data.Settings["sub_path"] = "nested/api" }},
+		{"invalid release proxy", func(b *db.Backup) { b.Data.Settings["github_proxy"] = "http://proxy.test" }},
 		{"telegram", func(b *db.Backup) { b.Data.Settings["telegram_config"] = `{"enabled":true}` }},
 		{"foreign key", func(b *db.Backup) { b.Data.Relays[0]["exit_external_id"] = 999 }},
 	} {
@@ -160,7 +165,7 @@ func TestBackupRoundTrip(t *testing.T) {
 		})
 	}
 	f.request("POST", restorePath, string(raw)+"{}", 400, nil)
-	f.request("POST", restorePath, strings.Repeat(" ", (16<<20)+1), 413, nil)
+	f.request("POST", restorePath, strings.Repeat(" ", (64<<20)+1), 413, nil)
 
 	wsURL := "ws" + strings.TrimPrefix(f.url, "http") + "/ws/agent"
 	ws, _, err := websocket.DefaultDialer.Dial(wsURL, http.Header{"Authorization": []string{"Bearer replacement"}})
@@ -176,9 +181,18 @@ func TestBackupRoundTrip(t *testing.T) {
 	if out.Status != "ok" || !reflect.DeepEqual(out.Counts, original.Counts) {
 		t.Fatal(out)
 	}
-	ws.SetReadDeadline(time.Now().Add(time.Second))
-	if _, _, err = ws.ReadMessage(); err == nil {
-		t.Fatal("old agent still connected")
+	hello, _ := p.NewEnvelope(p.Hello, "", p.HelloPayload{SupportsStop: true})
+	if err = ws.WriteJSON(hello); err != nil {
+		t.Fatal(err)
+	}
+	ws.SetReadDeadline(time.Now().Add(3 * time.Second))
+	var stop p.Envelope
+	if err = ws.ReadJSON(&stop); err != nil || stop.Type != p.StopNode {
+		t.Fatalf("restored token did not retire the previous session: %s, %v", stop.Type, err)
+	}
+	ack, _ := p.NewEnvelope(p.CommandAck, stop.RequestID, p.CommandAckPayload{OK: true})
+	if err = ws.WriteJSON(ack); err != nil {
+		t.Fatal(err)
 	}
 	var state model.Node
 	f.request("GET", fmt.Sprintf("/api/nodes/%d", node.ID), "", 200, &state)

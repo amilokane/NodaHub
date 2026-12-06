@@ -24,6 +24,11 @@ func (a Adapter) RenderServerConfig(ctx spec.RenderContext) ([]byte, error) {
 		if !i.Enabled || i.KernelType != a.Type() {
 			continue
 		}
+		// An empty managed SS2022 user list would enable single-password mode:
+		// clients already know the server key. Remove the listener instead.
+		if i.Protocol == "shadowsocks" && ctx.Users != nil && len(ctx.Users[i.ID]) == 0 {
+			continue
+		}
 		c, e := a.Parse(i)
 		if e != nil {
 			return nil, e
@@ -127,6 +132,17 @@ func (a Adapter) RenderServerConfig(ctx spec.RenderContext) ([]byte, error) {
 	if len(sniff) > 0 {
 		rules = append(rules, obj{"inbound": sniff, "action": "sniff"})
 	}
+	sources, invert, err := ctx.SourceRejectRule(a.Type())
+	if err != nil {
+		return nil, err
+	}
+	if len(sources) > 0 {
+		rule := obj{"source_ip_cidr": sources, "action": "reject"}
+		if invert {
+			rule["invert"] = true
+		}
+		rules = append(rules, rule)
+	}
 	if routing.BlockBT {
 		rules = append(rules, obj{"protocol": "bittorrent", "action": "reject"})
 	}
@@ -134,12 +150,14 @@ func (a Adapter) RenderServerConfig(ctx spec.RenderContext) ([]byte, error) {
 		rules = append(rules, obj{"ip_cidr": spec.PrivateCIDRs, "action": "reject"})
 	}
 	for _, relay := range ctx.Relays {
-		if !spec.SupportsRelay(a.Type(), relay.Target.Protocol, relay.Target.Config.Transport) {
-			return nil, fmt.Errorf("unsupported sing-box relay target for relay %d", relay.RelayID)
+		inbounds := []string{fmt.Sprintf("in-%d", relay.EntryInboundID)}
+		if relay.Reject || !spec.SupportsRelay(a.Type(), relay.Target.Protocol, relay.Target.Config.Transport) {
+			rules = append(rules, obj{"inbound": inbounds, "action": "reject"})
+			continue
 		}
 		tag := fmt.Sprintf("relay-%d", relay.RelayID)
 		out = append(out, ClientOutbound(relay.Target, tag, relay.Insecure))
-		rules = append(rules, obj{"inbound": []string{fmt.Sprintf("in-%d", relay.EntryInboundID)}, "outbound": tag})
+		rules = append(rules, obj{"inbound": inbounds, "outbound": tag})
 	}
 	if u := routing.Unlock; u != nil {
 		if u.Type == "wireguard" {
@@ -171,12 +189,5 @@ func (a Adapter) RenderServerConfig(ctx spec.RenderContext) ([]byte, error) {
 		cfg["route"] = route
 	}
 	cfg["outbounds"] = out
-	if ctx.ClashAPIAddr != "" {
-		api := obj{"external_controller": ctx.ClashAPIAddr}
-		if ctx.ClashAPISecret != "" {
-			api["secret"] = ctx.ClashAPISecret
-		}
-		cfg["experimental"] = obj{"clash_api": api}
-	}
 	return json.MarshalIndent(cfg, "", "  ")
 }

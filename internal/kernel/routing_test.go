@@ -81,7 +81,6 @@ func routingContext(kind string) spec.RenderContext {
 			Enabled: true, Mode: "rules", Type: "socks5", Username: "proxy", Password: "pass", Server: "127.0.0.1", Port: 1080,
 			CustomDomains: []string{"b.test", "a.test", "b.test"},
 		}}},
-		XrayAPIAddr: "127.0.0.1:10085",
 		Relays: []spec.RelayOutbound{{RelayID: 7, EntryInboundID: 31, Insecure: true, Target: spec.ProxyEndpoint{
 			Protocol: "trojan", Host: "exit.test", Port: 8443, Password: "secret", Config: spec.InboundConfig{
 				Transport: "ws", WSPath: "/socket", WSHost: "origin.test", Security: "tls", SNI: "tls.test", ALPN: []string{"http/1.1"},
@@ -115,14 +114,13 @@ func TestSingboxRoutingAndRelay(t *testing.T) {
 func TestXrayRoutingAndRelay(t *testing.T) {
 	ctx := routingContext("xray")
 	cfg := render(t, "xray", ctx)
-	if cfg.Routing.DomainStrategy != "IPIfNonMatch" || len(cfg.Inbounds) != 3 {
+	if cfg.Routing.DomainStrategy != "IPIfNonMatch" || len(cfg.Inbounds) != 2 {
 		t.Fatal(cfg)
 	}
-	for _, in := range cfg.Inbounds[:2] {
+	for _, in := range cfg.Inbounds {
 		assertJSON(t, in["sniffing"], object{"enabled": true, "destOverride": []string{"http", "tls", "quic"}})
 	}
 	assertJSON(t, cfg.Routing.Rules, []object{
-		{"type": "field", "inboundTag": []string{"api-in"}, "outboundTag": "api"},
 		{"type": "field", "protocol": []string{"bittorrent"}, "outboundTag": "block"},
 		{"type": "field", "ip": spec.PrivateCIDRs, "outboundTag": "block"},
 		{"type": "field", "inboundTag": []string{"in-31"}, "outboundTag": "relay-7"},
@@ -209,7 +207,6 @@ func TestSupportedRelayOutbounds(t *testing.T) {
 	for _, kind := range []string{"singbox", "xray"} {
 		for _, proto := range strings.Fields("vless vmess trojan shadowsocks hysteria2 tuic anytls") {
 			t.Run(kind+"/"+proto, func(t *testing.T) {
-				a, _ := kernel.Default.Get(kind)
 				cfg := routingContext(kind)
 				ep := &cfg.Relays[0].Target
 				ep.Protocol, ep.UUID, ep.Config.Transport = proto, "user-id", ""
@@ -220,9 +217,8 @@ func TestSupportedRelayOutbounds(t *testing.T) {
 					ep.Config.RealityShortIDs, ep.Config.RealityPublicKey = []string{"0a"}, "public-key"
 				}
 				if kind == "xray" && !slices.Contains([]string{"vless", "vmess", "trojan", "shadowsocks"}, proto) {
-					if _, err := a.RenderServerConfig(cfg); err == nil {
-						t.Fatal("unsupported relay accepted")
-					}
+					rendered := render(t, kind, cfg)
+					assertJSON(t, rendered.Routing.Rules[len(rendered.Routing.Rules)-2], object{"type": "field", "inboundTag": []string{"in-31"}, "outboundTag": "block"})
 					return
 				}
 				outbounds := render(t, kind, cfg).Outbounds
@@ -292,10 +288,8 @@ func TestRelayXHTTP(t *testing.T) {
 		ep.Protocol = "vless"
 		ep.Config.Transport, ep.Config.XHTTPPath, ep.Config.XHTTPHost, ep.Config.XHTTPMode = "xhttp", "/rpc", "x.test", "auto"
 		if kind == "singbox" {
-			a, _ := kernel.Default.Get(kind)
-			if _, err := a.RenderServerConfig(ctx); err == nil {
-				t.Fatal("sing-box accepted xhttp relay")
-			}
+			cfg := render(t, kind, ctx)
+			assertJSON(t, cfg.Route.Rules[len(cfg.Route.Rules)-2], object{"inbound": []string{"in-31"}, "action": "reject"})
 			continue
 		}
 		cfg := render(t, kind, ctx)

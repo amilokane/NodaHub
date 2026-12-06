@@ -194,7 +194,14 @@ func parseShadowsocks(body string, n *model.ExternalNode, c *model.ExternalNodeC
 	if err != nil {
 		return errors.New("invalid Shadowsocks name")
 	}
-	main, _, _ = strings.Cut(main, "?")
+	main, query, _ := strings.Cut(main, "?")
+	options, err := url.ParseQuery(query)
+	if err != nil {
+		return errors.New("invalid Shadowsocks query")
+	}
+	if options.Has("plugin") {
+		return errors.New("Shadowsocks plugins are not supported")
+	}
 	auth, address, sip002 := strings.Cut(main, "@")
 	if sip002 {
 		auth, err = url.PathUnescape(auth)

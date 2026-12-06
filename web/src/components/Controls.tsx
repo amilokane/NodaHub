@@ -1,69 +1,81 @@
-import { Languages, Monitor, Moon, Sun } from "lucide-react";
-import { useEffect, useState } from "react";
+import { Moon, Sun } from "lucide-react";
+import { useLayoutEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 export const themes = ["system", "light", "dark"] as const;
-const themeIcons = { system: Monitor, light: Sun, dark: Moon };
 
-export function Controls() {
+function isDarkTheme(defaultTheme?: string) {
+  const theme = localStorage.getItem("theme") ?? defaultTheme;
+  if (theme === "dark" || theme === "light") return theme === "dark";
+  return matchMedia("(prefers-color-scheme: dark)").matches;
+}
+
+export function Controls({ defaultTheme }: { defaultTheme?: string }) {
   const { t, i18n } = useTranslation();
-  const [theme, setTheme] = useState(
-    () =>
-      themes.find((value) => value === localStorage.getItem("theme")) ??
-      "system",
-  );
-  const language = i18n.resolvedLanguage === "en-US" ? "en-US" : "zh-CN";
-  const ThemeIcon = themeIcons[theme];
-  const languageLabel = t("currentLanguage", {
-    value: t(language === "zh-CN" ? "zh" : "en"),
+  const english = i18n.resolvedLanguage === "en-US";
+  const languageLabel = t("sidebarUI.switchLanguage", {
+    language: t(english ? "zh" : "en"),
   });
-  const themeLabel = t("currentTheme", { value: t(theme) });
+  const [dark, setDark] = useState(() => isDarkTheme(defaultTheme));
+  const themeLabel = t("sidebarUI.switchTheme", {
+    theme: t(dark ? "light" : "dark"),
+  });
+  const ThemeIcon = dark ? Sun : Moon;
 
-  useEffect(() => {
-    const system = matchMedia("(prefers-color-scheme: dark)");
+  useLayoutEffect(() => {
+    const media = matchMedia("(prefers-color-scheme: dark)");
     const apply = () => {
-      document.documentElement.classList.toggle(
-        "dark",
-        theme === "dark" || (theme === "system" && system.matches),
-      );
+      const next = isDarkTheme(defaultTheme);
+      document.documentElement.classList.toggle("dark", next);
+      setDark(next);
+    };
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === "theme" || event.key === null) apply();
     };
     apply();
-    system.addEventListener("change", apply);
-    return () => system.removeEventListener("change", apply);
-  }, [theme]);
+    media.addEventListener("change", apply);
+    window.addEventListener("storage", onStorage);
+    return () => {
+      media.removeEventListener("change", apply);
+      window.removeEventListener("storage", onStorage);
+    };
+  }, [defaultTheme]);
+
+  function toggleTheme() {
+    const oldValue = localStorage.getItem("theme");
+    const next = dark ? "light" : "dark";
+    localStorage.setItem("theme", next);
+    window.dispatchEvent(
+      new StorageEvent("storage", {
+        key: "theme",
+        oldValue,
+        newValue: next,
+        storageArea: localStorage,
+        url: location.href,
+      }),
+    );
+  }
 
   return (
     <div className="controls">
-      <span className="preferencePicker" title={languageLabel}>
-        <Languages size={16} aria-hidden="true" />
-        <select
-          aria-label={t("language")}
-          value={language}
-          onChange={(e) => void i18n.changeLanguage(e.target.value)}
-        >
-          <option value="zh-CN">{t("zh")}</option>
-          <option value="en-US">{t("en")}</option>
-        </select>
-      </span>
-      <span className="preferencePicker" title={themeLabel}>
-        <ThemeIcon size={16} aria-hidden="true" />
-        <select
-          aria-label={t("theme")}
-          value={theme}
-          onChange={(e) => {
-            const next = themes.find((value) => value === e.target.value);
-            if (!next) return;
-            localStorage.setItem("theme", next);
-            setTheme(next);
-          }}
-        >
-          {themes.map((value) => (
-            <option key={value} value={value}>
-              {t(value)}
-            </option>
-          ))}
-        </select>
-      </span>
+      <button
+        type="button"
+        className="shellIcon"
+        title={themeLabel}
+        aria-label={themeLabel}
+        onClick={toggleTheme}
+      >
+        <ThemeIcon size={16} strokeWidth={1.75} aria-hidden="true" />
+      </button>
+      <button
+        type="button"
+        className="shellIcon"
+        title={languageLabel}
+        aria-label={languageLabel}
+        onClick={() => void i18n.changeLanguage(english ? "zh-CN" : "en-US")}
+      >
+        {english ? "中" : "EN"}
+      </button>
     </div>
   );
 }

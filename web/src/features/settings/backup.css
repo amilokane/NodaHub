@@ -1,20 +1,38 @@
+.backupExport {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px 24px;
+}
+.backupExport .settingsCardHeader {
+  flex: 1 1 270px;
+  margin: 0;
+}
+.backupExport > .btn {
+  flex: none;
+}
 .backupPicker {
   position: relative;
   display: flex;
   align-items: center;
   justify-content: center;
   gap: 12px;
-  margin-block: 18px;
-  padding: 22px 16px;
+  margin-block: 0 18px;
+  padding: 24px 16px;
   border: 1px dashed var(--border);
   border-radius: 8px;
-  background: var(--background);
+  background: color-mix(in oklch, var(--foreground) 2%, transparent);
   cursor: pointer;
 }
 .backupPicker:hover,
+.backupPicker[data-dragging="true"],
 .backupPicker:focus-within {
   border-color: var(--ring);
   background: var(--muted);
+}
+.backupPicker:has([aria-invalid="true"]) {
+  border-color: var(--destructive);
 }
 .backupPicker:has(:focus-visible) {
   outline: 2px solid var(--ring);
@@ -30,6 +48,10 @@
   gap: 2px;
   min-width: 0;
   overflow-wrap: anywhere;
+}
+.backupPicker strong {
+  font-size: 14px;
+  font-weight: 550;
 }
 .backupPicker input {
   position: absolute;
@@ -49,30 +71,37 @@
   gap: 15px;
   margin-bottom: 18px;
 }
-.backupPreview {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 1px;
-  overflow: hidden;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: var(--border);
+.backupDetails h3 {
+  font-size: 14px;
 }
-.backupPreview > div {
+.backupMetadata,
+.backupCounts {
   display: grid;
-  align-content: start;
-  gap: 3px;
-  padding: 11px 14px;
-  background: var(--card);
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 205px), 1fr));
+  column-gap: 24px;
 }
-.backupPreview dt {
+.backupMetadata {
+  row-gap: 6px;
+}
+.backupCounts > div {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  padding-block: 7px;
+  border-top: 1px solid var(--border);
+}
+.backupDetails dt {
   color: var(--muted-foreground);
   font-size: 12px;
 }
-.backupPreview dd {
+.backupDetails dd {
   overflow-wrap: anywhere;
-  font-size: 14px;
+  font-size: 13px;
   font-weight: 550;
+}
+.backupCounts dd {
+  font-family: var(--font-mono);
 }
 .backupNotice,
 .backupConfirm {
@@ -100,7 +129,7 @@
   height: 16px;
   min-height: 0;
 }
-.btn.backupRestore {
+.btn.backupRestore:not(:disabled) {
   border-color: transparent;
   background: color-mix(in oklch, var(--destructive) 92%, black);
   color: white;
@@ -108,7 +137,7 @@
 .btn.backupRestore:not(:disabled):hover {
   background: color-mix(in oklch, var(--destructive) 83%, black);
 }
-.dark .btn.backupRestore {
+.dark .btn.backupRestore:not(:disabled) {
   color: var(--background);
   background: var(--destructive);
 }
@@ -117,12 +146,4 @@
 }
 .btn.backupRestore:disabled {
   cursor: default;
-}
-@media (max-width: 540px) {
-  .backupPreview {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-  .backupPreview > div:first-child {
-    grid-column: 1 / -1;
-  }
 }

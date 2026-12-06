@@ -58,7 +58,7 @@ func TestLatencyMigrationFromV1(t *testing.T) {
 	var hasIndex bool
 	err = store.DB.QueryRow(`SELECT (SELECT max(version) FROM schema_migrations),
 		EXISTS(SELECT 1 FROM sqlite_master WHERE type='index' AND name='idx_latency_node_time')`).Scan(&schemaVersion, &hasIndex)
-	if err != nil || schemaVersion != 5 || !hasIndex {
+	if err != nil || schemaVersion != db.SchemaVersion || !hasIndex {
 		t.Fatalf("migrated from v1 to v%d, latency index=%v, err=%v", schemaVersion, hasIndex, err)
 	}
 	n, err := store.GetByToken("legacy-token")
@@ -392,6 +392,82 @@ func TestInFlightProbeAfterDisablingTargets(t *testing.T) {
 	}
 }
 
+func TestLatencyEndpointChangesWhileOffline(t *testing.T) {
+	f := setup(t)
+	f.login("first-password", 200)
+	var node model.Node
+	f.request("POST", "/api/nodes", `{"name":"edge"}`, 201, &node)
+	path := fmt.Sprintf("/api/nodes/%d", node.ID)
+	configure := func(host string, port int) {
+		t.Helper()
+		f.request("PUT", "/api/settings", fmt.Sprintf(`{"latency_targets":[
+			{"name":"same","host":%q,"port":%d,"enabled":true},
+			{"name":"stable","host":"192.0.2.1","port":80,"enabled":true}]}`, host, port), 200, nil)
+	}
+	oldAgent := func() {
+		t.Helper()
+		connectReplyingAgent(t, f, node, false, func(p.TraceRoutePayload) p.TraceRouteAckPayload {
+			t.Error("unexpected traceroute")
+			return p.TraceRouteAckPayload{}
+		})
+	}
+	configure("edge.example", 443)
+	f.request("PUT", path+"/latency-targets", `{"custom":true,"points":["same","stable"]}`, 200, nil)
+	seen := map[string]bool{}
+	for _, target := range []struct {
+		host, endpoint string
+		port           int
+	}{
+		{"edge.example", "edge.example:443", 443},
+		{"edge.example", "edge.example:8443", 8443},
+		{"2001:db8::1", "[2001:db8::1]:8443", 8443},
+	} {
+		configure(target.host, target.port)
+		if len(seen) != 0 {
+			var offline model.Node
+			f.request("GET", path, "", 200, &offline)
+			if offline.Online || offline.Latency == nil || len(offline.Latency.Points) != 1 || offline.Latency.Points[0].Name != "stable" {
+				t.Fatalf("stale or missing offline RTTs: %+v", offline.Latency)
+			}
+			saved, err := f.store.LatestLatencyByNode()
+			if err != nil || !reflect.DeepEqual(*offline.Latency, saved[node.ID]) {
+				t.Fatalf("persisted RTTs %+v, err=%v", saved, err)
+			}
+		}
+		oldAgent()
+		var snapshot model.NodeLatency
+		f.request("POST", path+"/probe", "", 200, &snapshot)
+		if len(snapshot.Points) != 2 || snapshot.Points[0].Endpoint != target.endpoint {
+			t.Fatalf("endpoint on a legacy ACK: %+v", snapshot)
+		}
+		seen[target.endpoint] = true
+		f.s.WS.Disconnect(node.ID)
+	}
+	f.request("PUT", path+"/latency-targets", `{"custom":true,"points":["stable"]}`, 200, &node)
+	if node.Latency == nil || len(node.Latency.Points) != 1 || node.Latency.Points[0].Name != "stable" {
+		t.Fatalf("node selection kept a disabled sample: %+v", node.Latency)
+	}
+	var history struct {
+		Series []struct {
+			Name, Endpoint string
+			Points         []json.RawMessage
+		}
+	}
+	f.request("GET", path+"/latency/history", "", 200, &history)
+	for _, line := range history.Series {
+		if line.Name == "stable" {
+			continue
+		}
+		if !seen[line.Endpoint] || len(line.Points) == 0 {
+			t.Fatalf("unexpected historical line: %+v", line)
+		}
+		delete(seen, line.Endpoint)
+	}
+	if len(history.Series) != 4 || len(seen) != 0 {
+		t.Fatalf("missing endpoint histories %v, series=%+v", seen, history.Series)
+	}
+}
+
 func TestLatencyHistoryRangesAndRetention(t *testing.T) {
 	f := setup(t)
 	f.login("first-password", 200)
@@ -444,6 +520,8 @@ func TestLatencyHistoryRangesAndRetention(t *testing.T) {
 		}
 	}
 	add(node.ID, ancient, "expired", true, 4, 0)
+	weekOnly := now.Add(-73 * time.Hour).Unix()
+	add(node.ID, weekOnly, "a", true, 40, 50)
 	add(node.ID, older, "a", true, 30, 25)
 	add(node.ID, latest, "a", false, 0, 100)
 	add(node.ID, latest+1, "b", true, 10, 0)
@@ -453,6 +531,10 @@ func TestLatencyHistoryRangesAndRetention(t *testing.T) {
 		t.Fatalf("24h series: %+v", rows)
 	}
 	expected["a"] = append([]point{{older, true, 30, 25}}, expected["a"]...)
+	if rows := read("3d"); !reflect.DeepEqual(rows, expected) {
+		t.Fatalf("3d series: %+v", rows)
+	}
+	expected["a"] = append([]point{{weekOnly, true, 40, 50}}, expected["a"]...)
 	if rows := read("7d"); !reflect.DeepEqual(rows, expected) {
 		t.Fatalf("7d series: %+v", rows)
 	}
@@ -465,7 +547,7 @@ func TestLatencyHistoryRangesAndRetention(t *testing.T) {
 		if err := f.store.DB.QueryRow(`SELECT COUNT(*) FROM node_latency_history WHERE node_id=?`, node.ID).Scan(&count); err != nil {
 			t.Fatal(err)
 		}
-		return count == 3
+		return count == 4
 	})
 	if rows := read("7d"); !reflect.DeepEqual(rows, expected) {
 		t.Fatalf("recent history changed after cleanup: %+v", rows)

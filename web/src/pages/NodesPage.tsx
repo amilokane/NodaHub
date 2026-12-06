@@ -33,6 +33,10 @@ import {
 import { KernelsOverviewTab } from "../features/kernels/KernelsOverviewTab";
 import { LatencyCell } from "../features/latency/LatencyCell";
 import { LatencyTargetsModal } from "../features/latency/LatencyTargetsModal";
+import {
+  removeNodeCaches,
+  updateNodeCaches,
+} from "../features/latency/latencyModel";
 import "../features/hosts/hosts.css";
 
 const storageKey = "nodahub.hosts.view";
@@ -44,10 +48,23 @@ export default function NodesPage() {
   const tab = params.get("tab") === "kernels" ? "kernels" : "hosts";
   const [search, find] = useState("");
   const [status, filter] = useState<"all" | "online" | "offline">("all");
-  const [modal, open] = useState<{
+  const [localModal, setLocalModal] = useState<{
     action: HostAction | "create";
     id?: number;
   } | null>(null);
+  const modal =
+    localModal ??
+    (params.get("create") === "1"
+      ? { action: "create" as const, id: undefined }
+      : null);
+  function open(next: typeof localModal) {
+    setLocalModal(next);
+    if (params.has("create")) {
+      const updated = new URLSearchParams(params);
+      updated.delete("create");
+      setParams(updated, { replace: true });
+    }
+  }
   const [view, setView] = useState<ListView>(() =>
     localStorage.getItem(storageKey) === "table" ? "table" : "cards",
   );
@@ -80,13 +97,8 @@ export default function NodesPage() {
     { up: 0, down: 0, total: 0 },
   );
 
-  function saved(n: Node) {
-    client.setQueryData<Node[]>(["nodes"], (old = []) =>
-      old.some((x) => x.id === n.id)
-        ? old.map((x) => (x.id === n.id ? n : x))
-        : [...old, n],
-    );
-    client.setQueryData([`nodes/${n.id}`], n);
+  async function saved(n: Node) {
+    await updateNodeCaches(n, () => n, { insertIfMissing: true });
     void client.invalidateQueries({ queryKey: ["dashboard"] });
     open(null);
     toast.success(t("saved"));
@@ -99,13 +111,17 @@ export default function NodesPage() {
       if (action === "reset") {
         const n = await api<Node>(`nodes/${id}/reset-token`, "POST");
         client.removeQueries({ queryKey: [`nodes/${id}/install`] });
-        saved(n);
+        await saved(n);
       } else {
-        await api(`nodes/${id}`, "DELETE");
-        void client.invalidateQueries({ queryKey: ["inbounds"] });
-        client.setQueryData<Node[]>(["nodes"], (old) =>
-          old?.filter((x) => x.id !== id),
+        const result = await api<Node | { status: string }>(
+          `nodes/${id}`,
+          "DELETE",
         );
+        if ("pending_action" in result && result.pending_action === "delete") {
+          await saved(result);
+          return;
+        }
+        await removeNodeCaches(id);
         void client.invalidateQueries({ queryKey: ["dashboard"] });
         open(null);
         toast.success(t("saved"));

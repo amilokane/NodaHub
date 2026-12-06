@@ -6,7 +6,10 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"net"
 	"slices"
+	"strconv"
+	"sync"
 	"time"
 
 	"github.com/nodahub/nodahub/internal/model"
@@ -14,6 +17,28 @@ import (
 )
 
 var errProbeAgent = errors.New("latency probe failed")
+
+func probeEndpoint(target p.ProbeTarget) string {
+	return net.JoinHostPort(target.Host, strconv.Itoa(target.Port))
+}
+
+// The caller holds gate across this read and the settings/cache update.
+func (s *Server) retainedLatency(id int64, targets []p.ProbeTarget) model.NodeLatency {
+	s.WS.mu.Lock()
+	defer s.WS.mu.Unlock()
+	old := s.WS.latency[id]
+	res := model.NodeLatency{UpdatedAt: old.UpdatedAt}
+	for _, target := range targets {
+		endpoint := probeEndpoint(target)
+		for _, point := range old.Points {
+			if point.Name == target.Name && point.Endpoint == endpoint {
+				res.Points = append(res.Points, point)
+				break
+			}
+		}
+	}
+	return res
+}
 
 func resolveNodeTargets(pool []model.LatencyTarget, node model.Node) []p.ProbeTarget {
 	targets := make([]p.ProbeTarget, 0, len(pool))
@@ -41,24 +66,32 @@ func (s *Server) probeTargets(id int64) ([]p.ProbeTarget, error) {
 	return resolveNodeTargets(settings.LatencyTargets, node), nil
 }
 
+type nodeProbeLock struct {
+	mu     sync.Mutex
+	active map[int64]chan struct{}
+}
+
 // Serialize probes for one node. Waiting callers can cancel and other nodes
 // can run independently. Only active probes occupy entries in the map.
-func (s *Server) acquireProbe(ctx context.Context, id int64) (func(), error) {
+func (l *nodeProbeLock) acquire(ctx context.Context, id int64) (func(), error) {
 	for ctx.Err() == nil {
-		s.probeMu.Lock()
-		done := s.probing[id]
+		l.mu.Lock()
+		done := l.active[id]
 		if done == nil {
+			if l.active == nil {
+				l.active = make(map[int64]chan struct{})
+			}
 			done = make(chan struct{})
-			s.probing[id] = done
-			s.probeMu.Unlock()
+			l.active[id] = done
+			l.mu.Unlock()
 			return func() {
-				s.probeMu.Lock()
-				delete(s.probing, id)
+				l.mu.Lock()
+				delete(l.active, id)
 				close(done)
-				s.probeMu.Unlock()
+				l.mu.Unlock()
 			}, nil
 		}
-		s.probeMu.Unlock()
+		l.mu.Unlock()
 		select {
 		case <-done:
 		case <-ctx.Done():
@@ -70,7 +103,7 @@ func (s *Server) acquireProbe(ctx context.Context, id int64) (func(), error) {
 func (s *Server) ProbeNode(ctx context.Context, id int64) (model.NodeLatency, error) {
 	ctx, cancel := context.WithTimeout(ctx, 25*time.Second)
 	defer cancel()
-	release, err := s.acquireProbe(ctx, id)
+	release, err := s.latencyProbes.acquire(ctx, id)
 	if err != nil {
 		return model.NodeLatency{}, fmt.Errorf("%w: %w", errProbeAgent, err)
 	}
@@ -89,6 +122,9 @@ func (s *Server) ProbeNode(ctx context.Context, id int64) (model.NodeLatency, er
 		}
 		targets, err = s.saveLatencyIfCurrent(id, targets, res, epoch)
 		if err == nil && targets == nil {
+			s.WS.mu.Lock()
+			mergeRouteLabels(res.Points, s.WS.routes[id])
+			s.WS.mu.Unlock()
 			return res, nil
 		}
 	}
@@ -143,6 +179,7 @@ func (s *Server) requestLatency(ctx context.Context, session *peer, targets []p.
 		if point.Name != targets[i].Name || point.LatencyMs < 0 || point.LossPct < 0 || point.LossPct > 100 {
 			return model.NodeLatency{}, fmt.Errorf("%w: invalid point result", errProbeAgent)
 		}
+		ack.Points[i].Endpoint = probeEndpoint(targets[i])
 	}
 	return model.NodeLatency{UpdatedAt: ack.UpdatedAt, Points: ack.Points}, nil
 }

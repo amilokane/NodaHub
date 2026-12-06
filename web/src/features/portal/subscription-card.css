@@ -1,0 +1,206 @@
+.portalSubscription.card {
+  display: grid;
+  gap: 18px;
+  padding: clamp(16px, 3vw, 24px);
+}
+.portalSubscriptionDetail,
+.portalClientSection,
+.portalLinkFields {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+  gap: 12px;
+}
+.portalSubscriptionDetail {
+  align-items: center;
+  gap: 18px 28px;
+}
+.portalLinkHint {
+  margin-top: 4px;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.portalSubscriptionNotice {
+  margin-top: 8px;
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--muted);
+  font-size: 13px;
+}
+.portalLinkField {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+.portalLinkField svg {
+  position: absolute;
+  inset-inline-start: 11px;
+  top: 12px;
+  color: var(--muted-foreground);
+  pointer-events: none;
+}
+.portalLinkField textarea,
+.portalLinkField::after {
+  grid-area: 1 / 1;
+  width: 100%;
+  min-width: 0;
+  margin: 0;
+  padding: 9px 11px 9px 34px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  font: 12px / 1.6 var(--font-mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: break-all;
+}
+/* Size the read-only field to its wrapped URL, including a bound relay name. */
+.portalLinkField::after {
+  content: attr(data-url);
+  visibility: hidden;
+  pointer-events: none;
+}
+.portalLinkField textarea {
+  align-self: stretch;
+  resize: none;
+  background: var(--background);
+  color: var(--foreground);
+}
+.portalLinkActions,
+.portalFormatActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.portalSubscriptionQR {
+  width: min(100%, 196px);
+  justify-self: center;
+  margin: 0;
+  text-align: center;
+}
+.portalSubscriptionQR .qr,
+.portalQRPaused {
+  display: block;
+  width: min(var(--subscription-qr-width, 150px), 100%);
+  margin-inline: auto;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: white;
+}
+.portalQRPaused {
+  display: grid;
+  place-items: center;
+  aspect-ratio: 1;
+  background: var(--muted);
+  color: var(--muted-foreground);
+  opacity: 0.6;
+}
+.portalQRMode {
+  display: inline-flex;
+  max-width: 100%;
+  min-width: 0;
+  margin: 0 0 8px;
+  padding: 2px;
+  background: var(--muted);
+  border: 1px solid var(--border);
+  border-radius: 7px;
+}
+.portalQRMode .btn {
+  min-width: 0;
+  min-height: 28px;
+  padding: 3px 6px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--muted-foreground);
+  font-size: 12px;
+}
+.portalQRMode .btn[aria-pressed="true"] {
+  background: var(--card);
+  color: var(--foreground);
+  box-shadow: var(--shadow-card);
+}
+.portalQRMode :disabled,
+.portalClientLinks :disabled,
+.portalLinkActions :disabled,
+.portalFormatActions :disabled {
+  cursor: not-allowed;
+}
+.portalSubscriptionQR figcaption {
+  margin-top: 5px;
+  color: var(--muted-foreground);
+  font-size: 12px;
+}
+.portalClientSection,
+.portalManualFormats {
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+}
+.portalClientSection h3 {
+  font-size: 13px;
+}
+.portalClientLinks {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 124px), 1fr));
+  gap: 8px;
+}
+.portalClientLinks .btn {
+  min-height: 40px;
+  min-width: 0;
+  padding: 7px 9px;
+  gap: 7px;
+  background: var(--background);
+  line-height: 1.35;
+  text-align: center;
+}
+.portalClientLinks svg,
+.portalManualFormats svg {
+  flex: none;
+}
+.portalClientLinks svg {
+  color: var(--muted-foreground);
+}
+.portalClientLinks a:hover,
+.portalManualFormats summary:hover {
+  background: var(--muted);
+}
+.portalManualFormats summary {
+  width: fit-content;
+  max-width: 100%;
+  padding: 4px 8px;
+  margin-inline-start: -8px;
+  border: 0;
+  background: transparent;
+  color: var(--muted-foreground);
+  font-size: 13px;
+}
+.portalManualFormats summary::-webkit-details-marker {
+  display: none;
+}
+.portalManualFormats[open] summary svg {
+  transform: rotate(180deg);
+}
+.portalManualFormats ul {
+  margin-top: 6px;
+  padding: 0 12px;
+  list-style: none;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+.portalManualFormats li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  padding-block: 8px;
+  font-size: 13px;
+}
+.portalManualFormats li + li {
+  border-top: 1px solid var(--border);
+}
+@media (min-width: 680px) {
+  .portalSubscriptionDetail:has(.portalSubscriptionQR) {
+    grid-template-columns: minmax(0, 1fr) 196px;
+  }
+}

@@ -1,4 +1,14 @@
 import { useMutation } from "@tanstack/react-query";
+import {
+  AlertCircle,
+  Box,
+  Copy,
+  Download,
+  FileCode2,
+  FileText,
+  RefreshCw,
+  RotateCcw,
+} from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
@@ -79,13 +89,16 @@ export function KernelCard({
   );
   const [modal, open] = useState<"install" | "preview" | "logs" | null>(null);
   const [version, setVersion] = useState("latest");
+  const [sha256, setSha256] = useState("");
   const path = `nodes/${node.id}/kernels/${cap.type}`;
   const mutation = useMutation({
     mutationFn: (action: "install" | "restart" | "sync") =>
       api(
         `${path}/${action}`,
         "POST",
-        action === "install" ? { version: version.trim() } : undefined,
+        action === "install"
+          ? { version: version.trim(), sha256: sha256.trim() || undefined }
+          : undefined,
       ),
     onSuccess: () => {
       open(null);
@@ -95,11 +108,29 @@ export function KernelCard({
     },
     onError: (e) => toast.error(e.message),
   });
+  const unavailable = !node.online || mutation.isPending;
+  const installLabel = t(
+    state?.installed ? "install" : "hostDetail.kernel.install",
+  );
+  const hash = state?.config_hash;
+  async function copyHash() {
+    if (!hash) return;
+    try {
+      await navigator.clipboard.writeText(hash);
+      toast.success(t("copied"));
+    } catch {
+      toast.error(t("failed"));
+    }
+  }
   return (
-    <Card className="stack kernelControl">
-      <div className="row spread">
-        <h2>{cap.name}</h2>
-        <Badge className={state?.running ? "online" : ""}>
+    <Card className="kernelControl">
+      <header className="kernelControlHead">
+        <h2>
+          <Box size={18} aria-hidden="true" />
+          {cap.name}
+        </h2>
+        <Badge className={state?.running ? "success" : ""}>
+          {(state?.installed || state?.running) && <b />}
           {t(
             state?.running
               ? "running"
@@ -108,49 +139,99 @@ export function KernelCard({
                 : "notInstalled",
           )}
         </Badge>
-      </div>
+      </header>
       <dl className="kernelMeta">
         <div>
           <dt>{t("version")}</dt>
-          <dd>{state?.version || t("hostsUI.unknown")}</dd>
+          <dd>
+            <code title={state?.version}>
+              {state?.version || t("hostsUI.unknown")}
+            </code>
+          </dd>
         </div>
         <div>
           <dt>{t("configHash")}</dt>
-          <dd title={state?.config_hash}>
-            {state?.config_hash?.slice(0, 12) || t("hostsUI.unknown")}
+          <dd>
+            {hash ? (
+              <button
+                type="button"
+                className="kernelHash"
+                title={hash}
+                aria-label={t("hostDetail.kernel.copyHash")}
+                onClick={copyHash}
+              >
+                <span>{hash}</span>
+                <Copy size={12} aria-hidden="true" />
+              </button>
+            ) : (
+              <code>{t("hostsUI.unknown")}</code>
+            )}
           </dd>
         </div>
       </dl>
       {state?.last_error && (
-        <p className="danger" role="alert">
-          {state.last_error}
+        <p className="kernelError" role="alert">
+          <AlertCircle size={15} aria-hidden="true" />
+          <span>{state.last_error}</span>
         </p>
       )}
-      <div className="row wrap">
-        {(["install", "sync", "restart", "preview", "logs"] as const).map(
-          (action) => (
-            <Button
-              key={action}
-              disabled={
-                mutation.isPending || (!node.online && action !== "preview")
-              }
-              onClick={() => {
-                if (action === "sync" || action === "restart")
-                  mutation.mutate(action);
-                else {
-                  setVersion("latest");
-                  open(action);
-                }
-              }}
-            >
-              {t(action)}
-            </Button>
-          ),
-        )}
-      </div>
+      <footer className="kernelActions">
+        <div className="kernelOperations">
+          {state?.installed && (
+            <>
+              <Button
+                className="sm subtle"
+                disabled={unavailable}
+                onClick={() => mutation.mutate("sync")}
+              >
+                <RefreshCw size={13} aria-hidden="true" />
+                {t("sync")}
+              </Button>
+              <Button
+                className="sm"
+                disabled={unavailable}
+                onClick={() => mutation.mutate("restart")}
+              >
+                <RotateCcw size={13} aria-hidden="true" />
+                {t("restart")}
+              </Button>
+            </>
+          )}
+          <Button
+            className={state?.installed ? "sm" : "sm primary"}
+            disabled={unavailable}
+            onClick={() => {
+              setVersion("latest");
+              setSha256("");
+              open("install");
+            }}
+          >
+            <Download size={13} aria-hidden="true" />
+            {installLabel}
+          </Button>
+        </div>
+        <div className="kernelDiagnostics">
+          <Button
+            className="sm ghost"
+            disabled={mutation.isPending}
+            onClick={() => open("preview")}
+          >
+            <FileCode2 size={14} aria-hidden="true" />
+            {t("preview")}
+          </Button>
+          <Button
+            className="sm ghost"
+            disabled={unavailable}
+            onClick={() => open("logs")}
+          >
+            <FileText size={14} aria-hidden="true" />
+            {t("logs")}
+          </Button>
+        </div>
+      </footer>
       {modal && (
         <Dialog
-          title={`${cap.name} · ${t(modal)}`}
+          title={`${cap.name} · ${modal === "install" ? installLabel : t(modal)}`}
           onClose={() => {
             if (!mutation.isPending) open(null);
           }}
@@ -174,12 +255,21 @@ export function KernelCard({
                   onChange={(e) => setVersion(e.target.value)}
                 />
               </Label>
+              <Label>
+                {t("kernelArchiveSHA256")}
+                <Input
+                  value={sha256}
+                  pattern="[A-Fa-f0-9]{64}"
+                  onChange={(e) => setSha256(e.target.value.trim())}
+                  spellCheck={false}
+                />
+              </Label>
               <Button
                 className="primary"
                 type="submit"
-                disabled={mutation.isPending || !version.trim()}
+                disabled={unavailable || !version.trim()}
               >
-                {t("install")}
+                {installLabel}
               </Button>
             </form>
           )}

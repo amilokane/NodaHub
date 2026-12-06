@@ -1,172 +1,30 @@
-import { useQuery } from "@tanstack/react-query";
-import { useState } from "react";
-import { useTranslation } from "react-i18next";
-import { useLocation } from "react-router-dom";
-import type { PublicSubInfo } from "../api";
-import { Controls } from "../components/Controls";
 import {
-  Brand,
-  CopyButton,
-  EmptyState,
-  ErrorState,
-  StatusBadge,
-} from "../components/common";
-import { QRCodeSvg } from "../components/common/QRCodeSvg";
-import { Badge, Button, Card, Dialog, Skeleton, Tabs } from "../components/ui";
-import { AccountBadge, Usage } from "../features/subscription";
+  queryOptions,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
+import { Box, RefreshCw, Waypoints } from "lucide-react";
+import { Fragment, useId, useState } from "react";
+import { useTranslation } from "react-i18next";
+import { Link, useLocation, useSearchParams } from "react-router-dom";
+import { toast } from "sonner";
+import type { PublicSubInfo } from "../api";
+import { appPath } from "../appPath";
+import { Controls } from "../components/Controls";
+import { Brand, EmptyState, ErrorState } from "../components/common";
+import { Button, Card, Skeleton } from "../components/ui";
+import { AccountCard } from "../features/portal/AccountCard";
+import { EndpointDirectory } from "../features/portal/EndpointDirectory";
+import { SubscriptionCard } from "../features/portal/SubscriptionCard";
+import "../features/portal/portal.css";
 
-function webUrl(value: string) {
-  try {
-    if (!value) return "";
-    const url = new URL(value, location.origin);
-    return ["http:", "https:"].includes(url.protocol) ? url.href : "";
-  } catch {
-    return "";
-  }
-}
-function Portal({ info }: { info: PublicSubInfo }) {
-  const { t } = useTranslation();
-  const [format, set] = useState<keyof PublicSubInfo["urls"]>("auto");
-  const [qr, show] = useState("");
-  const url = webUrl(
-    info.urls[format] || (format === "auto" ? info.sub_url : ""),
-  );
-  const download = url ? new URL(url) : null;
-  download?.searchParams.set("download", "1");
-  const mihomo = webUrl(info.urls.mihomo);
-  const singbox = webUrl(info.urls.singbox);
-  const rocket = webUrl(info.urls.base64);
-  return (
-    <>
-      <Card className="portalHero stack">
-        <div className="row spread">
-          <small className="eyebrow">{t("portal")}</small>
-          <AccountBadge value={info.status} />
-        </div>
-        <h1>{info.username}</h1>
-        {info.status !== "active" && (
-          <p className="certAlert">
-            {t("inactiveNotice", { status: t(info.status) })}
-          </p>
-        )}
-        <Usage u={info} />
-      </Card>
-      <Card className="importCard">
-        <div className="stack">
-          <h2>{t("subscribe")}</h2>
-          <Tabs
-            items={["auto", "mihomo", "singbox", "base64", "uri"] as const}
-            value={format}
-            set={set}
-            label={(s) => t(s)}
-          />
-          {url && download ? (
-            <>
-              <code>{url}</code>
-              <div className="row wrap">
-                <CopyButton value={url} label={t("copySub")} />
-                <a className="btn" href={download.href} download>
-                  {t("downloadConfig")}
-                </a>
-              </div>
-            </>
-          ) : (
-            <p>{t("linkUnavailable")}</p>
-          )}
-          <div className="row wrap">
-            {mihomo && (
-              <a
-                className="btn primary"
-                href={`clash://install-config?url=${encodeURIComponent(mihomo)}`}
-              >
-                {t("importClash")}
-              </a>
-            )}
-            {singbox && (
-              <a
-                className="btn"
-                href={`sing-box://import-remote-profile?url=${encodeURIComponent(singbox)}`}
-              >
-                {t("importSing")}
-              </a>
-            )}
-            {rocket && (
-              <a
-                className="btn"
-                href={`shadowrocket://add/sub://${btoa(rocket)}`}
-              >
-                {t("importRocket")}
-              </a>
-            )}
-          </div>
-        </div>
-        {url && (
-          <figure>
-            <QRCodeSvg value={url} />
-            <figcaption>{t("scan")}</figcaption>
-          </figure>
-        )}
-      </Card>
-      <header className="row">
-        <h2>{t("endpoints")}</h2>
-        <Badge>{info.endpoints?.length ?? 0}</Badge>
-      </header>
-      <div className="nodeGrid">
-        {info.endpoints?.map((ep) => (
-          <Card
-            className="stack certCard"
-            key={`${ep.node_name}/${ep.name}/${ep.uri}`}
-          >
-            <div className="row spread">
-              <small className="eyebrow">{ep.kernel_type}</small>
-              <StatusBadge online={ep.online} />
-            </div>
-            <h2>{ep.name}</h2>
-            <p>{ep.node_name}</p>
-            <div className="row wrap">
-              {ep.source === "external" && <Badge>{t("portalExternal")}</Badge>}
-              {ep.source === "relay" && ep.dialer_proxy && (
-                <Badge>{t("portalRelay", { name: ep.dialer_proxy })}</Badge>
-              )}
-              {Array.from(
-                new Set(
-                  [
-                    ...(ep.tags ?? []),
-                    ep.protocol,
-                    ep.transport,
-                    ep.security,
-                  ].filter(Boolean),
-                ),
-              ).map((v) => (
-                <Badge key={v}>{v}</Badge>
-              ))}
-            </div>
-            {ep.uri?.trim() && (
-              <div className="row">
-                <CopyButton value={ep.uri} label={t("copyLink")} />
-                <Button onClick={() => show(ep.uri)}>{t("scan")}</Button>
-              </div>
-            )}
-          </Card>
-        ))}
-        {!info.endpoints?.length && <Card>{t("noEndpoints")}</Card>}
-      </div>
-      {qr && (
-        <Dialog title={t("scan")} onClose={() => show("")}>
-          <QRCodeSvg value={qr} />
-        </Dialog>
-      )}
-    </>
-  );
-}
-export default function SubPortalPage() {
-  const { t } = useTranslation();
-  const segment =
-    useLocation().pathname.split("/").filter(Boolean).at(-1) ?? "";
-  const q = useQuery({
-    queryKey: ["public-sub", segment],
+function portalQuery(segment: string, relay: string, loadError: string) {
+  return queryOptions({
+    queryKey: ["public-sub", segment, relay],
     retry: false,
-    refetchInterval: 30000,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
     queryFn: async ({ signal }) => {
       let token: string;
       try {
@@ -174,29 +32,268 @@ export default function SubPortalPage() {
       } catch {
         return null;
       }
-      const r = await fetch(`/api/public/sub/${encodeURIComponent(token)}`, {
-        signal,
-        credentials: "omit",
-        cache: "no-store",
-      });
-      if (r.status === 401 || r.status === 404) return null;
-      if (!r.ok) throw new Error(t("failed"));
-      return (await r.json()) as PublicSubInfo;
+      const relayQuery = relay ? `?${new URLSearchParams({ relay })}` : "";
+      const response = await fetch(
+        appPath(`/api/public/sub/${encodeURIComponent(token)}${relayQuery}`),
+        {
+          signal,
+          credentials: "omit",
+          cache: "no-store",
+        },
+      );
+      if (response.status === 401 || response.status === 404) return null;
+      if (!response.ok) throw new Error(loadError);
+      return (await response.json()) as PublicSubInfo;
     },
   });
+}
+
+function RelayBinding({
+  segment,
+  relay,
+  blocked,
+  candidates,
+}: {
+  segment: string;
+  relay: string;
+  blocked: boolean;
+  candidates: string[];
+}) {
+  const { t } = useTranslation();
+  const id = useId();
+  const listId = `${id}-candidates`;
+  const [, setParams] = useSearchParams();
+  const client = useQueryClient();
+  const [draft, setDraft] = useState(relay);
+  const [invalid, setInvalid] = useState(false);
+  const binding = useMutation({
+    mutationFn: (name: string) =>
+      client.fetchQuery({
+        ...portalQuery(segment, name, t("portalUI.loadError")),
+        staleTime: 0,
+      }),
+  });
+
+  function apply(name: string) {
+    if (name === relay || binding.isPending) return;
+    if (Array.from(name).length > 128 || /[\p{Cc}\u2028\u2029]/u.test(name)) {
+      setInvalid(true);
+      return;
+    }
+    setInvalid(false);
+    binding.mutate(name, {
+      onSuccess: (info) => {
+        setParams(
+          (prev) => {
+            const params = new URLSearchParams(prev);
+            if (name) params.set("relay", name);
+            else params.delete("relay");
+            return params;
+          },
+          { replace: true, preventScrollReset: true },
+        );
+        if (info)
+          toast.success(
+            t(name ? "portalUI.relayApplied" : "portalUI.relayCleared", {
+              name,
+            }),
+          );
+      },
+      onError: () => toast.error(t("portalUI.relayFailed")),
+    });
+  }
+
+  return (
+    <form
+      className="portalRelayBinding"
+      aria-labelledby={id}
+      aria-busy={binding.isPending}
+      onSubmit={(event) => {
+        event.preventDefault();
+        apply(draft.trim());
+      }}
+    >
+      <h3 id={id}>
+        <Waypoints size={16} aria-hidden="true" />
+        {t("portalUI.relayTitle")}
+      </h3>
+      <p id={`${id}-hint`}>
+        {t(
+          blocked
+            ? "portalUI.relayBindingBlocked"
+            : "portalUI.relayBindingHint",
+        )}
+      </p>
+      <div className="portalRelayControls">
+        <input
+          aria-label={t("portalUI.relayName")}
+          aria-describedby={invalid ? `${id}-error` : `${id}-hint`}
+          aria-invalid={invalid}
+          placeholder={t("portalUI.relayExample")}
+          list={listId}
+          value={draft}
+          disabled={binding.isPending}
+          onChange={(event) => {
+            setDraft(event.target.value);
+            setInvalid(false);
+          }}
+        />
+        <Button
+          type="submit"
+          disabled={binding.isPending || draft.trim() === relay}
+        >
+          {t(
+            binding.isPending
+              ? "portalUI.relayUpdating"
+              : "portalUI.relayApply",
+          )}
+        </Button>
+        <Button
+          className="ghost"
+          disabled={binding.isPending || (!draft && !relay)}
+          onClick={() => {
+            if (relay) apply("");
+            else {
+              setDraft("");
+              setInvalid(false);
+            }
+          }}
+        >
+          {t("portalUI.relayClear")}
+        </Button>
+      </div>
+      <datalist id={listId}>
+        {candidates.map((name) => (
+          <option key={name} value={name} />
+        ))}
+      </datalist>
+      {candidates.length > 0 && (
+        <fieldset
+          className="hostPills portalRelayCandidates"
+          aria-label={t("portalUI.relayName")}
+        >
+          {candidates.slice(0, 6).map((name) => (
+            <button
+              type="button"
+              key={name}
+              aria-pressed={draft.trim() === name}
+              disabled={binding.isPending}
+              onClick={() => {
+                setDraft(name);
+                setInvalid(false);
+                apply(name);
+              }}
+            >
+              <span>{name}</span>
+            </button>
+          ))}
+        </fieldset>
+      )}
+      {invalid && (
+        <p className="danger" id={`${id}-error`} role="alert">
+          {t("portalUI.invalidRelay")}
+        </p>
+      )}
+    </form>
+  );
+}
+
+export default function SubPortalPage() {
+  const { t } = useTranslation();
+  const { pathname, search } = useLocation();
+  const segment = pathname.split("/").filter(Boolean).at(-1) ?? "";
+  const relay = new URLSearchParams(search).get("relay")?.trim() ?? "";
+  const query = useQuery(portalQuery(segment, relay, t("portalUI.loadError")));
+  async function refresh() {
+    const result = await query.refetch({ cancelRefetch: false });
+    if (result.isError) toast.error(t("portalUI.loadError"));
+    else if (result.data) toast.success(t("portalUI.refreshed"));
+  }
+  const info = query.data;
+  const endpoints = info?.endpoints ?? [];
+  const residential = endpoints.filter((endpoint) => endpoint.relay_required);
+  const candidates = Array.from(
+    new Set(
+      endpoints
+        .filter((endpoint) => !endpoint.relay_required)
+        .map((endpoint) => endpoint.name.trim())
+        .filter(Boolean),
+    ),
+  );
+  const monitoredCount = endpoints.filter(
+    (endpoint) => endpoint.online !== null,
+  ).length;
+  const onlineCount = endpoints.filter((endpoint) => endpoint.online).length;
+  const refreshLabel = t(query.isFetching ? "portalUI.refreshing" : "refresh");
+
   return (
     <div className="portal">
-      <header className="top">
-        <Brand />
-        <Controls />
+      <header className="portalHeader">
+        <div className="portalBar">
+          <Brand />
+          <div className="portalTools">
+            <Button
+              className="portalRefresh ghost sm"
+              disabled={query.isFetching}
+              aria-busy={query.isFetching}
+              aria-label={refreshLabel}
+              title={refreshLabel}
+              onClick={refresh}
+            >
+              <RefreshCw size={15} aria-hidden="true" />
+              <span>{refreshLabel}</span>
+            </Button>
+            <Controls />
+          </div>
+        </div>
       </header>
-      <main className="portalBody stack">
-        {q.error ? (
-          <ErrorState error={q.error} retry={q.refetch} />
-        ) : q.isPending ? (
+      <main className="portalContent" aria-label={t("portal")}>
+        {info ? (
+          <Fragment key={segment}>
+            <AccountCard
+              info={info}
+              online={onlineCount}
+              total={monitoredCount}
+            />
+            <SubscriptionCard info={info}>
+              {residential.length > 0 && (
+                <RelayBinding
+                  key={relay}
+                  segment={segment}
+                  relay={relay}
+                  candidates={candidates}
+                  blocked={residential.every(
+                    (endpoint) => endpoint.block_cn_inbound,
+                  )}
+                />
+              )}
+            </SubscriptionCard>
+            <EndpointDirectory
+              endpoints={endpoints}
+              accountStatus={info.status}
+              onlineCount={onlineCount}
+              monitoredCount={monitoredCount}
+              relay={relay}
+            />
+          </Fragment>
+        ) : query.error ? (
+          <ErrorState error={query.error} retry={refresh} />
+        ) : query.isPending ? (
           <Skeleton />
-        ) : q.data ? (
-          <Portal key={segment} info={q.data} />
+        ) : localStorage.getItem("token") ? (
+          <Card className="empty">
+            <Box aria-hidden="true" />
+            <h2>{t("missingSub")}</h2>
+            <p>
+              {t(
+                "portalUI.adminFallbackHint",
+                "You’re signed in as an administrator. Return to the console to manage subscriptions.",
+              )}
+            </p>
+            <Link className="btn primary" to="/">
+              {t("portalUI.backToConsole", "Back to console")}
+            </Link>
+          </Card>
         ) : (
           <EmptyState title={t("missingSub")} desc={t("missingHint")} />
         )}

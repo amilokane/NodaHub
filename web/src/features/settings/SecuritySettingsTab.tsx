@@ -2,47 +2,55 @@ import { UserRound } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { type Admin, useResource } from "../../api";
 import { Credentials } from "../../components/Credentials";
-import { ErrorState } from "../../components/common";
-import { Card, Skeleton } from "../../components/ui";
+import { Button, Card, Skeleton } from "../../components/ui";
 
 export function SecuritySettingsTab() {
   const { t, i18n } = useTranslation();
   const admin = useResource<Admin>("auth/me");
   return (
-    <div className="settingsStack">
+    <Card className="settingsCard" aria-labelledby="settings-security-title">
+      <header className="settingsCardHeader">
+        <h2 id="settings-security-title">{t("settingsUI.tabs.security")}</h2>
+      </header>
       {admin.data ? (
-        <Card className="settingsCard">
-          <header className="settingsCardHeader">
-            <h2>{t("settingsUI.currentAdmin")}</h2>
-          </header>
-          <div className="settingsIdentity">
-            <span className="settingsAvatar">
-              <UserRound size={20} aria-hidden="true" />
-            </span>
-            <div>
-              <strong>{admin.data.username}</strong>
-              <p>
-                {t("settingsUI.created", {
-                  date: new Date(admin.data.created_at).toLocaleDateString(
-                    i18n.language,
-                  ),
-                })}
-              </p>
-            </div>
+        <div className="settingsIdentity">
+          <span className="settingsAvatar">
+            <UserRound size={20} aria-hidden="true" />
+          </span>
+          <div>
+            <small>{t("settingsUI.currentAdmin")}</small>
+            <strong>{admin.data.username}</strong>
+            <p>
+              {t("settingsUI.created", {
+                date: new Date(admin.data.created_at).toLocaleDateString(
+                  i18n.language,
+                ),
+              })}
+            </p>
           </div>
-        </Card>
+        </div>
       ) : admin.error ? (
-        <ErrorState error={admin.error} retry={admin.refetch} />
+        <div className="settingsIdentity">
+          <p className="settingsFieldError" role="alert">
+            {admin.error.message}
+          </p>
+          <Button className="subtle sm" onClick={() => void admin.refetch()}>
+            {t("retry")}
+          </Button>
+        </div>
       ) : (
         <Skeleton />
       )}
-      <Card className="settingsCard settingsPassword">
+      <section
+        className="settingsPassword"
+        aria-labelledby="settings-password-title"
+      >
         <header className="settingsCardHeader">
-          <h2>{t("change")}</h2>
+          <h3 id="settings-password-title">{t("change")}</h3>
           <p>{t("settingsUI.passwordHint")}</p>
         </header>
         <Credentials />
-      </Card>
-    </div>
+      </section>
+    </Card>
   );
 }

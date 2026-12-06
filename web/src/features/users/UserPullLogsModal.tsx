@@ -5,6 +5,7 @@ import { useTranslation } from "react-i18next";
 import { type SubPullHistory, type User, api } from "../../api";
 import { ErrorState } from "../../components/common";
 import { Badge, Dialog, Skeleton } from "../../components/ui";
+import { MULTI_IP_ALERT_THRESHOLD, detectClientLabel } from "../clientDetect";
 import "../../components/common/management.css";
 import "./pull-audit.css";
 
@@ -60,53 +61,45 @@ export default function UserPullLogsModal({
                 <dd>{data.unique_ips.toLocaleString(i18n.language)}</dd>
               </div>
             </dl>
-            {data.unique_ips >= 3 && (
-              <p className="pullAuditWarning pullAuditHint">
-                {t("pullAudit.sharingHint")}
-              </p>
+            {data.unique_ips >= MULTI_IP_ALERT_THRESHOLD && (
+              <p className="pullAuditHint">{t("pullAudit.sharingHint")}</p>
             )}
             {data.logs.length ? (
-              <>
-                <div className="managementTableWrap pullAuditTableWrap">
-                  <table
-                    className="managementTable pullAuditTable"
-                    aria-label={t("pullAudit.title")}
-                  >
-                    <thead>
-                      <tr>
-                        <th scope="col">{t("pullAudit.time")}</th>
-                        <th scope="col">{t("pullAudit.ip")}</th>
-                        <th scope="col">{t("pullAudit.format")}</th>
-                        <th scope="col">{t("pullAudit.endpoints")}</th>
-                        <th scope="col">{t("pullAudit.ua")}</th>
+              <div className="managementTableWrap pullAuditTableWrap">
+                <table
+                  className="managementTable pullAuditTable"
+                  aria-label={t("pullAudit.title")}
+                >
+                  <thead>
+                    <tr>
+                      <th scope="col">{t("pullAudit.time")}</th>
+                      <th scope="col">{t("pullAudit.ip")}</th>
+                      <th scope="col">{t("pullAudit.format")}</th>
+                      <th scope="col">{t("pullAudit.endpoints")}</th>
+                      <th scope="col">{t("pullAudit.client", "Client")}</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {data.logs.map((log) => (
+                      <tr key={log.id}>
+                        <td>{date.format(log.pulled_at * 1000)}</td>
+                        <td className="pullAuditIP">
+                          {log.client_ip || t("hostsUI.unknown")}
+                        </td>
+                        <td>
+                          <Badge>{log.format}</Badge>
+                        </td>
+                        <td>{log.endpoint_count}</td>
+                        <td className="pullAuditUA">
+                          <Badge title={log.user_agent || undefined}>
+                            {detectClientLabel(log.user_agent, t)}
+                          </Badge>
+                        </td>
                       </tr>
-                    </thead>
-                    <tbody>
-                      {data.logs.map((log) => (
-                        <tr key={log.id}>
-                          <td>{date.format(log.pulled_at * 1000)}</td>
-                          <td className="pullAuditIP">
-                            {log.client_ip || t("hostsUI.unknown")}
-                          </td>
-                          <td>
-                            <Badge>{log.format}</Badge>
-                          </td>
-                          <td>{log.endpoint_count}</td>
-                          <td
-                            className="pullAuditUA"
-                            title={log.user_agent || undefined}
-                          >
-                            {log.user_agent || t("hostsUI.unknown")}
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-                <p className="pullAuditCaption">
-                  {t("pullAudit.portalCounts")}
-                </p>
-              </>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
             ) : (
               <div className="pullAuditEmpty">
                 <History size={21} aria-hidden="true" />

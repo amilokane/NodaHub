@@ -45,7 +45,7 @@
   position: fixed;
   inset: auto;
   margin: 0;
-  width: min(345px, calc(100vw - 16px));
+  width: min(375px, calc(100vw - 16px));
   max-height: calc(100dvh - 16px);
   overflow: auto;
   padding: 13px;
@@ -82,12 +82,19 @@
 .latencyResults li {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto auto;
-  align-items: baseline;
-  gap: 8px;
+  align-items: center;
+  gap: 7px;
   padding: 6px 0;
   border-top: 1px solid var(--border);
 }
-.latencyResults li > span,
+.latencyResultTarget {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  min-width: 0;
+  gap: 3px 5px;
+}
+.latencyResultTarget,
 .latencyHostName {
   overflow-wrap: anywhere;
 }
@@ -112,18 +119,26 @@
 }
 .latencyPanel footer,
 .latencyFooter {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 5px;
   border-top: 1px solid var(--border);
   padding-top: 9px;
 }
+.latencyPanel footer {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 2px;
+}
 .latencyPanel footer .btn {
-  flex: 1 1 auto;
-  min-height: 28px;
-  gap: 5px;
-  padding: 4px 7px;
+  min-width: 0;
+  min-height: 30px;
+  gap: 4px;
+  padding: 4px 2px;
   font-size: 11px;
+}
+@media (max-width: 360px) {
+  .latencyPanel footer .btn {
+    flex-direction: column;
+    gap: 2px;
+  }
 }
 .latencyDialogBody,
 .latencyTrend {
@@ -194,11 +209,72 @@
   font: 11px var(--font-mono);
   overflow-wrap: anywhere;
 }
+.latencyTargetHint,
+.routeRule,
+.routeSubtitle,
+.routeMuted {
+  color: var(--muted-foreground);
+  font-size: 12px;
+}
 .latencyFooter {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
   justify-content: flex-end;
 }
 dialog:has(.latencyTrend) {
   width: min(760px, 94vw);
+}
+.latencyTrend {
+  grid-template-columns: minmax(0, 1fr);
+}
+.latencyTrendSubtitle {
+  margin: 0;
+  color: var(--muted-foreground);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.latencySummary {
+  min-width: 0;
+  overflow-x: auto;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+.latencySummary table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.latencySummary :is(th, td) {
+  padding: 7px clamp(5px, 1.5vw, 12px);
+  text-align: end;
+}
+.latencySummary th {
+  font-weight: 500;
+}
+.latencySummary th:first-child {
+  text-align: start;
+}
+.latencySummary thead {
+  background: var(--muted);
+  color: var(--muted-foreground);
+}
+.latencySummary tbody tr {
+  border-top: 1px solid var(--border);
+}
+.latencySummary td {
+  white-space: nowrap;
+}
+.latencySummaryTarget {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  overflow-wrap: anywhere;
+}
+.latencySummaryLoss {
+  color: var(--destructive);
+  font-weight: 650;
 }
 .latencyTrendEmpty {
   display: grid;
@@ -234,4 +310,133 @@ dialog:has(.latencyTrend) {
   to {
     transform: rotate(360deg);
   }
+}
+
+.routeTag,
+.routeNet,
+.routeFamily {
+  display: inline-block;
+  max-width: 100%;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 0 4px;
+  color: var(--muted-foreground);
+  font: 500 10px / 1.5 var(--font-sans);
+  overflow-wrap: anywhere;
+}
+.routeTag[data-premium],
+.routeNet[data-premium] {
+  border-color: color-mix(in oklch, var(--foreground) 60%, var(--border));
+  background: var(--muted);
+  color: var(--foreground);
+  font-weight: 700;
+}
+.v6RouteTag {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  max-width: 100%;
+  color: var(--muted-foreground);
+  font-size: 10px;
+}
+dialog:has(.routeDialog) {
+  width: min(620px, 94vw);
+}
+.routeDialog {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+  overflow-wrap: anywhere;
+}
+.routeSubtitle {
+  margin-top: -10px;
+}
+.routeEmpty {
+  padding-block: 22px;
+  color: var(--muted-foreground);
+  text-align: center;
+  font-size: 13px;
+}
+.routePoints {
+  max-height: 50dvh;
+  overflow-y: auto;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+.routePoint + .routePoint,
+.routeLeg + .routeLeg {
+  border-top: 1px solid var(--border);
+}
+.routeLeg summary {
+  flex-wrap: wrap;
+  gap: 4px 7px;
+  padding: 9px 12px;
+  border: 0;
+  border-radius: 0;
+  font-size: 13px;
+}
+.routeLeg summary::-webkit-details-marker {
+  display: none;
+}
+.routeLeg summary:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+.routeFamily {
+  background: var(--muted);
+  font-family: var(--font-mono);
+}
+.routeHopCount {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-inline-start: auto;
+  color: var(--muted-foreground);
+  font-size: 11px;
+  white-space: nowrap;
+}
+.routeLeg[open] .routeHopCount svg {
+  transform: rotate(180deg);
+}
+.routeError {
+  color: var(--destructive);
+  font-size: 12px;
+}
+.routeHopDetails {
+  display: grid;
+  gap: 7px;
+  padding: 8px 12px;
+  background: color-mix(in oklch, var(--muted) 42%, var(--card));
+}
+.routeHops {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+  font: 12px / 1.5 var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  text-align: start;
+}
+.routeHops th {
+  color: var(--muted-foreground);
+  font-size: 10px;
+  font-weight: 600;
+  text-align: start;
+}
+.routeHops :is(td, th) {
+  padding-block: 3px;
+  vertical-align: top;
+}
+.routeHops :first-child:is(td, th) {
+  width: 3ch;
+  color: var(--muted-foreground);
+}
+.routeHops :last-child:is(td, th) {
+  width: 10ch;
+  text-align: end;
+}
+.routeHops tbody tr {
+  border-top: 1px solid var(--border);
+}
+.routeNet {
+  margin-inline-start: 5px;
 }

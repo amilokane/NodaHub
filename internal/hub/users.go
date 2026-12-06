@@ -2,34 +2,31 @@ package hub
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
+	"math"
+	"net/http"
+	"reflect"
+	"strconv"
+	"strings"
+	"time"
+
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 	"github.com/nodahub/nodahub/internal/db"
 	"github.com/nodahub/nodahub/internal/model"
 	p "github.com/nodahub/nodahub/internal/protocol"
-	"net/http"
-	"strconv"
-	"strings"
-	"time"
 )
-
-type editUser struct {
-	Username     string             `json:"username"`
-	Enabled      bool               `json:"enabled"`
-	TrafficLimit int64              `json:"traffic_limit"`
-	ResetDay     int                `json:"reset_day"`
-	ExpireAt     int64              `json:"expire_at"`
-	Policy       model.AccessPolicy `json:"policy"`
-	Remark       string             `json:"remark"`
-}
 
 func (s *Server) userRoutes(a chi.Router) {
 	a.Get("/api/users", func(w http.ResponseWriter, r *http.Request) { v, e := s.store.ListUsers(); result(w, v, e) })
 	a.Post("/api/users", s.user)
+	a.Post("/api/users/batch", s.batchUsers)
 	a.Get("/api/users/{id}", s.user)
 	a.Put("/api/users/{id}", s.user)
 	a.Delete("/api/users/{id}", s.user)
 	a.Post("/api/users/{id}/reset-token", s.user)
+	a.Post("/api/users/{id}/reset-credentials", s.user)
 	a.Post("/api/users/{id}/reset-traffic", s.user)
 }
 func (s *Server) userPullLogs(w http.ResponseWriter, r *http.Request) {
@@ -66,9 +63,26 @@ func (s *Server) userPullLogs(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) user(w http.ResponseWriter, r *http.Request) {
+	epoch := r.Context().Value(restoreEpochKey{}).(uint64)
+	var input json.RawMessage
+	raw := chi.URLParam(r, "id")
+	if r.Method == http.MethodPut || r.Method == http.MethodPost && raw == "" {
+		if !body(w, r, &input) {
+			return
+		}
+	}
+	if r.Method != http.MethodGet {
+		// Read the request body before taking gate. Hold it across the account
+		// lookup, validation, and write, including the readback for resets.
+		s.gate.Lock()
+		defer s.gate.Unlock()
+		if s.restoreEpoch.Load() != epoch {
+			fail(w, http.StatusConflict, "database restored during user request")
+			return
+		}
+	}
 	u := model.User{Enabled: true, ResetDay: 1}
 	var e error
-	raw := chi.URLParam(r, "id")
 	if raw != "" {
 		id, _ := strconv.ParseInt(raw, 10, 64)
 		u, e = s.store.GetUser(id)
@@ -86,7 +100,7 @@ func (s *Server) user(w http.ResponseWriter, r *http.Request) {
 	case r.Method == "DELETE":
 		e = s.store.DeleteUser(u.ID)
 		if e == nil {
-			go s.syncUser(old, model.User{}, true)
+			go s.syncUser(old, model.User{}, true, epoch)
 		}
 		result(w, ok, e)
 		return
@@ -97,29 +111,40 @@ func (s *Server) user(w http.ResponseWriter, r *http.Request) {
 		}
 		result(w, u, e)
 		return
+	case strings.HasSuffix(r.URL.Path, "/reset-credentials"):
+		e = s.store.ResetUserCredentials(u.ID)
+		if e == nil {
+			u, e = s.store.GetUser(u.ID)
+		}
+		if e == nil {
+			go s.syncUser(old, u, true, epoch)
+		}
+		result(w, u, e)
+		return
 	case strings.HasSuffix(r.URL.Path, "/reset-traffic"):
 		e = s.store.ResetUserTraffic(u.ID)
 		if e == nil {
 			u, e = s.store.GetUser(u.ID)
 		}
 	default:
-		req := editUser{Username: u.Username, Enabled: u.Enabled, TrafficLimit: u.TrafficLimit, ResetDay: u.ResetDay, ExpireAt: u.ExpireAt, Policy: u.Policy, Remark: u.Remark}
-		if u.ID == 0 {
-			create := struct {
-				editUser
-				UUID     string `json:"uuid"`
-				Password string `json:"password"`
-			}{editUser: req}
-			if !body(w, r, &create) {
-				return
-			}
-			req, u.UUID, u.Password = create.editUser, create.UUID, create.Password
-		} else if !body(w, r, &req) {
+		var req struct {
+			db.UserPatch
+			UUID     string `json:"uuid"`
+			Password string `json:"password"`
+		}
+		if json.Unmarshal(input, &req) != nil {
+			fail(w, http.StatusBadRequest, "invalid JSON")
 			return
 		}
-		u.Username, u.Enabled, u.TrafficLimit = req.Username, req.Enabled, req.TrafficLimit
-		u.ResetDay, u.ExpireAt, u.Policy, u.Remark = req.ResetDay, req.ExpireAt, req.Policy, req.Remark
-		if strings.TrimSpace(u.Username) == "" || u.ResetDay < 0 || u.ResetDay > 31 || u.TrafficLimit < 0 || u.ExpireAt < 0 || u.Policy.Mode != "" && u.Policy.Mode != "all" && u.Policy.Mode != "filtered" {
+		if u.ID == 0 {
+			u.UUID, u.Password = req.UUID, req.Password
+		}
+		req.Apply(&u)
+		if strings.HasPrefix(u.Username, "@nodahub-relay:") && (u.ID == 0 || u.Username != old.Username) {
+			fail(w, 400, "username prefix reserved for relay identities")
+			return
+		}
+		if strings.TrimSpace(u.Username) == "" || u.ResetDay < 0 || u.ResetDay > 31 || u.TrafficLimit < 0 || u.ExpireAt < 0 || !validPolicyMode(u.Policy.Mode) {
 			fail(w, 400, "invalid user or policy")
 			return
 		}
@@ -135,61 +160,225 @@ func (s *Server) user(w http.ResponseWriter, r *http.Request) {
 			fail(w, 400, "missing credentials")
 			return
 		}
-		u, e = s.store.SaveUser(u)
+		if u.ID == 0 {
+			u, e = s.store.SaveUser(u)
+		} else {
+			u, e = s.store.PatchUser(u.ID, req.UserPatch)
+		}
 	}
 	if e != nil {
 		result(w, nil, e)
 		return
 	}
-	go s.syncUser(old, u, u.Status(time.Now().Unix()) != "active" || old.Username != u.Username)
+	now := time.Now().Unix()
+	identityChanged := old.Username != u.Username || old.UUID != u.UUID || old.Password != u.Password
+	if old.ID == 0 || identityChanged || old.Status(now) != u.Status(now) || !reflect.DeepEqual(old.Policy, u.Policy) {
+		go s.syncUser(old, u, u.Status(now) != "active" || identityChanged, epoch)
+	}
 	reply(w, code, u)
 }
-func (s *Server) syncUser(old, next model.User, kick bool) {
+
+func validPolicyMode(mode string) bool {
+	return mode == "" || mode == "all" || mode == "filtered"
+}
+
+type batchUsersRequest struct {
+	IDs        []int64             `json:"ids"`
+	Action     string              `json:"action"`
+	Term       string              `json:"term,omitempty"`
+	DeltaBytes int64               `json:"delta_bytes,omitempty"`
+	Policy     *model.AccessPolicy `json:"policy,omitempty"`
+}
+
+func (req *batchUsersRequest) validate() error {
+	if len(req.IDs) == 0 {
+		return errors.New("at least one user ID is required")
+	}
+	seen := make(map[int64]bool, len(req.IDs))
+	ids := req.IDs[:0]
+	for _, id := range req.IDs {
+		if id < 1 {
+			return errors.New("user IDs must be positive")
+		}
+		if !seen[id] {
+			seen[id] = true
+			ids = append(ids, id)
+		}
+	}
+	req.IDs = ids
+
+	switch req.Action {
+	case "enable", "disable", "reset_traffic", "delete":
+	case "renew":
+		if req.Term != "plus30" && req.Term != "plus90" && req.Term != "plusYear" {
+			return errors.New("invalid renewal term")
+		}
+	case "add_traffic":
+		if req.DeltaBytes <= 0 {
+			return errors.New("delta_bytes must be positive")
+		}
+	case "policy":
+		if req.Policy == nil || !validPolicyMode(req.Policy.Mode) {
+			return errors.New("invalid access policy")
+		}
+	default:
+		return errors.New("invalid batch action")
+	}
+	return nil
+}
+
+func (s *Server) batchUsers(w http.ResponseWriter, r *http.Request) {
+	epoch := r.Context().Value(restoreEpochKey{}).(uint64)
+	var req batchUsersRequest
+	if !body(w, r, &req) {
+		return
+	}
+	if err := req.validate(); err != nil {
+		fail(w, http.StatusBadRequest, err.Error())
+		return
+	}
+
+	succeeded, failed := []int64{}, []int64{}
+	var changes []userSyncChange
+	s.gate.Lock()
+	if s.restoreEpoch.Load() != epoch {
+		s.gate.Unlock()
+		fail(w, http.StatusConflict, "database restored during user request")
+		return
+	}
+	now := time.Now().Unix()
+	for _, id := range req.IDs {
+		old, err := s.store.GetUser(id)
+		if err != nil {
+			failed = append(failed, id)
+			continue
+		}
+		next, err := req.apply(s.store, old, now)
+		if err != nil {
+			failed = append(failed, id)
+			continue
+		}
+		succeeded = append(succeeded, id)
+		status := next.Status(now)
+		if req.Action == "delete" || old.Status(now) != status || !reflect.DeepEqual(old.Policy, next.Policy) {
+			changes = append(changes, userSyncChange{old: old, next: next, kick: req.Action == "delete" || status != "active"})
+		}
+	}
+	s.gate.Unlock()
+
+	if len(changes) > 0 {
+		go s.syncUsersBatch(changes, epoch)
+	}
+	reply(w, http.StatusOK, map[string][]int64{"succeeded": succeeded, "failed": failed})
+}
+
+func (req batchUsersRequest) apply(store *db.Store, old model.User, now int64) (model.User, error) {
+	var patch db.UserPatch
+	switch req.Action {
+	case "enable", "disable":
+		enabled := req.Action == "enable"
+		patch.Enabled = &enabled
+	case "renew":
+		base := time.Unix(max(now, old.ExpireAt), 0).UTC()
+		var expiry time.Time
+		switch req.Term {
+		case "plus30":
+			expiry = base.AddDate(0, 0, 30)
+		case "plus90":
+			expiry = base.AddDate(0, 0, 90)
+		case "plusYear":
+			expiry = base.AddDate(1, 0, 0)
+			if expiry.Month() != base.Month() { // February 29 normalizes to March 1.
+				expiry = expiry.AddDate(0, 0, -1)
+			}
+		}
+		expireAt := expiry.Unix()
+		if expireAt <= base.Unix() {
+			return model.User{}, errors.New("renewed expiry exceeds the supported range")
+		}
+		patch.ExpireAt = &expireAt
+	case "reset_traffic":
+		if err := store.ResetUserTraffic(old.ID); err != nil {
+			return model.User{}, err
+		}
+		return store.GetUser(old.ID)
+	case "add_traffic":
+		if old.TrafficLimit > math.MaxInt64-req.DeltaBytes {
+			return model.User{}, errors.New("traffic limit exceeds the supported range")
+		}
+		limit := old.TrafficLimit + req.DeltaBytes
+		patch.TrafficLimit = &limit
+	case "policy":
+		patch.Policy = req.Policy
+	case "delete":
+		return model.User{}, store.DeleteUser(old.ID)
+	}
+	return store.PatchUser(old.ID, patch)
+}
+
+type userSyncChange struct {
+	old, next model.User
+	kick      bool
+}
+
+func (s *Server) syncUser(old, next model.User, kick bool, epoch uint64) {
+	s.syncUsersBatch([]userSyncChange{{old: old, next: next, kick: kick}}, epoch)
+}
+
+func (c userSyncChange) collectTargets(n model.Node, inbounds []model.Inbound, targets map[db.NodeKernelRef]p.KickUserPayload) {
+	seen := map[string]bool{}
+	for _, in := range inbounds {
+		if !in.Enabled || seen[in.KernelType] {
+			continue
+		}
+		before := c.old.ID != 0 && model.PolicyAllows(c.old.Policy, n, in)
+		after := c.next.ID != 0 && model.PolicyAllows(c.next.Policy, n, in)
+		if !before && !after {
+			continue
+		}
+		seen[in.KernelType] = true
+		ref := db.NodeKernelRef{NodeID: n.ID, KernelType: in.KernelType}
+		payload := targets[ref]
+		if c.kick && c.old.ID != 0 && in.KernelType == "singbox" {
+			payload.UserIDs = append(payload.UserIDs, c.old.ID)
+			payload.Identifiers = append(payload.Identifiers, c.old.Username)
+		}
+		targets[ref] = payload
+	}
+}
+
+func (s *Server) syncUsersBatch(changes []userSyncChange, epoch uint64) {
 	ns, e := s.store.ListNodes()
 	if e != nil {
 		return
 	}
-	// A managed exit can start serving a different user's credential when a
-	// grant changes. Refresh its entry even if the user cannot access the entry.
-	relays, e := s.store.ListRelays()
-	if e != nil {
-		return
-	}
-	entriesByExit := make(map[int64][]int64)
-	for _, r := range relays {
-		if r.Enabled && r.Mode == "server_detour" && r.ExitInboundID != nil {
-			entriesByExit[*r.ExitInboundID] = append(entriesByExit[*r.ExitInboundID], r.EntryInboundID)
-		}
-	}
-	refs := map[db.NodeKernelRef]bool{}
-	changedEntries := map[int64]bool{}
+	targets := map[db.NodeKernelRef]p.KickUserPayload{}
 	for _, n := range ns {
 		ins, e := s.store.ListInboundsByNode(n.ID)
 		if e != nil {
 			continue
 		}
-		for _, i := range ins {
-			if i.Enabled && (old.ID != 0 && model.PolicyAllows(old.Policy, n, i) || next.ID != 0 && model.PolicyAllows(next.Policy, n, i)) {
-				refs[db.NodeKernelRef{NodeID: n.ID, KernelType: i.KernelType}] = true
-				for _, id := range entriesByExit[i.ID] {
-					changedEntries[id] = true
-				}
-			}
+		for _, change := range changes {
+			change.collectTargets(n, ins, targets)
 		}
 	}
-	for id := range changedEntries {
-		if in, err := s.store.GetInbound(id); err == nil && in.Enabled {
-			ref := db.NodeKernelRef{NodeID: in.NodeID, KernelType: in.KernelType}
-			if _, touched := refs[ref]; !touched {
-				refs[ref] = false
-			}
+	for ref, payload := range targets {
+		// Capture the session before checking its generation. A restore that
+		// races the send can only disconnect or restrict that original peer.
+		session := s.WS.currentPeer(ref.NodeID)
+		if s.restoreEpoch.Load() != epoch {
+			return
 		}
-	}
-	for ref, servesUser := range refs {
-		if servesUser && kick && old.ID != 0 && ref.KernelType == "singbox" {
+		if len(payload.UserIDs) > 0 {
+			if len(payload.UserIDs) == 1 {
+				payload.UserID, payload.Username = payload.UserIDs[0], payload.Identifiers[0]
+			}
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-			s.WS.SendCommand(ctx, ref.NodeID, p.KickUser, p.KickUserPayload{Identifiers: []string{old.Username}})
+			s.WS.sendToPeer(ctx, session, p.KickUser, payload)
 			cancel()
+			if s.restoreEpoch.Load() != epoch {
+				return
+			}
 		}
 		s.backgroundSync(ref.NodeID, ref.KernelType)
 	}

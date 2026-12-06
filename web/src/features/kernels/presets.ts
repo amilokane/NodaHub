@@ -1,15 +1,7 @@
 import { api } from "../../api";
 import type { KernelCapabilities } from "./types";
 
-export const ssMethods = [
-  "2022-blake3-aes-128-gcm",
-  "2022-blake3-aes-256-gcm",
-  "2022-blake3-chacha20-poly1305",
-  "aes-128-gcm",
-  "aes-256-gcm",
-  "chacha20-ietf-poly1305",
-  "xchacha20-ietf-poly1305",
-];
+export const ssMethods = ["2022-blake3-aes-128-gcm", "2022-blake3-aes-256-gcm"];
 interface PresetDefinition {
   id: string;
   kernel?: string;

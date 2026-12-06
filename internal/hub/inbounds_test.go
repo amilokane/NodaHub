@@ -83,6 +83,18 @@ func TestInboundLifecycle(t *testing.T) {
 	var in model.Inbound
 	f.request("POST", collection, tcp, 201, &in)
 	item := fmt.Sprintf("/api/inbounds/%d", in.ID)
+	original, err := json.Marshal(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var changed model.Inbound
+	f.request("PUT", item, strings.Replace(tcp, `"port":443`, `"port":8443`, 1), 200, nil)
+	f.request("PATCH", item, `{"enabled":false}`, 200, &changed)
+	if changed.Enabled || changed.Port != 8443 || changed.ConfigJSON != in.ConfigJSON {
+		t.Fatal("toggle changed other fields", changed)
+	}
+	f.request("PUT", item, string(original), 409, nil)
+	f.request("PATCH", item, "{}", 400, nil)
 	f.request("PUT", item, tcp, 200, nil)
 	f.request("POST", collection, strings.Replace(tcp, "xray", "singbox", 1), 409, nil)
 	_, e := f.store.DB.Exec(`INSERT INTO certificates(id,name,domain,created_at,updated_at) VALUES(7,'cert','a',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)`)

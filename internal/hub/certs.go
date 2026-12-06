@@ -1,8 +1,11 @@
 package hub
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"github.com/go-chi/chi/v5"
+	"github.com/nodahub/nodahub/internal/acme"
 	"github.com/nodahub/nodahub/internal/db"
 	"github.com/nodahub/nodahub/internal/model"
 	"maps"
@@ -46,27 +49,62 @@ func renewalReason(c model.Certificate, err error) string {
 
 var credentialPattern = regexp.MustCompile(`(?i)(authorization|bearer|token|secret|password|api[_-]?key|signature)[\s:=]+[^,;\n]+`)
 
-func (s *Server) renewCertificate(c model.Certificate) error {
-	if e := s.issuer.Issue(&c); e != nil {
-		_, err := s.store.DB.Exec(`UPDATE certificates SET last_error=? WHERE id=?`, renewalReason(c, e), c.ID)
+var errCertificateRestore = errors.New("backup restored during certificate operation")
+
+// certMu guards the epoch check and the corresponding database operation.
+// The per-certificate lock remains held throughout an update, including issuance.
+func (s *Server) lockCertificateCommit(ctx context.Context, epoch uint64) error {
+	s.certMu.Lock()
+	if err := ctx.Err(); err != nil {
+		s.certMu.Unlock()
+		return err
+	}
+	if s.restoreEpoch.Load() != epoch {
+		s.certMu.Unlock()
+		return errCertificateRestore
+	}
+	return nil
+}
+
+func certificateError(w http.ResponseWriter, err error) {
+	if errors.Is(err, errCertificateRestore) {
+		fail(w, http.StatusConflict, err.Error())
+	} else if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		fail(w, http.StatusRequestTimeout, err.Error())
+	} else {
+		result(w, nil, err)
+	}
+}
+
+func (s *Server) renewCertificate(ctx context.Context, epoch uint64, c *model.Certificate) error {
+	e := s.issuer.Issue(ctx, c)
+	if err := s.lockCertificateCommit(ctx, epoch); err != nil {
+		return err
+	}
+	defer s.certMu.Unlock()
+	if e != nil {
+		_, err := s.store.DB.Exec(`UPDATE certificates SET last_error=? WHERE id=?`, renewalReason(*c, e), c.ID)
 		if err != nil {
 			return err
 		}
 		return e
 	}
 	c.LastError = ""
-	if e := s.store.UpdateCertificate(c); e != nil {
+	if e := s.store.UpdateCertificate(*c); e != nil {
 		return e
 	}
 	refs, e := s.store.ListNodesUsingCertificate(c.ID)
 	if e == nil {
 		go s.pushRefs(refs)
 	}
+	if e == nil {
+		*c, e = s.store.GetCertificate(c.ID)
+	}
 	return e
 }
 func (s *Server) certificate(w http.ResponseWriter, r *http.Request) {
-	s.certMu.Lock()
-	defer s.certMu.Unlock()
+	ctx := r.Context()
+	epoch := ctx.Value(restoreEpochKey{}).(uint64)
 	var c model.Certificate
 	var e error
 	raw := chi.URLParam(r, "id")
@@ -76,13 +114,29 @@ func (s *Server) certificate(w http.ResponseWriter, r *http.Request) {
 			fail(w, 400, "invalid certificate id")
 			return
 		}
+		release, err := s.certificateOps.acquire(ctx, id)
+		if err != nil {
+			certificateError(w, err)
+			return
+		}
+		defer release()
+		if err := s.lockCertificateCommit(ctx, epoch); err != nil {
+			certificateError(w, err)
+			return
+		}
 		c, e = s.store.GetCertificate(id)
+		s.certMu.Unlock()
 		if e != nil {
 			result(w, nil, e)
 			return
 		}
 	}
 	if r.Method == "DELETE" {
+		if err := s.lockCertificateCommit(ctx, epoch); err != nil {
+			certificateError(w, err)
+			return
+		}
+		defer s.certMu.Unlock()
 		s.inboundMu.Lock()
 		defer s.inboundMu.Unlock()
 		c, e = s.store.GetCertificate(c.ID)
@@ -94,12 +148,18 @@ func (s *Server) certificate(w http.ResponseWriter, r *http.Request) {
 			fail(w, 409, "certificate in use")
 			return
 		}
+		dependents, e := s.store.CertificateSourceDependents(c.ID)
+		if e != nil {
+			result(w, nil, e)
+			return
+		}
 		refs, e := s.store.ListNodesUsingCertificate(c.ID)
 		if e == nil {
 			e = s.store.DeleteCertificate(c.ID)
 		}
 		if e == nil {
 			go s.pushRefs(refs)
+			s.syncEntries(dependents)
 		}
 		result(w, ok, e)
 		return
@@ -109,18 +169,22 @@ func (s *Server) certificate(w http.ResponseWriter, r *http.Request) {
 			fail(w, 400, "manual certificate requires new PEM")
 			return
 		}
-		if e = s.renewCertificate(c); e != nil {
-			fail(w, 502, "renewal failed")
+		if e = s.renewCertificate(ctx, epoch, &c); e != nil {
+			if errors.Is(e, errCertificateRestore) || ctx.Err() != nil {
+				certificateError(w, e)
+			} else {
+				fail(w, 502, "renewal failed")
+			}
 			return
 		}
-		c, e = s.store.GetCertificate(c.ID)
-		result(w, c, e)
+		result(w, c, nil)
 		return
 	}
 	var in struct {
 		Name, Domain, Provider *string
 		SAN                    *[]string         `json:"san_domains"`
 		Challenge              *string           `json:"acme_challenge"`
+		DNSProvider            *string           `json:"dns_provider"`
 		Email                  *string           `json:"acme_email"`
 		DNS                    map[string]string `json:"dns_config"`
 		Auto                   *bool             `json:"auto_renew"`
@@ -148,16 +212,27 @@ func (s *Server) certificate(w http.ResponseWriter, r *http.Request) {
 	if in.SAN != nil {
 		c.SANDomains = *in.SAN
 	}
-	if len(in.DNS) > 0 {
-		b, _ := json.Marshal(in.DNS)
-		c.DNSConfigJSON = string(b)
-	}
 	if c.Name == "" || c.Domain == "" {
 		fail(w, 400, "name and domain required")
 		return
 	}
+	if in.DNSProvider != nil {
+		if in.Challenge != nil && *in.Challenge != "dns-01" && *in.Challenge != *in.DNSProvider {
+			fail(w, 400, "dns_provider conflicts with acme_challenge")
+			return
+		}
+		if *in.DNSProvider != "alidns" && *in.DNSProvider != "cloudflare" && *in.DNSProvider != "dnspod" {
+			fail(w, 400, "unsupported DNS provider")
+			return
+		}
+		c.ACMEChallenge = *in.DNSProvider
+	}
 	if c.Provider == "acme" && c.ACMEChallenge == "" {
 		c.ACMEChallenge = "http-01"
+	}
+	if err := acme.MergeDNSConfig(old, &c, in.DNS); err != nil {
+		fail(w, 400, err.Error())
+		return
 	}
 	issue := c.ID == 0 || in.Cert != nil || in.Key != nil || c.Domain != old.Domain || !slices.Equal(c.SANDomains, old.SANDomains) || c.Provider != old.Provider
 	if issue {
@@ -165,13 +240,24 @@ func (s *Server) certificate(w http.ResponseWriter, r *http.Request) {
 		if in.Cert != nil || in.Key != nil {
 			material.Provider = "manual"
 		}
-		if e = s.issuer.Issue(&material); e != nil {
-			fail(w, 400, "certificate issuance or validation failed")
+		if e = s.issuer.Issue(ctx, &material); e != nil {
+			if ctx.Err() != nil {
+				certificateError(w, ctx.Err())
+			} else if material.Provider == "manual" {
+				fail(w, 400, e.Error())
+			} else {
+				fail(w, 400, "certificate issuance or validation failed")
+			}
 			return
 		}
 		c.CertPEM, c.KeyPEM, c.NotAfter = material.CertPEM, material.KeyPEM, material.NotAfter
 		c.LastError = ""
 	}
+	if err := s.lockCertificateCommit(ctx, epoch); err != nil {
+		certificateError(w, err)
+		return
+	}
+	defer s.certMu.Unlock()
 	if c.ID == 0 {
 		c, e = s.store.CreateCertificate(c)
 		if e == nil {

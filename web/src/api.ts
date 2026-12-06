@@ -1,4 +1,5 @@
 import { QueryClient, useQuery } from "@tanstack/react-query";
+import { appPath } from "./appPath";
 import i18n from "./i18n";
 export const client = new QueryClient({
   defaultOptions: { queries: { retry: 1, staleTime: 3000 } },
@@ -24,10 +25,32 @@ export interface NodeLatencyTargets {
 }
 export interface LatencyPointResult {
   name: string;
+  endpoint?: string;
   ok: boolean;
   latency_ms: number;
   loss_pct: number;
   error?: string;
+  route?: string;
+  route_v6?: string;
+}
+export interface RouteHop {
+  ttl: number;
+  ip?: string;
+  rtt_ms?: number;
+  net?: string;
+}
+export interface RoutePoint {
+  name: string;
+  route?: string;
+  reached: boolean;
+  family?: string;
+  hops?: RouteHop[];
+  ipv6?: RoutePoint;
+  error?: string;
+}
+export interface NodeRoute {
+  checked_at: number;
+  points: RoutePoint[];
 }
 export interface NodeLatency {
   updated_at: number;
@@ -41,11 +64,12 @@ export interface LatencyHistoryPoint {
 }
 export interface LatencyHistorySeries {
   name: string;
+  endpoint?: string;
   points: LatencyHistoryPoint[];
 }
 export interface LatencyHistory {
   node_id: number;
-  range: "24h" | "7d";
+  range: "24h" | "3d" | "7d";
   series: LatencyHistorySeries[];
 }
 export interface TelegramEvents {
@@ -91,6 +115,44 @@ export interface SubPullHistory {
   unique_ips: number;
   logs: SubPullLog[];
 }
+export interface DashboardPullLog extends SubPullLog {
+  username: string;
+  unique_ips_24h?: number;
+}
+export interface RateSample {
+  ts: number;
+  up_rate: number;
+  down_rate: number;
+  active_connections: number;
+  connections_unavailable?: boolean;
+}
+export interface DashboardRelay {
+  id: number;
+  name: string;
+  mode: "client_chain" | "server_detour";
+  enabled: boolean;
+  entry_node_id: number;
+  entry_host: string;
+  entry_inbound: string;
+  entry_protocol: string;
+  entry_enabled: boolean;
+  entry_online: boolean;
+  exit_type: "inbound" | "external";
+  exit_node_id?: number;
+  exit_host: string;
+  exit_name: string;
+  exit_protocol: string;
+  exit_enabled: boolean;
+  exit_online: boolean;
+  healthy: boolean;
+  issue?:
+    | ""
+    | "entry_offline"
+    | "entry_disabled"
+    | "exit_missing"
+    | "exit_offline"
+    | "exit_disabled";
+}
 export interface NodeUnlockConfig {
   enabled: boolean;
   type: "" | "socks5" | "http" | "wireguard";
@@ -109,6 +171,9 @@ export interface NodeUnlockConfig {
   custom_domains?: string[];
 }
 export interface NodeRouting {
+  block_cn_inbound?: boolean;
+  relay_whitelist_only?: boolean;
+  allowed_source_cidrs?: string[];
   block_bt: boolean;
   block_private: boolean;
   unlock?: NodeUnlockConfig | null;
@@ -168,6 +233,9 @@ export interface Relay {
   updated_at: string;
 }
 export interface Node {
+  node_role?: NodeRole;
+  access_mode?: AccessMode;
+  pending_action?: "delete" | "disable";
   routing?: NodeRouting | null;
   id: number;
   name: string;
@@ -197,29 +265,47 @@ export interface Node {
   disk_total: number;
   latency_targets: NodeLatencyTargets | null;
   latency?: NodeLatency;
+  route?: NodeRoute;
   up_rate: number;
   down_rate: number;
   active_connections: number;
+  connections_unavailable?: boolean;
   inbound_count: number;
   uptime_sec: number;
   kernels: NodeKernel[];
 }
 export interface Dashboard {
+  recent_pulls: DashboardPullLog[];
+  recent_notifications?: NotificationLog[];
+  relays?: DashboardRelay[];
+  rate_series?: RateSample[];
   nodes_total: number;
   nodes_online: number;
   nodes_expiring: number;
   inbounds_total: number;
   inbounds_enabled: number;
+  external_nodes_total?: number;
+  external_nodes_enabled?: number;
+  relays_total?: number;
+  relays_enabled?: number;
+  relays_broken?: number;
   users_total: number;
   users_active: number;
   users_expiring: number;
+  users_expiring_14d?: number;
+  users_exhausted?: number;
+  pulls_24h?: number;
+  pull_ips_24h?: number;
   certs_total: number;
   certs_expiring: number;
+  certs_expiring_14d?: number;
+  certs_failed?: number;
   total_upload: number;
   total_download: number;
   total_up_rate: number;
   total_down_rate: number;
   active_connections: number;
+  connections_unavailable?: boolean;
   nodes: Node[];
   top_users: User[];
 }
@@ -248,7 +334,7 @@ export interface Install {
 export function logout() {
   localStorage.removeItem("token");
   client.clear();
-  location.replace("/login");
+  location.replace(appPath("/login"));
 }
 export class ApiError extends Error {
   constructor(
@@ -262,10 +348,10 @@ async function authenticatedFetch(path: string, init?: RequestInit) {
   const token = localStorage.getItem("token");
   const headers = new Headers(init?.headers);
   if (token) headers.set("Authorization", `Bearer ${token}`);
-  const res = await fetch(`/api/${path}`, { ...init, headers });
+  const res = await fetch(appPath(`/api/${path}`), { ...init, headers });
   if (res.status === 401) {
     localStorage.removeItem("token");
-    if (location.pathname !== "/login") logout();
+    if (location.pathname !== appPath("/login")) logout();
   }
   if (!res.ok) {
     const err = await res.json().catch(() => ({}));
@@ -327,6 +413,7 @@ export interface Certificate {
   san_domains: string[];
   provider: "acme" | "self_signed" | "manual";
   acme_challenge: string;
+  dns_provider?: string;
   auto_renew: boolean;
   not_after: number;
   last_error: string;
@@ -355,6 +442,8 @@ export interface TrafficSummary {
   range: "24h" | "7d" | "30d" | "all";
   total_upload: number;
   total_download: number;
+  prev_upload?: number;
+  prev_download?: number;
   series: TrafficPoint[];
   by_node: NodeTraffic[];
   by_user: UserTraffic[];
@@ -369,6 +458,10 @@ export interface AccessPolicy {
   mode: "all" | "filtered";
   node_ids: number[];
   inbound_ids: number[];
+  require_node_id?: boolean;
+  require_inbound_id?: boolean;
+  deny_nodes?: number[];
+  deny_inbounds?: number[];
   tags: string[];
   protocols: string[];
 }
@@ -381,6 +474,7 @@ interface Quota {
   expire_at: number;
 }
 export interface User extends Quota {
+  last_pull_at?: number | string | null;
   pull_count_24h: number;
   unique_ips_24h: number;
   id: number;
@@ -403,23 +497,36 @@ export interface SubTemplate {
   created_at: string;
   updated_at: string;
 }
+export type NodeRole = "" | "direct" | "relay" | "residential";
+export type AccessMode = "" | "direct" | "byo_relay" | "managed_relay_only";
+export type StructuredSubFormat =
+  | "mihomo"
+  | "singbox"
+  | "egern"
+  | "surge"
+  | "loon";
 export interface PublicEndpoint {
+  node_role: NodeRole;
+  access_mode: AccessMode;
+  relay_required: boolean;
+  block_cn_inbound: boolean;
+  snippets?: Partial<Record<StructuredSubFormat, string>>;
   source?: string;
   dialer_proxy?: string;
   name: string;
-  node_name: string;
+  node_name?: string;
   tags: string[];
-  kernel_type: string;
+  kernel_type?: string;
   protocol: string;
   transport: string;
   security: string;
-  online: boolean;
+  online: boolean | null;
   uri: string;
 }
 export interface PublicSubInfo extends Quota {
   username: string;
   status: "active" | "disabled" | "expired" | "exhausted";
   sub_url: string;
-  urls: Record<"auto" | "mihomo" | "singbox" | "uri" | "base64", string>;
+  urls: Record<"auto" | StructuredSubFormat | "uri" | "base64", string>;
   endpoints: PublicEndpoint[];
 }

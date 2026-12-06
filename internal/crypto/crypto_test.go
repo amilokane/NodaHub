@@ -19,7 +19,7 @@ func TestCredentials(t *testing.T) {
 	if len(key) != 64 {
 		t.Fatal("token size")
 	}
-	tok, e := IssueJWT(key, 7, "admin", time.Hour)
+	tok, e := IssueJWT(key, 7, "admin", "session", time.Hour)
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -30,7 +30,7 @@ func TestCredentials(t *testing.T) {
 	if _, e = ParseJWT("other", tok); e == nil {
 		t.Fatal("wrong signature accepted")
 	}
-	tok, _ = IssueJWT(key, 7, "admin", -time.Hour)
+	tok, _ = IssueJWT(key, 7, "admin", "session", -time.Hour)
 	if _, e = ParseJWT(key, tok); e == nil {
 		t.Fatal("expired JWT accepted")
 	}

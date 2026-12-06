@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/nodahub/nodahub/internal/model"
 	p "github.com/nodahub/nodahub/internal/protocol"
 	"io"
 	"net/http"
@@ -96,12 +97,12 @@ func extractBinary(archive string, zipped bool, name string, w io.Writer) error 
 	}
 	return nil
 }
-func download(ctx context.Context, address string) (io.ReadCloser, error) {
+func download(ctx context.Context, client *http.Client, address string) (io.ReadCloser, error) {
 	req, e := http.NewRequestWithContext(ctx, "GET", address, nil)
 	if e != nil {
 		return nil, e
 	}
-	resp, e := http.DefaultClient.Do(req)
+	resp, e := client.Do(req)
 	if e != nil {
 		return nil, e
 	}
@@ -111,7 +112,31 @@ func download(ctx context.Context, address string) (io.ReadCloser, error) {
 	}
 	return resp.Body, nil
 }
+
+type githubRelease struct {
+	Tag    string `json:"tag_name"`
+	Assets []struct {
+		URL    string `json:"browser_download_url"`
+		Digest string `json:"digest"`
+	} `json:"assets"`
+}
+
+func fetchRelease(ctx context.Context, client *http.Client, address string) (githubRelease, error) {
+	var release githubRelease
+	r, err := download(ctx, client, address)
+	if err != nil {
+		return release, err
+	}
+	defer r.Close()
+	err = json.NewDecoder(io.LimitReader(r, 8<<20)).Decode(&release)
+	return release, err
+}
+
 func (s *MultiKernelSupervisor) InstallKernel(parent context.Context, v p.InstallKernelPayload) error {
+	return s.installKernel(parent, v, http.DefaultClient)
+}
+
+func (s *MultiKernelSupervisor) installKernel(parent context.Context, v p.InstallKernelPayload, client *http.Client) error {
 	k := s.kernels[v.KernelType]
 	repo := map[string]string{"singbox": "SagerNet/sing-box", "xray": "XTLS/Xray-core"}[v.KernelType]
 	if k == nil || repo == "" || v.ReleaseRepo != "" && repo != v.ReleaseRepo {
@@ -121,30 +146,51 @@ func (s *MultiKernelSupervisor) InstallKernel(parent context.Context, v p.Instal
 	defer cancel()
 	prefix := ""
 	if v.GitHubProxy != "" {
-		u, e := url.Parse(v.GitHubProxy)
-		if e != nil || u.Scheme != "https" || u.Host == "" || u.User != nil {
+		if !model.ValidGitHubProxy(v.GitHubProxy) {
 			return errors.New("invalid GitHub proxy")
 		}
 		prefix = strings.TrimRight(v.GitHubProxy, "/") + "/"
 	}
-	if v.Version == "latest" || v.Version == "" {
-		r, e := download(ctx, prefix+"https://api.github.com/repos/"+repo+"/releases/latest")
-		if e != nil {
-			return e
+	digest := v.SHA256
+	if digest != "" && !model.ValidSHA256(digest) {
+		return errors.New("SHA256 must contain 64 hexadecimal digits")
+	}
+	releaseURL := "https://api.github.com/repos/" + repo + "/releases/"
+	var release githubRelease
+	var err error
+	latest := v.Version == "latest" || v.Version == ""
+	if latest || digest == "" {
+		address := releaseURL + "tags/v" + url.PathEscape(strings.TrimPrefix(v.Version, "v"))
+		if latest {
+			address = releaseURL + "latest"
+			if digest != "" {
+				address = prefix + address
+			}
 		}
-		var rel struct {
-			Tag string `json:"tag_name"`
+		release, err = fetchRelease(ctx, client, address)
+		if err != nil {
+			return fmt.Errorf("could not read GitHub release metadata: check network access or provide a version and SHA256: %w", err)
 		}
-		e = json.NewDecoder(io.LimitReader(r, 1<<20)).Decode(&rel)
-		r.Close()
-		if e != nil {
-			return e
+		if latest {
+			v.Version = release.Tag
 		}
-		v.Version = rel.Tag
 	}
 	asset, e := k.driver.DownloadSpec(v.Version, runtime.GOOS, runtime.GOARCH)
 	if e != nil {
 		return e
+	}
+	if digest == "" {
+		for _, a := range release.Assets {
+			if a.URL == asset {
+				if hash, ok := strings.CutPrefix(a.Digest, "sha256:"); ok && model.ValidSHA256(hash) {
+					digest = hash
+				}
+				break
+			}
+		}
+		if digest == "" {
+			return errors.New("no official SHA256 for this release archive; supply its SHA256 to install")
+		}
 	}
 	dir := filepath.Dir(k.bin)
 	if e = os.MkdirAll(dir, 0700); e != nil {
@@ -156,7 +202,7 @@ func (s *MultiKernelSupervisor) InstallKernel(parent context.Context, v p.Instal
 	}
 	defer os.RemoveAll(stage)
 	archive := filepath.Join(stage, "archive")
-	r, e := download(ctx, prefix+asset)
+	r, e := download(ctx, client, prefix+asset)
 	if e != nil {
 		return e
 	}
@@ -171,7 +217,7 @@ func (s *MultiKernelSupervisor) InstallKernel(parent context.Context, v p.Instal
 	if e != nil {
 		return e
 	}
-	if v.SHA256 != "" && !strings.EqualFold(fmt.Sprintf("%x", h.Sum(nil)), v.SHA256) {
+	if !strings.EqualFold(fmt.Sprintf("%x", h.Sum(nil)), digest) {
 		return errors.New("archive sha256 mismatch")
 	}
 	bin := filepath.Join(stage, k.driver.BinaryName())
@@ -184,50 +230,90 @@ func (s *MultiKernelSupervisor) InstallKernel(parent context.Context, v p.Instal
 	if e != nil {
 		return e
 	}
+	return k.installBinary(ctx, bin, s.Observe)
+}
+
+func (k *managed) installBinary(ctx context.Context, bin string, observe time.Duration) (err error) {
 	k.mu.Lock()
 	defer k.mu.Unlock()
-	_, e = os.Stat(k.config())
-	hasCfg := e == nil
+	ver, err := k.driver.Version(ctx, bin)
+	if err != nil {
+		return err
+	}
+	_, err = os.Stat(k.config())
+	hasCfg := err == nil
+	var candidate string
+	stage := filepath.Dir(bin)
+	oldConfig := filepath.Join(stage, "old-config.json")
 	if hasCfg {
-		if e = k.driver.Validate(ctx, bin, k.config()); e != nil {
-			return e
+		candidate, err = k.stageStatsMigration(ver)
+		if err != nil {
+			return err
 		}
-	} else if !os.IsNotExist(e) {
-		return e
+		validate := k.config()
+		if candidate != "" {
+			defer os.Remove(candidate)
+			validate = candidate
+			if err := os.Link(k.config(), oldConfig); err != nil {
+				return err
+			}
+		}
+		if err := k.driver.Validate(ctx, bin, validate); err != nil {
+			return err
+		}
+	} else if !os.IsNotExist(err) {
+		return err
 	}
 	backup := filepath.Join(stage, "old")
-	had := false
-	if _, e = os.Stat(k.bin); e == nil {
-		if e = os.Link(k.bin, backup); e != nil {
-			return e
+	_, err = os.Stat(k.bin)
+	had := err == nil
+	if had {
+		if err := os.Link(k.bin, backup); err != nil {
+			return err
 		}
-		had = true
-	} else if !os.IsNotExist(e) {
-		return e
+	} else if !os.IsNotExist(err) {
+		return err
 	}
 	k.stop()
-	if e = os.Rename(bin, k.bin); e != nil {
-		if had && hasCfg {
-			e = errors.Join(e, k.start())
+	var binaryChanged, configChanged bool
+	defer func() {
+		if err == nil {
+			return
 		}
-		return e
-	}
-	ver, e := k.driver.Version(ctx, k.bin)
-	if e == nil && hasCfg {
-		e = k.launch(ctx, s.Observe)
-	}
-	if e != nil {
 		k.stop()
-		if !had {
-			return errors.Join(e, os.Remove(k.bin))
+		var restoreErr error
+		if binaryChanged {
+			if had {
+				restoreErr = os.Rename(backup, k.bin)
+			} else {
+				restoreErr = os.Remove(k.bin)
+			}
 		}
-		if err := os.Rename(backup, k.bin); err != nil {
-			return errors.Join(e, err)
+		if configChanged {
+			restoreErr = errors.Join(restoreErr, os.Rename(oldConfig, k.config()))
 		}
-		if hasCfg {
-			return errors.Join(e, k.start())
+		if restoreErr == nil && had && hasCfg {
+			restoreErr = k.start()
 		}
-		return e
+		err = errors.Join(err, restoreErr)
+	}()
+	if err = os.Rename(bin, k.bin); err != nil {
+		return err
+	}
+	binaryChanged = true
+	if candidate != "" {
+		if err = os.Rename(candidate, k.config()); err != nil {
+			return err
+		}
+		configChanged = true
+	}
+	if hasCfg {
+		if err = k.launch(ctx, observe); err != nil {
+			return err
+		}
+	}
+	if k.state.Version != ver {
+		k.state.ConfigHash = ""
 	}
 	k.state.Version = ver
 	k.state.Installed = true

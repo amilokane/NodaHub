@@ -2,14 +2,28 @@ package agent
 
 import (
 	"context"
-	"github.com/gorilla/websocket"
-	p "github.com/nodahub/nodahub/internal/protocol"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/gorilla/websocket"
+	wire "github.com/nodahub/nodahub/internal/agent/statswire"
+	p "github.com/nodahub/nodahub/internal/protocol"
 )
+
+func pendingCount(c *TrafficCollector, identity key) (total count) {
+	for k, v := range c.pending {
+		if k.key == identity {
+			total.Upload += v.Upload
+			total.Download += v.Download
+		}
+	}
+	return
+}
 
 func TestClashStreamAndKick(t *testing.T) {
 	frames := make(chan string, 4)
@@ -83,13 +97,145 @@ func TestClashStreamAndKick(t *testing.T) {
 	sample(`{"uploadTotal":1,"connections":[]}`, count{1, 0})
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.pending[key{"in-2", "alice"}].Upload != 4 || c.pending[key{}].Upload != 3 || len(c.prev) != 0 {
+	if pendingCount(&c, key{tag: "in-2", user: "alice"}).Upload != 4 || pendingCount(&c, key{}).Upload != 3 || len(c.prev) != 0 {
 		t.Fatal(c.pending)
 	}
 }
 func TestXrayStats(t *testing.T) {
-	v, e := parseXray([]byte(`{"stat":[{"name":"user>>>alice>>>traffic>>>uplink","value":"42"},{"name":"inbound>>>in-1>>>traffic>>>uplink","value":50},{"name":"inbound>>>api-in>>>traffic>>>downlink","value":90}]}`))
-	if e != nil || v[key{user: "alice"}] != (count{42, 0}) || v[key{}] != (count{8, 0}) {
+	v, e := parseXray([]byte(`{"stat":[{"name":"user>>>in-1:YWxpY2U>>>traffic>>>uplink","value":"42"},{"name":"inbound>>>in-1>>>traffic>>>uplink","value":50},{"name":"inbound>>>api-in>>>traffic>>>downlink","value":90}]}`))
+	if e != nil || v[key{tag: "in-1", user: "alice"}] != (count{42, 0}) || v[key{tag: "in-1"}] != (count{50, 0}) {
 		t.Fatal(v, e)
+	}
+}
+
+func TestManagedStatsLabelsPreserveCredentials(t *testing.T) {
+	ids := map[string]map[string]int64{"in-3": {"alice": 37}}
+	for _, kind := range []string{"singbox", "xray"} {
+		protocols := []string{"vless", "vmess", "trojan", "shadowsocks"}
+		if kind == "singbox" {
+			protocols = append(protocols, "hysteria2", "tuic", "anytls")
+		}
+		for _, protocol := range protocols {
+			t.Run(kind+"/"+protocol, func(t *testing.T) {
+				field, uuidField := "name", "uuid"
+				if kind == "xray" {
+					field, uuidField = "email", "id"
+				}
+				client := object{field: "alice"}
+				if protocol == "vless" || protocol == "vmess" || protocol == "tuic" {
+					client[uuidField] = "60715afd-b688-479f-aab4-96450624da03"
+				}
+				if protocol != "vless" && protocol != "vmess" {
+					client["password"] = "MTIzNDU2Nzg5MDEyMzQ1Ng=="
+				}
+				want, err := json.Marshal(client)
+				if err != nil {
+					t.Fatal(err)
+				}
+				in := object{"tag": "in-3"}
+				if kind == "xray" {
+					in["protocol"] = protocol
+					in["settings"] = object{"clients": []any{client}}
+				} else {
+					in["type"] = protocol
+					in["users"] = []any{client}
+				}
+				_, labels := labelUsers(object{"inbounds": []any{in}}, kind, ids)
+				if !reflect.DeepEqual(labels, []string{"in-3:id:37"}) || client[field] != labels[0] {
+					t.Fatalf("incorrect stats label: %v", labels)
+				}
+				if k := statsKey(labels[0]); k != (key{tag: "in-3", userID: 37}) {
+					t.Fatalf("incorrect decoded identity: %+v", k)
+				}
+				client[field] = "alice"
+				got, err := json.Marshal(client)
+				if err != nil || string(got) != string(want) {
+					t.Fatalf("credential changed: %s -> %s (%v)", want, got, err)
+				}
+			})
+		}
+	}
+	user := object{"username": "alice", "password": "secret"}
+	in := object{"tag": "in-3", "type": "socks", "users": []any{user}}
+	_, labels := labelUsers(object{"inbounds": []any{in}}, "singbox", ids)
+	if len(labels) != 0 || user["username"] != "alice" || user["password"] != "secret" {
+		t.Fatal("unexpected change to username/password authentication")
+	}
+}
+
+func TestXrayStatsRoutePrecedesExistingRules(t *testing.T) {
+	cfg, err := inject("xray", []byte(`{"routing":{"rules":[{"type":"field","network":"tcp,udp","outboundTag":"block"}]}}`), "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var local struct {
+		Routing  struct{ Rules []object }
+		Inbounds []struct{ Listen, Tag string }
+		API      struct{ Services []string }
+	}
+	if err := json.Unmarshal(cfg, &local); err != nil {
+		t.Fatal(err)
+	}
+	wantRules := []object{
+		{"type": "field", "inboundTag": []any{"api-in"}, "outboundTag": "api"},
+		{"type": "field", "network": "tcp,udp", "outboundTag": "block"},
+	}
+	if !reflect.DeepEqual(local.Routing.Rules, wantRules) || len(local.Inbounds) != 1 ||
+		local.Inbounds[0].Tag != "api-in" || local.Inbounds[0].Listen != "127.0.0.1" ||
+		!reflect.DeepEqual(local.API.Services, []string{"StatsService"}) {
+		t.Fatal("incorrect local Xray stats routing", string(cfg))
+	}
+}
+
+func TestKickUserDecodesStatsAndNativeConnectionIdentities(t *testing.T) {
+	deleted := make(chan string, 8)
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodDelete || r.Header.Get("Authorization") != "Bearer test" {
+			http.Error(w, "unexpected request", http.StatusBadRequest)
+			return
+		}
+		deleted <- strings.TrimPrefix(r.URL.Path, "/connections/")
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer api.Close()
+	c := TrafficCollector{addr: strings.TrimPrefix(api.URL, "http://"), secret: "test", statsEnabled: true}
+	var snap snapshot
+	if err := json.Unmarshal([]byte(`{"connections":[
+		{"id":"clash","metadata":{"inboundUser":"in-3:id:37"}},
+		{"id":"native","metadata":{"type":"vless/in-6"}},
+		{"id":"other","metadata":{"user":"in-3:id:22"}},
+		{"id":"retired","metadata":{"type":"vless/in-6"}},
+		{"id":"legacy","metadata":{"user":"in-3:YWxpY2U"}}
+	]}`), &snap); err != nil {
+		t.Fatal(err)
+	}
+	c.sample(snap)
+	c.applyEvents(&wire.Events{Events: []*wire.Event{
+		{Id: "native", Connection: &wire.Connection{Inbound: "in-6", User: "in-6:id:37"}},
+		{Id: "retired", Connection: &wire.Connection{Inbound: "in-6", User: "in-6:id:37", ClosedAt: 123}},
+	}}, map[string]trackedConnection{})
+	checkKick := func(payload p.KickUserPayload, want ...string) {
+		t.Helper()
+		if err := c.KickUser(t.Context(), payload); err != nil {
+			t.Fatal(err)
+		}
+		got := map[string]bool{}
+		for len(deleted) > 0 {
+			got[<-deleted] = true
+		}
+		if len(got) != len(want) {
+			t.Fatalf("deleted %v, want %v", got, want)
+		}
+		for _, id := range want {
+			if !got[id] {
+				t.Fatalf("did not delete %q", id)
+			}
+		}
+	}
+	checkKick(p.KickUserPayload{UserID: 37}, "clash", "native")
+	checkKick(p.KickUserPayload{UserIDs: []int64{22}}, "other")
+	checkKick(p.KickUserPayload{Username: "alice"}, "legacy")
+	if err := c.KickUser(t.Context(), p.KickUserPayload{UserID: 38}); err == nil || len(deleted) != 0 {
+		t.Fatal("kick with no matching connections must fail")
 	}
 }

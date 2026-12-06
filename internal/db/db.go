@@ -20,7 +20,7 @@ var schema string
 //go:embed schema_v5.sql
 var schemaV5 string
 
-const SchemaVersion = 5
+const SchemaVersion = 7
 
 type Store struct{ DB *sql.DB }
 
@@ -99,6 +99,32 @@ func (s *Store) migrate() error {
 			return e
 		}
 	}
+	if v < 6 {
+		if _, e = tx.Exec(routeSchema + `INSERT INTO schema_migrations VALUES(6)`); e != nil {
+			return e
+		}
+	}
+	if v < 7 {
+		if _, e = tx.Exec(`CREATE TABLE pending_stop_tokens(token TEXT NOT NULL PRIMARY KEY);
+			INSERT INTO schema_migrations VALUES(7)`); e != nil {
+			return e
+		}
+	}
+	if e = migrateLatencyEndpoints(tx); e != nil {
+		return e
+	}
+	if e = migrateSharedPasswords(tx); e != nil {
+		return e
+	}
+	if _, e = tx.Exec(preserveDetours); e != nil {
+		return e
+	}
+	if _, e = tx.Exec(tuningSchema); e != nil {
+		return e
+	}
+	if _, e = tx.Exec(`CREATE TABLE IF NOT EXISTS traffic_streams(node_id INTEGER NOT NULL REFERENCES nodes(id) ON DELETE CASCADE, stream TEXT NOT NULL, sequence INTEGER NOT NULL, PRIMARY KEY(node_id,stream))`); e != nil {
+		return e
+	}
 	return tx.Commit()
 }
 func (s *Store) Close() error { return s.DB.Close() }
@@ -135,8 +161,8 @@ func affected(r sql.Result, e error) error {
 	}
 	return e
 }
-func (s *Store) UpdatePassword(id int64, hash string) error {
-	return affected(s.DB.Exec(`UPDATE admins SET password_hash=? WHERE id=?`, hash, id))
+func (s *Store) UpdatePassword(id int64, oldHash, hash string) error {
+	return affected(s.DB.Exec(`UPDATE admins SET password_hash=? WHERE id=? AND password_hash=?`, hash, id, oldHash))
 }
 
 const nodeColumns = `id,token,config,os,arch,agent_version,last_seen_at,created_at,updated_at`
@@ -157,6 +183,9 @@ func scanNode(r interface{ Scan(...any) error }) (n model.Node, e error) {
 	return cfg, nil
 }
 func (s *Store) CreateNode(n model.Node) (model.Node, error) {
+	if err := n.ValidateAccess(); err != nil {
+		return n, err
+	}
 	n.Latency, n.DiskUsed, n.DiskTotal = nil, 0, 0
 	b, e := json.Marshal(n)
 	if e != nil {
@@ -233,6 +262,17 @@ func (s *Store) ListNodes() ([]model.Node, error) {
 	return out, kernels.Err()
 }
 func (s *Store) UpdateNode(n model.Node) error {
+	return s.updateNode(n, false)
+}
+
+func (s *Store) UpdateNodeWithRouting(n model.Node) error {
+	return s.updateNode(n, true)
+}
+
+func (s *Store) updateNode(n model.Node, replaceRouting bool) error {
+	if err := n.ValidateAccess(); err != nil {
+		return err
+	}
 	n.Latency, n.DiskUsed, n.DiskTotal = nil, 0, 0
 	n.Token = ""
 	n.Kernels = nil
@@ -240,14 +280,18 @@ func (s *Store) UpdateNode(n model.Node) error {
 	if e != nil {
 		return e
 	}
-	return affected(s.DB.Exec(`UPDATE nodes SET config=json_set(?,
-		'$.routing',json_extract(config,'$.routing'),
+	return affected(s.DB.Exec(`UPDATE nodes SET config=json_set(?1,
+		'$.routing',json(CASE WHEN ?2 THEN json_extract(?1,'$.routing') ELSE json_extract(config,'$.routing') END),
 		'$.upload_used',json_extract(config,'$.upload_used'),
 		'$.download_used',json_extract(config,'$.download_used'),
 		'$.traffic_used',json_extract(config,'$.traffic_used'),
-		'$.last_reset_month',json_extract(config,'$.last_reset_month')),updated_at=? WHERE id=?`, string(b), time.Now().UTC(), n.ID))
+		'$.last_reset_at',json_extract(config,'$.last_reset_at'),
+		'$.last_reset_month',json_extract(config,'$.last_reset_month')),updated_at=?3 WHERE id=?4`, string(b), replaceRouting, time.Now().UTC(), n.ID))
 }
 func (s *Store) SetNodeRouting(nodeID int64, routing *model.NodeRouting) error {
+	if err := routing.ValidateAllowedSources(); err != nil {
+		return err
+	}
 	data, err := json.Marshal(routing)
 	if err != nil {
 		return err
@@ -256,7 +300,7 @@ func (s *Store) SetNodeRouting(nodeID int64, routing *model.NodeRouting) error {
 		string(data), time.Now().UTC(), nodeID))
 }
 func (s *Store) DeleteNode(id int64) error {
-	return affected(s.DB.Exec(`DELETE FROM nodes WHERE id=?`, id))
+	return s.deleteAndPruneUserPolicies("DELETE FROM nodes WHERE id=?", id)
 }
 func (s *Store) ResetToken(id int64) (string, error) {
 	t := crypto.RandomHex(32)
@@ -333,6 +377,12 @@ func (s *Store) GetAll() (model.SystemSettings, error) {
 	return m, r.Err()
 }
 func (s *Store) SetMany(m model.SystemSettings) error {
+	return s.SetManyWithProbeChanges(m, nil)
+}
+
+// Store the target pool and invalidate snapshots in the same transaction so
+// that even a restart immediately after a settings change sees current routes.
+func (s *Store) SetManyWithProbeChanges(m model.SystemSettings, changed map[int64]model.NodeLatency) error {
 	if m.LatencyTargets == nil {
 		m.LatencyTargets = []model.LatencyTarget{}
 	}
@@ -358,6 +408,14 @@ func (s *Store) SetMany(m model.SystemSettings) error {
 			return e
 		}
 	}
+	for id, latest := range changed {
+		if _, e = tx.Exec(`DELETE FROM node_routes WHERE node_id=?`, id); e != nil {
+			return e
+		}
+		if e = writeLatestLatency(tx, id, latest); e != nil {
+			return e
+		}
+	}
 	return tx.Commit()
 }
 func (s *Store) DashboardCounts() (m model.DashboardSummary, e error) {
@@ -368,16 +426,96 @@ func (s *Store) DashboardCounts() (m model.DashboardSummary, e error) {
 		SELECT (SELECT COUNT(*) FROM nodes),
 			(SELECT COUNT(*) FROM inbounds),
 			(SELECT COUNT(*) FROM inbounds WHERE enabled),
+			(SELECT COUNT(*) FROM external_nodes),
+			(SELECT COUNT(*) FROM external_nodes WHERE enabled),
 			(SELECT COUNT(*) FROM users),
 			(SELECT COUNT(*) FROM active_users),
 			(SELECT COUNT(*) FROM active_users WHERE expire_at BETWEEN unixepoch() AND unixepoch('now','+7 days')),
+			(SELECT COUNT(*) FROM active_users WHERE expire_at <= unixepoch('now','+14 days') AND expire_at > 0),
+			(SELECT COUNT(*) FROM users WHERE enabled AND (expire_at = 0 OR expire_at > unixepoch()) AND traffic_limit > 0 AND traffic_used >= traffic_limit),
+			(SELECT COUNT(*) FROM sub_pull_logs WHERE pulled_at >= unixepoch() - 86400),
+			(SELECT COUNT(DISTINCT client_ip) FROM sub_pull_logs WHERE pulled_at >= unixepoch() - 86400),
 			(SELECT COUNT(*) FROM certificates),
-			(SELECT COUNT(*) FROM certificates WHERE not_after BETWEEN unixepoch() AND unixepoch('now','+30 days'))`).
-		Scan(&m.NodesTotal, &m.InboundsTotal, &m.InboundsEnabled, &m.UsersTotal,
-			&m.UsersActive, &m.UsersExpiring, &m.CertsTotal, &m.CertsExpiring)
+			(SELECT COUNT(*) FROM certificates WHERE not_after BETWEEN unixepoch() AND unixepoch('now','+30 days')),
+			(SELECT COUNT(*) FROM certificates WHERE not_after > unixepoch() AND not_after <= unixepoch('now','+14 days')),
+			(SELECT COUNT(*) FROM certificates WHERE last_error <> '' OR not_after <= unixepoch())`).
+		Scan(&m.NodesTotal, &m.InboundsTotal, &m.InboundsEnabled, &m.ExternalNodesTotal, &m.ExternalNodesEnabled,
+			&m.UsersTotal, &m.UsersActive, &m.UsersExpiring, &m.UsersExpiring14d, &m.UsersExhausted,
+			&m.Pulls24h, &m.PullIPs24h, &m.CertsTotal, &m.CertsExpiring, &m.CertsExpiring14d, &m.CertsFailed)
 	if e == nil {
 		m.TopUsers, e = s.queryUsers(usersWithPulls + ` WHERE users.id IN (SELECT id FROM users ORDER BY traffic_used DESC, id LIMIT 5)
 			GROUP BY users.id ORDER BY traffic_used DESC, users.id`)
 	}
+	if e == nil {
+		m.RecentPulls, e = s.recentPulls()
+	}
+	if e == nil {
+		m.Relays, e = s.dashboardRelays()
+	}
+	if e == nil {
+		m.RecentNotifications, e = s.NotificationLogs(6)
+	}
 	return
+}
+
+func (s *Store) recentPulls() ([]model.DashboardPullLog, error) {
+	rows, err := s.DB.Query(`SELECT p.id, p.user_id, u.username, p.client_ip, p.user_agent, p.format, p.endpoint_count, p.pulled_at,
+			(SELECT COUNT(DISTINCT s.client_ip) FROM sub_pull_logs s WHERE s.user_id = p.user_id AND s.pulled_at >= unixepoch() - 86400)
+		FROM sub_pull_logs p JOIN users u ON u.id = p.user_id
+		ORDER BY p.pulled_at DESC, p.id DESC LIMIT 8`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	pulls := make([]model.DashboardPullLog, 0, 8)
+	for rows.Next() {
+		var p model.DashboardPullLog
+		if err := rows.Scan(&p.ID, &p.UserID, &p.Username, &p.ClientIP, &p.UserAgent, &p.Format, &p.EndpointCount, &p.PulledAt, &p.UniqueIPs24h); err != nil {
+			return nil, err
+		}
+		pulls = append(pulls, p)
+	}
+	return pulls, rows.Err()
+}
+
+func (s *Store) dashboardRelays() ([]model.DashboardRelay, error) {
+	rows, err := s.DB.Query(`SELECT r.id, r.name, r.mode, r.enabled,
+			entry.node_id, COALESCE(json_extract(en.config, '$.name'), ''),
+			entry.name, entry.protocol,
+			CASE WHEN json_extract(en.config, '$.enabled') AND entry.enabled THEN 1 ELSE 0 END,
+			r.exit_type,
+			COALESCE(dest.node_id, 0),
+			CASE WHEN r.exit_type = 'external' THEN COALESCE(ext.host, '') ELSE COALESCE(json_extract(dn.config, '$.name'), '') END,
+			CASE WHEN r.exit_type = 'external' THEN COALESCE(ext.name, '') ELSE COALESCE(dest.name, '') END,
+			CASE WHEN r.exit_type = 'external' THEN COALESCE(ext.protocol, '') ELSE COALESCE(dest.protocol, '') END,
+			CASE WHEN r.exit_type = 'external' THEN ext.id IS NOT NULL ELSE dest.id IS NOT NULL END,
+			CASE
+				WHEN r.exit_type = 'external' THEN CASE WHEN ext.enabled THEN 1 ELSE 0 END
+				ELSE CASE WHEN dest.enabled AND json_extract(dn.config, '$.enabled') THEN 1 ELSE 0 END
+			END
+		FROM relays r
+		JOIN inbounds entry ON entry.id = r.entry_inbound_id
+		JOIN nodes en ON en.id = entry.node_id
+		LEFT JOIN inbounds dest ON r.exit_type = 'inbound' AND dest.id = r.exit_inbound_id
+		LEFT JOIN nodes dn ON dn.id = dest.node_id
+		LEFT JOIN external_nodes ext ON r.exit_type = 'external' AND ext.id = r.exit_external_id
+		ORDER BY r.sort_order, r.id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]model.DashboardRelay, 0)
+	for rows.Next() {
+		var item model.DashboardRelay
+		if err := rows.Scan(
+			&item.ID, &item.Name, &item.Mode, &item.Enabled,
+			&item.EntryNodeID, &item.EntryHost, &item.EntryInbound, &item.EntryProto, &item.EntryEnabled,
+			&item.ExitType, &item.ExitNodeID, &item.ExitHost, &item.ExitName, &item.ExitProto,
+			&item.ExitExists, &item.ExitEnabled,
+		); err != nil {
+			return nil, err
+		}
+		out = append(out, item)
+	}
+	return out, rows.Err()
 }

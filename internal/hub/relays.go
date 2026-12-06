@@ -1,7 +1,10 @@
 package hub
 
 import (
+	"crypto/hmac"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,6 +14,7 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/google/uuid"
 	"github.com/nodahub/nodahub/internal/db"
 	"github.com/nodahub/nodahub/internal/kernel"
 	"github.com/nodahub/nodahub/internal/kernel/spec"
@@ -39,6 +43,10 @@ func (s *Server) validateRelay(r model.Relay) (model.Inbound, error) {
 	entry, err := s.store.GetInbound(r.EntryInboundID)
 	if err != nil {
 		return entry, relayReferenceError(err, "entry inbound")
+	}
+	if r.ID != 0 && !r.Enabled && r.Mode == "server_detour" && r.ExitInboundID == nil && r.ExitExternalID == nil && (r.ExitType == "inbound" || r.ExitType == "external") {
+		// An administrator can explicitly disable a detour after its exit was deleted.
+		return entry, nil
 	}
 	var protocol, transport string
 	switch r.ExitType {
@@ -77,13 +85,6 @@ func (s *Server) validateRelay(r model.Relay) (model.Inbound, error) {
 		if !spec.SupportsRelay(entry.KernelType, protocol, transport) {
 			return entry, incompatibleExit(entry.KernelType, protocol, transport)
 		}
-		conflict, err := s.store.DetourConflict(entry.ID, r.ID)
-		if err != nil {
-			return entry, err
-		}
-		if conflict {
-			return entry, fmt.Errorf("%w: entry already has an enabled server detour", errInvalidRelay)
-		}
 	}
 	return entry, nil
 }
@@ -97,6 +98,44 @@ func (s *Server) syncEntries(entries []model.Inbound) {
 			go s.backgroundSync(in.NodeID, in.KernelType)
 		}
 	}
+}
+
+func (s *Server) relaySyncEntries(r model.Relay) ([]model.Inbound, error) {
+	if !r.Enabled {
+		return nil, nil
+	}
+	var entries []model.Inbound
+	if r.Mode == "server_detour" {
+		entry, err := s.store.GetInbound(r.EntryInboundID)
+		if err != nil {
+			return nil, err
+		}
+		entries = append(entries, entry)
+	}
+	if r.ExitInboundID == nil {
+		return entries, nil
+	}
+	exit, err := s.store.GetInbound(*r.ExitInboundID)
+	if err != nil {
+		return nil, err
+	}
+	if r.Mode == "server_detour" {
+		entries = append(entries, exit)
+	}
+	// A trusted entry grants source access to this destination node, including
+	// a second managed kernel even if the relay references only one inbound.
+	node, err := s.store.GetNode(exit.NodeID)
+	if err != nil {
+		return nil, err
+	}
+	if node.Routing != nil && (node.Routing.BlockCNInbound || node.Routing.RelayWhitelistOnly) {
+		filtered, err := s.store.ListInboundsByNode(exit.NodeID)
+		if err != nil {
+			return nil, err
+		}
+		entries = append(entries, filtered...)
+	}
+	return entries, nil
 }
 
 func (s *Server) relays(w http.ResponseWriter, req *http.Request) {
@@ -119,13 +158,10 @@ func (s *Server) relays(w http.ResponseWriter, req *http.Request) {
 			result(w, nil, err)
 			return
 		}
-		if r.Mode == "server_detour" {
-			old, err := s.store.GetInbound(r.EntryInboundID)
-			if err != nil {
-				result(w, nil, err)
-				return
-			}
-			entries = append(entries, old)
+		entries, err = s.relaySyncEntries(r)
+		if err != nil {
+			result(w, nil, err)
+			return
 		}
 	}
 	if req.Method == http.MethodDelete {
@@ -141,7 +177,7 @@ func (s *Server) relays(w http.ResponseWriter, req *http.Request) {
 	}
 	r.ID = id
 	r.Name = strings.TrimSpace(r.Name)
-	entry, err := s.validateRelay(r)
+	_, err := s.validateRelay(r)
 	if errors.Is(err, errInvalidRelay) {
 		fail(w, 400, err.Error())
 		return
@@ -150,15 +186,22 @@ func (s *Server) relays(w http.ResponseWriter, req *http.Request) {
 		result(w, nil, err)
 		return
 	}
-	if r.Mode == "server_detour" {
-		entries = append(entries, entry)
+	updated, err := s.relaySyncEntries(r)
+	if err != nil {
+		result(w, nil, err)
+		return
 	}
+	entries = append(entries, updated...)
 	status := http.StatusOK
 	if req.Method == http.MethodPost {
 		status = http.StatusCreated
 		r, err = s.store.CreateRelay(r)
 	} else if err = s.store.UpdateRelay(r); err == nil {
 		r, err = s.store.GetRelay(id)
+	}
+	if errors.Is(err, db.ErrDetourGraph) {
+		fail(w, http.StatusBadRequest, err.Error())
+		return
 	}
 	if err != nil {
 		result(w, nil, err)
@@ -168,8 +211,7 @@ func (s *Server) relays(w http.ResponseWriter, req *http.Request) {
 	reply(w, status, r)
 }
 
-// Resolve only live exits. A target may be disabled or cascade-deleted between
-// reading the relay list and exporting its credentials.
+// Invalid legacy configurations and unavailable exits have no dialable target.
 func (s *Server) relayTarget(r model.Relay) (sub.Endpoint, bool, error) {
 	switch r.ExitType {
 	case "inbound":
@@ -182,7 +224,16 @@ func (s *Server) relayTarget(r model.Relay) (sub.Endpoint, bool, error) {
 			if err != nil || !nodeAvailable(n, time.Now()) {
 				return sub.Endpoint{}, false, err
 			}
-			return s.shareEndpoint(n, in)
+			a, ok := kernel.Default.Get(in.KernelType)
+			if !ok {
+				return sub.Endpoint{}, false, nil
+			}
+			ctx := kernel.ExportContext{Node: n, Inbounds: []model.Inbound{in}, Users: map[int64][]model.User{in.ID: {s.relayUser(r)}}}
+			eps, err := a.ExportEndpoints(ctx)
+			if err != nil || len(eps) == 0 {
+				return sub.Endpoint{}, false, nil
+			}
+			return sub.Endpoint{ProxyEndpoint: eps[0], Node: n, KernelType: in.KernelType, Source: "managed"}, true, nil
 		}
 	case "external":
 		if r.ExitExternalID != nil {
@@ -191,7 +242,7 @@ func (s *Server) relayTarget(r model.Relay) (sub.Endpoint, bool, error) {
 				return sub.Endpoint{}, false, err
 			}
 			ep, err := sub.ExternalNodeToEndpoint(n)
-			return ep, err == nil, err
+			return ep, err == nil, nil
 		}
 	}
 	return sub.Endpoint{}, false, nil
@@ -199,6 +250,19 @@ func (s *Server) relayTarget(r model.Relay) (sub.Endpoint, bool, error) {
 
 func nodeAvailable(n model.Node, now time.Time) bool {
 	return n.Enabled && (n.ExpireAt == nil || n.ExpireAt.After(now)) && (n.TrafficLimit == 0 || n.TrafficUsed < n.TrafficLimit)
+}
+
+// Both ends derive the same private credential. Moving a relay to a different
+// exit gives it a different identity, even when IDs are reused after restore.
+func (s *Server) relayUser(r model.Relay) model.User {
+	mac := hmac.New(sha256.New, []byte(s.cfg.JWTSecret))
+	fmt.Fprintf(mac, "nodahub/relay/v1/%d/%d/%d", r.ID, *r.ExitInboundID, r.CreatedAt.UnixNano())
+	sum := mac.Sum(nil)
+	var id uuid.UUID
+	copy(id[:], sum)
+	id[6] = id[6]&0x0f | 0x40
+	id[8] = id[8]&0x3f | 0x80
+	return model.User{Username: "@nodahub-relay:" + id.String(), UUID: id.String(), Password: base64.RawURLEncoding.EncodeToString(sum[16:])}
 }
 
 func (s *Server) relayOutbounds(id int64, kind string) ([]spec.RelayOutbound, error) {
@@ -209,15 +273,10 @@ func (s *Server) relayOutbounds(id int64, kind string) ([]spec.RelayOutbound, er
 	var out []spec.RelayOutbound
 	for _, r := range rows {
 		ep, available, err := s.relayTarget(r)
-		if errors.Is(err, sql.ErrNoRows) {
-			continue
-		}
-		if err != nil {
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return nil, err
 		}
-		if available && spec.SupportsRelay(kind, ep.Protocol, ep.Config.Transport) {
-			out = append(out, spec.RelayOutbound{RelayID: r.ID, EntryInboundID: r.EntryInboundID, Target: ep.ProxyEndpoint, Insecure: ep.Insecure})
-		}
+		out = append(out, spec.RelayOutbound{RelayID: r.ID, EntryInboundID: r.EntryInboundID, Reject: !available, Target: ep.ProxyEndpoint, Insecure: ep.Insecure})
 	}
 	return out, nil
 }

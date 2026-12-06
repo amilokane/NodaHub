@@ -2,6 +2,7 @@ package hub
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"github.com/google/uuid"
@@ -11,22 +12,99 @@ import (
 	"net/http"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
 type peer struct {
-	c       *websocket.Conn
-	write   sync.Mutex
-	done    chan struct{}
-	pending map[string]chan p.Envelope
-	metrics p.HeartbeatPayload
-	hello   bool
+	token             string // immutable authenticated identity
+	c                 *websocket.Conn
+	write             sync.Mutex
+	done              chan struct{}
+	pending           map[string]chan p.Envelope
+	stopRequestID     string          // guarded by WSManager.mu
+	requestedInstalls map[string]bool // installs this session may have started
+	metrics           p.HeartbeatPayload
+	hello             bool
+	stopOnly          atomic.Bool                    // transitions under write to keep shutdown the final command
+	reported          map[string]p.KernelRuntimeInfo // guarded by WSManager.mu
+	configs           map[string]kernelSyncState     // desired state for this session, guarded by WSManager.mu
+	checkingConfigs   bool
+	nextDiscovery     time.Time
+	supportsStop      bool
+	supportsTuning    bool // guarded by WSManager.mu
+	supportsTrace     bool // guarded by WSManager.mu
+	stopping          bool
 }
+
+const (
+	rateBucketSec  = 5
+	maxRateSamples = 60
+)
+
 type WSManager struct {
 	mu           sync.Mutex
 	peers        map[int64]*peer
+	retired      map[string]*peer // stop-only sessions, never addressable by node ID
 	latency      map[int64]model.NodeLatency
+	routes       map[int64]model.NodeRoute
+	rates        []model.RateSample
 	onDisconnect func(int64) // called with mu held
+}
+
+func (m *WSManager) recordRatesLocked(nowUnix int64) {
+	if nowUnix <= 0 {
+		return
+	}
+	bucket := (nowUnix / rateBucketSec) * rateBucketSec
+	var up, down int64
+	var conn int
+	var unavailable bool
+	for _, q := range m.peers {
+		if q == nil || q.stopOnly.Load() || q.stopping {
+			continue
+		}
+		up += q.metrics.UpRate
+		down += q.metrics.DownRate
+		conn += q.metrics.ActiveConnections
+		unavailable = unavailable || q.metrics.ConnectionsUnavailable
+	}
+	minTs := bucket - (maxRateSamples-1)*rateBucketSec
+	keep := 0
+	for keep < len(m.rates) && m.rates[keep].Ts < minTs {
+		keep++
+	}
+	if keep > 0 {
+		m.rates = slices.Delete(m.rates, 0, keep)
+	}
+	sample := model.RateSample{Ts: bucket, UpRate: up, DownRate: down, ActiveConnections: conn, ConnectionsUnavailable: unavailable}
+	if n := len(m.rates); n > 0 && m.rates[n-1].Ts == bucket {
+		m.rates[n-1] = sample
+		return
+	}
+	if len(m.rates) > 0 && m.rates[len(m.rates)-1].Ts > bucket {
+		return
+	}
+	if len(m.rates) >= maxRateSamples {
+		m.rates = slices.Delete(m.rates, 0, len(m.rates)-maxRateSamples+1)
+	}
+	m.rates = append(m.rates, sample)
+}
+
+func (m *WSManager) RecordRates(nowUnix int64) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.recordRatesLocked(nowUnix)
+}
+
+func (m *WSManager) rateSnapshot(nowUnix int64) []model.RateSample {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.recordRatesLocked(nowUnix)
+	if len(m.rates) == 0 {
+		return []model.RateSample{}
+	}
+	return slices.Clone(m.rates)
 }
 
 func (m *WSManager) online(id int64) bool {
@@ -57,9 +135,17 @@ func (m *WSManager) drop(id int64, q *peer) {
 		q.c.Close()
 	}
 }
+func (m *WSManager) dropRetired(q *peer) {
+	if q != nil && m.retired[q.token] == q {
+		delete(m.retired, q.token)
+		close(q.done)
+		q.c.Close()
+	}
+}
 func (m *WSManager) disconnect(id int64, q *peer) {
 	if q != nil && m.peers[id] == q {
 		m.drop(id, q)
+		m.recordRatesLocked(time.Now().Unix())
 		if m.onDisconnect != nil {
 			m.onDisconnect(id)
 		}
@@ -77,6 +163,9 @@ func (m *WSManager) Close() {
 	for id, q := range m.peers {
 		m.drop(id, q)
 	}
+	for _, q := range m.retired {
+		m.dropRetired(q)
+	}
 }
 func (m *WSManager) SendCommand(ctx context.Context, id int64, t string, v any) (p.Envelope, error) {
 	return m.sendToPeer(ctx, m.currentPeer(id), t, v)
@@ -85,6 +174,10 @@ func (m *WSManager) SendCommand(ctx context.Context, id int64, t string, v any) 
 // Bind a command to the session for which its configuration was prepared.
 // A reconnect after restore may belong to another node with the same ID.
 func (m *WSManager) sendToPeer(ctx context.Context, q *peer, t string, v any) (p.Envelope, error) {
+	return m.request(ctx, q, t, v, false)
+}
+
+func (m *WSManager) request(ctx context.Context, q *peer, t string, v any, stopping bool) (p.Envelope, error) {
 	if q == nil {
 		return p.Envelope{}, errors.New("offline")
 	}
@@ -95,10 +188,23 @@ func (m *WSManager) sendToPeer(ctx context.Context, q *peer, t string, v any) (p
 	}
 	ch := make(chan p.Envelope, 1)
 	m.mu.Lock()
+	if stopping {
+		q.stopRequestID = rid
+	}
+	if install, ok := v.(p.InstallKernelPayload); t == p.InstallKernel && ok {
+		if q.requestedInstalls == nil {
+			q.requestedInstalls = make(map[string]bool)
+		}
+		q.requestedInstalls[install.KernelType] = true
+	}
 	q.pending[rid] = ch
 	m.mu.Unlock()
 	defer func() { m.mu.Lock(); delete(q.pending, rid); m.mu.Unlock() }()
 	q.write.Lock()
+	if q.stopOnly.Load() != stopping {
+		q.write.Unlock()
+		return p.Envelope{}, errors.New("node is stopping")
+	}
 	deadline := time.Now().Add(5 * time.Second)
 	if d, ok := ctx.Deadline(); ok && d.Before(deadline) {
 		deadline = d
@@ -121,9 +227,15 @@ func (m *WSManager) sendToPeer(ctx context.Context, q *peer, t string, v any) (p
 func (m *WSManager) merge(n *model.Node) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	route, hasRoute := m.getRoute(n.ID)
+	n.Route = nil
+	if hasRoute {
+		n.Route = &route
+	}
 	n.Latency = nil
 	if latest, ok := m.latency[n.ID]; ok {
 		latest.Points = slices.Clone(latest.Points)
+		mergeRouteLabels(latest.Points, route)
 		n.Latency = &latest
 	}
 	if q := m.peers[n.ID]; q != nil {
@@ -135,14 +247,24 @@ func (m *WSManager) merge(n *model.Node) {
 		n.DiskUsed = h.DiskUsed
 		n.DiskTotal = h.DiskTotal
 		n.ActiveConnections = h.ActiveConnections
+		n.ConnectionsUnavailable = h.ConnectionsUnavailable
 		n.UpRate = h.UpRate
 		n.DownRate = h.DownRate
 		n.UptimeSec = h.UptimeSec
 	}
 }
 func (s *Server) gateway(w http.ResponseWriter, r *http.Request) {
-	n, e := s.store.GetByToken(bearer(r))
-	if e != nil || !n.Enabled {
+	// Authenticate, upgrade and register in the same restore generation. This
+	// also covers peers that finish the handshake just before a restore.
+	token := bearer(r)
+	s.gate.Lock()
+	n, e := s.store.GetByToken(token)
+	retired := false
+	if errors.Is(e, sql.ErrNoRows) && token != "" {
+		retired, e = s.store.IsPendingStopToken(token)
+	}
+	if e != nil || (!retired && !canConnect(n)) {
+		s.gate.Unlock()
 		fail(w, 401, "invalid node credentials")
 		return
 	}
@@ -151,28 +273,48 @@ func (s *Server) gateway(w http.ResponseWriter, r *http.Request) {
 	}}
 	c, e := up.Upgrade(w, r, nil)
 	if e != nil {
-		return
-	}
-	q := &peer{c: c, done: make(chan struct{}), pending: map[string]chan p.Envelope{}}
-	s.gate.Lock()
-	current, e := s.store.GetNode(n.ID)
-	if e != nil || !current.Enabled || current.Token != n.Token {
 		s.gate.Unlock()
-		c.Close()
 		return
 	}
+	q := &peer{token: token, c: c, done: make(chan struct{}), pending: map[string]chan p.Envelope{}}
+	q.stopOnly.Store(retired || !n.Enabled)
+	q.metrics.ConnectionsUnavailable = true // waiting for the first heartbeat
 	m := s.WS
 	m.mu.Lock()
-	m.drop(n.ID, m.peers[n.ID])
-	m.peers[n.ID] = q
+	if retired {
+		m.dropRetired(m.retired[token])
+		m.retired[token] = q
+	} else {
+		m.drop(n.ID, m.peers[n.ID])
+		m.peers[n.ID] = q
+	}
 	m.mu.Unlock()
 	s.gate.Unlock()
 	defer func() {
 		m.mu.Lock()
 		defer m.mu.Unlock()
 		m.disconnect(n.ID, q)
+		m.dropRetired(q)
 	}()
 	c.SetReadLimit(1 << 20)
+	// WS control frames keep the connection alive independently of the
+	// configurable metrics interval, including with older Agents.
+	c.SetPongHandler(func(string) error { return c.SetReadDeadline(time.Now().Add(45 * time.Second)) })
+	go func() {
+		tick := time.NewTicker(15 * time.Second)
+		defer tick.Stop()
+		for {
+			select {
+			case <-q.done:
+				return
+			case <-tick.C:
+				if c.WriteControl(websocket.PingMessage, nil, time.Now().Add(5*time.Second)) != nil {
+					c.Close()
+					return
+				}
+			}
+		}
+	}()
 	for {
 		var env p.Envelope
 		if e = c.SetReadDeadline(time.Now().Add(45 * time.Second)); e != nil {
@@ -190,7 +332,7 @@ func (s *Server) receive(id int64, q *peer, env p.Envelope) bool {
 	// A restore can reuse a node ID with different credentials. Finish each
 	// write from an authenticated peer before replacing those rows.
 	switch env.Type {
-	case p.Hello, p.Heartbeat, p.TrafficReport:
+	case p.Hello, p.Heartbeat, p.TrafficReport, p.TrafficBatch:
 		s.gate.Lock()
 		defer s.gate.Unlock()
 	}
@@ -199,6 +341,7 @@ func (s *Server) receive(id int64, q *peer, env p.Envelope) bool {
 	var os, arch, version string
 	var metrics *p.HeartbeatPayload
 	var firstHello bool
+	var supportsStop, supportsTuning, supportsTrace bool
 	switch env.Type {
 	case p.Hello:
 		var h p.HelloPayload
@@ -206,6 +349,9 @@ func (s *Server) receive(id int64, q *peer, env p.Envelope) bool {
 			return false
 		}
 		os, arch, version, kernels = h.OS, h.Arch, h.AgentVersion, h.Kernels
+		supportsStop = h.SupportsStop
+		supportsTuning = h.SupportsTuning
+		supportsTrace = h.SupportsTrace
 	case p.Heartbeat:
 		var h p.HeartbeatPayload
 		if json.Unmarshal(env.Payload, &h) != nil {
@@ -215,23 +361,42 @@ func (s *Server) receive(id int64, q *peer, env p.Envelope) bool {
 		kernels = h.Kernels
 	}
 	m.mu.Lock()
-	if m.peers[id] != q {
+	retired := m.retired[q.token] == q
+	if !retired && m.peers[id] != q {
 		m.mu.Unlock()
 		return false
+	}
+	stopAck := (env.Type == p.CommandAck || env.Type == p.ConfigAck) && env.RequestID != "" && env.RequestID == q.stopRequestID
+	if retired && env.Type != p.Hello && !stopAck {
+		m.mu.Unlock()
+		return true
 	}
 	switch env.Type {
 	case p.Heartbeat:
 		q.metrics = *metrics
+		if kernels != nil {
+			q.reported = kernels
+		}
+		// Older Agents do not flag partial counts when Xray is running.
+		q.metrics.ConnectionsUnavailable = metrics.ConnectionsUnavailable || q.reported["xray"].Running
+		m.recordRatesLocked(time.Now().Unix())
 	case p.Hello:
 		firstHello = !q.hello
 		q.hello = true
-		if firstHello {
+		q.reported = kernels
+		q.supportsStop = supportsStop
+		q.supportsTuning = supportsTuning
+		q.supportsTrace = supportsTrace
+		if firstHello && !retired {
 			s.hostHelloLocked(id)
 		}
+	case p.TrafficBatch:
+		m.mu.Unlock()
+		return s.bookBatch(id, q, env)
 	case p.TrafficReport:
 		m.mu.Unlock()
 		return s.traffic(id, env.Payload)
-	case p.CommandAck, p.ConfigAck, p.LogsAck, p.ProbeLatencyAck, p.Pong:
+	case p.CommandAck, p.ConfigAck, p.LogsAck, p.ProbeLatencyAck, p.TraceRouteAck, p.HostTuningAck, p.Pong:
 		if ch := q.pending[env.RequestID]; ch != nil {
 			select {
 			case ch <- env:
@@ -245,6 +410,10 @@ func (s *Server) receive(id int64, q *peer, env p.Envelope) bool {
 		return true
 	}
 	m.mu.Unlock()
+	if retired {
+		s.beginNodeStop(model.Node{}, q)
+		return true
+	}
 	if s.store.UpdateLastSeenAndMeta(id, os, arch, version) != nil {
 		return false
 	}
@@ -254,10 +423,28 @@ func (s *Server) receive(id int64, q *peer, env p.Envelope) bool {
 		}
 	}
 	if env.Type == p.Hello {
-		go s.reconcile(id, kernels)
+		n, err := s.store.GetNode(id)
+		if err != nil {
+			return false
+		}
+		if !n.Enabled {
+			if n.PendingAction == "" {
+				n.PendingAction = "disable"
+				if s.store.UpdateNode(n) != nil {
+					return false
+				}
+			}
+			s.beginNodeStop(n, q)
+			return true
+		}
 	}
+	s.scheduleConfigCheck(id, q)
 	if firstHello {
 		go s.probeInBackground(id)
+		go s.routeInBackground(id)
+		if supportsTuning {
+			go s.reconcileTuning(id, q)
+		}
 	}
 	return true
 }

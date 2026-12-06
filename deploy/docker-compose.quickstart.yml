@@ -1,0 +1,37 @@
+name: nodahub-${NODAHUB_INSTALL_ID:?Set NODAHUB_INSTALL_ID in .env}
+
+services:
+  hub:
+    image: nodahub-hub:${NODAHUB_INSTALL_ID:?Set NODAHUB_INSTALL_ID in .env}
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.hub
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8080:8080"
+    environment:
+      NODAHUB_ADMIN_PASS: ${NODAHUB_ADMIN_PASS:?Set NODAHUB_ADMIN_PASS in .env}
+      NODAHUB_TRUST_PROXY: "true"
+    volumes:
+      - hub-data:/data
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on:
+      - hub
+    environment:
+      NODAHUB_DOMAIN: ${NODAHUB_DOMAIN:?Set NODAHUB_DOMAIN in .env}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ${NODAHUB_INSTALL_DIR:?Set NODAHUB_INSTALL_DIR in .env}/deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+
+volumes:
+  hub-data:
+  caddy-data:
+  caddy-config:

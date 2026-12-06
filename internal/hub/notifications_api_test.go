@@ -40,7 +40,7 @@ func TestTelegramSettingsAndTestAPI(t *testing.T) {
 	var settings model.SystemSettings
 	f.request("PUT", "/api/settings", `{"default_theme":"dark","telegram":`+draft+`}`, 200, &settings)
 	f.request("PUT", "/api/settings", `{"telegram":{"enabled":true,"events":{"quota_alert":false}}}`, 200, nil)
-	f.request("PUT", "/api/settings", `{"github_proxy":"proxy"}`, 200, &settings)
+	f.request("PUT", "/api/settings", `{"github_proxy":"https://proxy.example"}`, 200, &settings)
 	cfg := settings.Telegram
 	if settings.DefaultTheme != "dark" || !cfg.Enabled || cfg.BotToken != token || cfg.ChatID != "42" || cfg.APIBase != mock.URL ||
 		cfg.CooldownMinutes != 30 || cfg.LatencyThresholdMs != 300 || cfg.LossThresholdPct != 30 || cfg.QuotaThresholdPct != 80 ||

@@ -13,14 +13,13 @@ import (
 	"os/exec"
 	"slices"
 	"strconv"
-	"strings"
 	"sync"
 	"time"
 )
 
 type object = map[string]any
 
-func inject(kind string, raw []byte) ([]byte, error) {
+func inject(kind string, raw []byte, version string, ids map[string]map[string]int64) ([]byte, error) {
 	if kind != "singbox" && kind != "xray" {
 		return raw, nil
 	}
@@ -34,11 +33,15 @@ func inject(kind string, raw []byte) ([]byte, error) {
 	}
 	defer l.Close()
 	addr := l.Addr().String()
+	tags, users := labelUsers(cfg, kind, ids)
 	if kind == "singbox" {
 		exp, _ := cfg["experimental"].(object)
 		if exp == nil {
 			exp = object{}
 			cfg["experimental"] = exp
+		}
+		if err := injectSingStats(cfg, exp, version, tags, users); err != nil {
+			return nil, err
 		}
 		exp["clash_api"] = object{"external_controller": addr, "secret": crypto.RandomHex(16)}
 	} else {
@@ -59,7 +62,16 @@ func inject(kind string, raw []byte) ([]byte, error) {
 }
 
 type count struct{ Upload, Download int64 }
-type key struct{ tag, user string }
+
+// Separate samples even within an hour. A manual reset can split that hour.
+type sampleKey struct {
+	key
+	collectedAt int64
+}
+type key struct {
+	tag, user string
+	userID    int64
+}
 type connStat struct {
 	ID string
 	count
@@ -70,10 +82,12 @@ type snapshot struct {
 	UploadTotal, DownloadTotal int64
 }
 type TrafficCollector struct {
+	statsEnabled bool
 	seeded       bool
 	mu           sync.Mutex
-	pending      map[key]count
+	pending      map[sampleKey]count
 	prev         map[string]connStat
+	nativeUsers  map[string]key
 	total, rate  count
 	last         time.Time
 	addr, secret string
@@ -85,13 +99,14 @@ func delta(n, o int64) int64 {
 	}
 	return n - o
 }
-func (c *TrafficCollector) add(k key, u, d int64) {
+func (c *TrafficCollector) addAt(collectedAt int64, identity key, u, d int64) {
 	if u+d == 0 {
 		return
 	}
 	if c.pending == nil {
-		c.pending = map[key]count{}
+		c.pending = map[sampleKey]count{}
 	}
+	k := sampleKey{identity, collectedAt}
 	v := c.pending[k]
 	c.pending[k] = count{v.Upload + u, v.Download + d}
 }
@@ -103,15 +118,40 @@ func (c *TrafficCollector) rates(u, d int64) {
 	}
 	c.last = now
 }
-func identity(v connStat) string {
-	if v.Metadata.InboundUser != "" {
-		return v.Metadata.InboundUser
+func identity(v connStat) key {
+	meta := v.Metadata
+	label := meta.InboundUser
+	if label == "" {
+		label = meta.User
 	}
-	return v.Metadata.User
+	k := statsKey(label)
+	if k.tag == "" {
+		k.tag = meta.InboundTag
+	}
+	if k.tag == "" {
+		k.tag = meta.InboundName
+	}
+	if k.tag == "" {
+		k.tag = meta.Inbound
+	}
+	return k
 }
 func (c *TrafficCollector) sample(s snapshot) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if c.statsEnabled {
+		c.prev = make(map[string]connStat, len(s.Connections))
+		for _, v := range s.Connections {
+			c.prev[v.ID] = v
+		}
+		// Clash provides node rates for both API generations.
+		if c.seeded {
+			c.rates(delta(s.UploadTotal, c.total.Upload), delta(s.DownloadTotal, c.total.Download))
+		}
+		c.total = count{s.UploadTotal, s.DownloadTotal}
+		c.seeded = true
+		return
+	}
 	if !c.seeded {
 		c.prev = map[string]connStat{}
 		for _, v := range s.Connections {
@@ -123,24 +163,18 @@ func (c *TrafficCollector) sample(s snapshot) {
 		return
 	}
 	next := map[string]connStat{}
+	collectedAt := time.Now().UnixNano()
 	var up, down int64
 	for _, v := range s.Connections {
 		old := c.prev[v.ID]
 		u, d := delta(v.Upload, old.Upload), delta(v.Download, old.Download)
-		tag := v.Metadata.InboundTag
-		if tag == "" {
-			tag = v.Metadata.InboundName
-		}
-		if tag == "" {
-			tag = v.Metadata.Inbound
-		}
-		c.add(key{tag, identity(v)}, u, d)
+		c.addAt(collectedAt, identity(v), u, d)
 		up += u
 		down += d
 		next[v.ID] = v
 	}
 	u, d := delta(s.UploadTotal, c.total.Upload), delta(s.DownloadTotal, c.total.Download)
-	c.add(key{}, max(0, u-up), max(0, d-down))
+	c.addAt(collectedAt, key{}, max(0, u-up), max(0, d-down))
 	c.rates(max(up, u), max(down, d))
 	c.total = count{s.UploadTotal, s.DownloadTotal}
 	c.prev = next
@@ -173,12 +207,25 @@ func (c *TrafficCollector) KickUser(ctx context.Context, v p.KickUserPayload) er
 	c.mu.Lock()
 	var ids []string
 	for id, st := range c.prev {
-		if v.All || slices.Contains(v.Identifiers, identity(st)) || v.UserID != "" && v.UserID == identity(st) {
+		k := identity(st)
+		if k.userID == 0 && k.user == "" {
+			k = c.nativeUsers[id]
+		}
+		var match bool
+		if k.userID > 0 {
+			match = v.UserID == k.userID || slices.Contains(v.UserIDs, k.userID)
+		} else if k.user != "" {
+			match = k.user == v.Username || slices.Contains(v.Identifiers, k.user)
+		}
+		if v.All || match {
 			ids = append(ids, id)
 		}
 	}
 	addr, sec := c.addr, c.secret
 	c.mu.Unlock()
+	if len(ids) == 0 && !v.All {
+		return errors.New("no matching sing-box connection")
+	}
 	for _, id := range ids {
 		req, e := http.NewRequestWithContext(ctx, "DELETE", "http://"+addr+"/connections/"+url.PathEscape(id), nil)
 		if e != nil {
@@ -197,131 +244,55 @@ func (c *TrafficCollector) KickUser(ctx context.Context, v p.KickUserPayload) er
 	}
 	return nil
 }
-func parseXray(raw []byte) (map[key]count, error) {
-	var data struct {
-		Stat []struct {
-			Name  string
-			Value json.Number
-		}
-	}
-	if e := json.Unmarshal(raw, &data); e != nil {
-		return nil, e
-	}
-	out := map[key]count{}
-	var users, total count
-	for _, stat := range data.Stat {
-		p := strings.Split(stat.Name, ">>>")
-		if len(p) != 4 || p[2] != "traffic" || p[0] != "user" && p[0] != "inbound" || p[0] == "inbound" && p[1] == "api-in" {
-			continue
-		}
-		n, e := stat.Value.Int64()
-		if e != nil || n < 0 {
-			return nil, errors.New("invalid xray counter")
-		}
-		v := count{}
-		if p[3] == "uplink" {
-			v.Upload = n
-		} else if p[3] == "downlink" {
-			v.Download = n
-		} else {
-			continue
-		}
-		if p[0] == "user" {
-			k := key{user: p[1]}
-			old := out[k]
-			out[k] = count{old.Upload + v.Upload, old.Download + v.Download}
-			users.Upload += v.Upload
-			users.Download += v.Download
-		} else {
-			total.Upload += v.Upload
-			total.Download += v.Download
-		}
-	}
-	out[key{}] = count{max(0, total.Upload-users.Upload), max(0, total.Download-users.Download)}
-	return out, nil
-}
 func (c *TrafficCollector) run(ctx context.Context, kind, bin string, raw []byte) {
-	var cfg struct {
-		Experimental struct {
-			Clash struct {
-				Addr   string `json:"external_controller"`
-				Secret string
-			} `json:"clash_api"`
-		}
-		Inbounds []struct {
-			Tag, Listen string
-			Port        int
-		}
-	}
+	var cfg statConfig
 	if json.Unmarshal(raw, &cfg) != nil {
 		return
 	}
 	addr, secret := cfg.Experimental.Clash.Addr, cfg.Experimental.Clash.Secret
 	if kind == "xray" {
-		for _, i := range cfg.Inbounds {
-			if i.Tag == "api-in" {
-				addr = net.JoinHostPort(i.Listen, strconv.Itoa(i.Port))
+		for _, in := range cfg.Inbounds {
+			if in.Tag == "api-in" {
+				addr = net.JoinHostPort(in.Listen, strconv.Itoa(in.Port))
 			}
 		}
 	}
-	host, _, e := net.SplitHostPort(addr)
-	if e != nil || !net.ParseIP(host).IsLoopback() {
+	if !loopback(addr) {
 		return
 	}
+	statsAddr, _, _ := cfg.endpoint()
 	c.mu.Lock()
 	c.seeded = false
 	c.prev = nil
+	c.nativeUsers = nil
 	c.total = count{}
 	c.last = time.Now()
 	c.addr, c.secret = addr, secret
+	c.statsEnabled = statsAddr != ""
 	c.mu.Unlock()
-	defer func() { c.mu.Lock(); c.prev = nil; c.rate = count{}; c.mu.Unlock() }()
+	defer func() { c.mu.Lock(); c.prev = nil; c.nativeUsers = nil; c.rate = count{}; c.mu.Unlock() }()
 	if kind == "singbox" && secret != "" {
+		done := make(chan struct{})
+		go func() { defer close(done); c.singStats(ctx, cfg) }()
 		c.clash(ctx, addr, secret)
+		<-done
 	} else if kind == "xray" {
-		t := time.NewTicker(10 * time.Second)
-		defer t.Stop()
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-t.C:
-				job, cancel := context.WithTimeout(ctx, 8*time.Second)
-				raw, e := exec.CommandContext(job, bin, "api", "statsquery", "--server="+addr, "-reset").Output()
-				cancel()
-				if e != nil {
-					continue
-				}
-				v, e := parseXray(raw)
-				if e != nil {
-					continue
-				}
-				c.mu.Lock()
-				var u, d int64
-				for k, x := range v {
-					c.add(k, x.Upload, x.Download)
-					u += x.Upload
-					d += x.Download
-				}
-				c.rates(u, d)
-				c.mu.Unlock()
+		c.pollStats(ctx, func(job context.Context) (map[key]count, error) {
+			raw, err := exec.CommandContext(job, bin, "api", "statsquery", "--server="+addr).Output()
+			if err != nil {
+				return nil, err
 			}
-		}
+			return parseXray(raw)
+		})
 	}
 }
-func (s *MultiKernelSupervisor) traffic(drain bool) (out []p.TrafficReportPayload, h p.HeartbeatPayload) {
+func (s *MultiKernelSupervisor) trafficMetrics() (h p.HeartbeatPayload) {
 	for _, k := range s.kernels {
 		c := &k.collector
 		c.mu.Lock()
 		h.ActiveConnections += len(c.prev)
 		h.UpRate += c.rate.Upload
 		h.DownRate += c.rate.Download
-		if drain {
-			for k, v := range c.pending {
-				out = append(out, p.TrafficReportPayload{UserIdentifier: k.user, InboundTag: k.tag, Upload: v.Upload, Download: v.Download})
-			}
-			clear(c.pending)
-		}
 		c.mu.Unlock()
 	}
 	return

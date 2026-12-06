@@ -3,7 +3,17 @@ import { Link } from "react-router-dom";
 import { type Node, bytes } from "../../api";
 import { TrafficBar } from "../../components/common";
 import { Badge } from "../../components/ui";
-import { formatRate } from "../dashboard/OverviewStats";
+import { HostRoleBadges } from "./HostRoleBadges";
+
+export function HostPendingAction({ node }: { node: Node }) {
+  const { t } = useTranslation();
+  if (!node.pending_action) return null;
+  return (
+    <Badge>
+      {t(node.pending_action === "delete" ? "pendingDelete" : "pendingDisable")}
+    </Badge>
+  );
+}
 
 export function HostIdentity({
   node,
@@ -25,6 +35,8 @@ export function HostIdentity({
       >
         <span>{node.name}</span>
       </Link>
+      <HostRoleBadges node={node} />
+      <HostPendingAction node={node} />
       {!!node.tags?.length && (
         <Badge className="hostTag" title={node.tags[0]}>
           {node.tags[0]}
@@ -115,35 +127,6 @@ function loadValues(node: Node) {
         ? node.disk_used / node.disk_total
         : null,
   };
-}
-
-export function HostRate({
-  node,
-  showLoad = true,
-}: { node: Node; showLoad?: boolean }) {
-  const { t, i18n } = useTranslation();
-  if (!node.online) return <small>{t("hostsUI.unknown")}</small>;
-  const { cpu, memory } = loadValues(node);
-  const fmt = new Intl.NumberFormat(i18n.language, {
-    style: "percent",
-    maximumFractionDigits: 1,
-  });
-  return (
-    <div className="hostCell tabular-nums">
-      <strong>{formatRate((node.up_rate ?? 0) + (node.down_rate ?? 0))}</strong>
-      <small>
-        {t("dashboard.connections", { count: node.active_connections ?? 0 })}
-      </small>
-      {showLoad && (
-        <small>
-          {t("hostsUI.load", {
-            cpu: cpu === null ? t("hostsUI.unknown") : fmt.format(cpu),
-            memory: memory === null ? t("hostsUI.unknown") : fmt.format(memory),
-          })}
-        </small>
-      )}
-    </div>
-  );
 }
 
 export function HostLoad({ node }: { node: Node }) {
@@ -244,10 +227,10 @@ export function HostBilling({ node }: { node: Node }) {
         })}
       </strong>
       <small>
-        {t("hostsUI.billingLine", {
-          count: node.inbound_count ?? 0,
-          day: node.reset_day,
-        })}
+        {t("hostViews.inbounds", { count: node.inbound_count ?? 0 })} ·{" "}
+        {node.reset_day
+          ? t("monthly", { day: node.reset_day })
+          : t("noMonthlyReset")}
       </small>
       <small className={tone}>{expiry}</small>
     </div>

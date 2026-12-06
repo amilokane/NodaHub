@@ -223,6 +223,60 @@
 .inboundShare input {
   font: 12px / 1.5 var(--font-mono);
 }
+.actionMenuTrigger {
+  color: var(--muted-foreground);
+}
+.btn.actionMenuTrigger[aria-expanded="true"] {
+  background: var(--muted);
+  color: var(--foreground);
+}
+.actionMenu {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  width: max-content;
+  min-width: min(160px, calc(100vw - 16px));
+  max-width: calc(100vw - 16px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 4px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--popover);
+  color: var(--popover-foreground);
+  box-shadow: var(--shadow-popover);
+}
+.actionMenuDivider {
+  margin: 4px 0;
+}
+.actionMenuItem {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 30px;
+  padding: 5px 9px;
+  border-radius: 6px;
+  text-align: start;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+}
+.actionMenuItem > span {
+  flex: none;
+}
+.actionMenuItem:not(:disabled):is(:hover, :focus-visible) {
+  background: var(--muted);
+  outline-offset: -2px;
+}
+.actionMenuItem.danger {
+  color: var(--destructive);
+}
+.actionMenuItem.danger:not(:disabled):is(:hover, :focus-visible) {
+  background: color-mix(in oklch, var(--destructive) 10%, var(--popover));
+}
+.actionMenuItem:disabled {
+  cursor: default;
+}
 @media (max-width: 760px) {
   .managementSearch {
     max-width: none;

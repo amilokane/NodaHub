@@ -1,0 +1,16 @@
+#!/bin/sh
+set -eu
+
+# The Docker context omits .git. Identify an untagged build by its actual inputs.
+revision=${VCS_REF:-}
+if [ -z "$revision" ]; then
+  digest=$(find cmd internal web go.mod go.sum -type f -exec sha256sum {} \; | LC_ALL=C sort | sha256sum | cut -c1-12)
+  revision=source-$digest
+fi
+stamp=${BUILD_TIME:-$(date -u '+%Y-%m-%dT%H:%M:%SZ')}
+pkg=github.com/nodahub/nodahub/internal/version
+ldflags="-X $pkg.Commit=$revision -X $pkg.BuildTime=$stamp"
+if [ -n "${VERSION:-}" ]; then
+  ldflags="-X $pkg.Version=$VERSION $ldflags"
+fi
+go build -trimpath -ldflags "$ldflags" -o /out/nodahub ./cmd/nodahub

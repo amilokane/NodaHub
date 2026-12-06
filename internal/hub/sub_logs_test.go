@@ -84,17 +84,17 @@ func TestSubscriptionPullAudit(t *testing.T) {
 	}
 	seed(u, 25*time.Hour)
 	seed(u, 31*24*time.Hour)
-	seed(other, time.Hour)
+	seed(other, 48*time.Hour)
 	var h db.SubPullHistory
 	f.request("GET", path+"/pull-logs", "", 200, &h)
-	if h.UserID != u.ID || h.Range != "24h" || h.TotalPulls != 3 || h.UniqueIPs != 2 || len(h.Logs) != 4 {
+	if h.UserID != u.ID || h.Range != "24h" || h.TotalPulls != 3 || h.UniqueIPs != 2 || len(h.Logs) != 3 {
 		t.Fatalf("24h audit: %+v", h)
 	}
 	for i, want := range []struct {
 		format string
 		count  int
 		ip     string
-	}{{"portal", 2, "203.0.113.3"}, {"uri", 2, "2001:db8::1"}, {"singbox", 1, "2001:db8::1"}, {"mihomo", 2, ""}} {
+	}{{"uri", 2, "2001:db8::1"}, {"singbox", 1, "2001:db8::1"}, {"mihomo", 2, ""}} {
 		log := h.Logs[i]
 		if log.Format != want.format || log.UserID != u.ID || log.EndpointCount != want.count ||
 			log.PulledAt <= 0 || (i > 0 && h.Logs[i-1].ID <= log.ID) {
@@ -108,17 +108,18 @@ func TestSubscriptionPullAudit(t *testing.T) {
 			t.Fatalf("entry %d has IP %q, want %q", i, log.ClientIP, want.ip)
 		}
 	}
-	if ua := h.Logs[2].UserAgent; len(ua) != 255 || !utf8.ValidString(ua) {
+	if ua := h.Logs[1].UserAgent; len(ua) != 255 || !utf8.ValidString(ua) {
 		t.Fatalf("invalid truncated agent %q (%d bytes)", ua, len(ua))
 	}
 	f.request("GET", path+"/pull-logs?range=7d&limit=1", "", 200, &h)
-	if h.Range != "7d" || h.TotalPulls != 4 || h.UniqueIPs != 3 || len(h.Logs) != 1 || h.Logs[0].Format != "portal" {
+	if h.Range != "7d" || h.TotalPulls != 4 || h.UniqueIPs != 3 || len(h.Logs) != 1 || h.Logs[0].Format != "uri" {
 		t.Fatalf("7d limited audit: %+v", h)
 	}
 	var users []model.User
 	f.request("GET", "/api/users", "", 200, &users)
 	if len(users) != 2 || users[0].PullCount24h != 3 || users[0].UniqueIPs24h != 2 ||
-		users[1].PullCount24h != 1 || users[1].UniqueIPs24h != 1 {
+		users[1].PullCount24h != 0 || users[1].UniqueIPs24h != 0 || users[0].LastPullAt == nil ||
+		users[1].LastPullAt == nil || *users[1].LastPullAt != now.Add(-48*time.Hour).Unix() {
 		t.Fatalf("list summaries: %+v", users)
 	}
 	var detail model.User
@@ -130,7 +131,7 @@ func TestSubscriptionPullAudit(t *testing.T) {
 		t.Fatal(err)
 	}
 	var remaining int
-	if err := f.store.DB.QueryRow("SELECT count(*) FROM sub_pull_logs WHERE user_id=?", u.ID).Scan(&remaining); err != nil || remaining != 5 {
+	if err := f.store.DB.QueryRow("SELECT count(*) FROM sub_pull_logs WHERE user_id=?", u.ID).Scan(&remaining); err != nil || remaining != 4 {
 		t.Fatal(remaining, err)
 	}
 }
@@ -142,6 +143,11 @@ func TestSubscriptionPullLogLimits(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.login("first-password", 200)
+	var users []model.User
+	f.request("GET", "/api/users", "", 200, &users)
+	if len(users) != 1 || users[0].LastPullAt != nil {
+		t.Fatal("unexpected last pull for new user", users)
+	}
 	path := fmt.Sprintf("/api/users/%d/pull-logs", u.ID)
 	var h db.SubPullHistory
 	f.request("GET", path, "", 200, &h)

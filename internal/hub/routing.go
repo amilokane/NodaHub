@@ -6,6 +6,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -14,22 +15,39 @@ import (
 	"github.com/nodahub/nodahub/internal/model"
 )
 
-func validDomainSuffix(name string) bool {
-	name = strings.TrimSuffix(name, ".")
-	if len(name) == 0 || len(name) > 253 || numericHost.MatchString(name) {
-		return false
+// Hosts are administrator-configured literals. DNS resolution during a sync
+// could stall configuration delivery or silently expand a trusted source.
+func publicRelayIP(host string) netip.Addr {
+	if strings.HasPrefix(host, "[") && strings.HasSuffix(host, "]") {
+		host = host[1 : len(host)-1]
 	}
-	for _, label := range strings.Split(name, ".") {
-		if !dnsLabel.MatchString(label) {
-			return false
+	ip, err := netip.ParseAddr(host)
+	ip = ip.Unmap()
+	if err != nil || ip.Zone() != "" || !ip.IsGlobalUnicast() || ip.IsPrivate() {
+		return netip.Addr{}
+	}
+	return ip
+}
+
+func (s *Server) allowedSourceCIDRs(n model.Node) ([]string, error) {
+	hosts, err := s.store.RelaySourceHosts(n.ID)
+	if err != nil {
+		return nil, err
+	}
+	allowed := []string{"127.0.0.0/8", "::1/128"}
+	allowed = append(allowed, n.Routing.AllowedSourceCIDRs...)
+	for _, host := range hosts {
+		if ip := publicRelayIP(host); ip.IsValid() {
+			allowed = append(allowed, netip.PrefixFrom(ip, ip.BitLen()).String())
 		}
 	}
-	return true
+	slices.Sort(allowed)
+	return slices.Compact(allowed), nil
 }
 
 func validProxyHost(host string) bool {
 	ip, err := netip.ParseAddr(host)
-	return err == nil && ip.Zone() == "" || validDomainSuffix(host)
+	return err == nil && ip.Zone() == "" || model.ValidDomainSuffix(host)
 }
 
 func validateWireGuard(u *model.NodeUnlockConfig) error {
@@ -67,6 +85,9 @@ func validateWireGuard(u *model.NodeUnlockConfig) error {
 }
 
 func validateRouting(r *model.NodeRouting) error {
+	if err := r.ValidateAllowedSources(); err != nil {
+		return err
+	}
 	if r == nil || r.Unlock == nil || !r.Unlock.Enabled {
 		return nil
 	}
@@ -96,7 +117,7 @@ func validateRouting(r *model.NodeRouting) error {
 			return errors.New("at most 200 custom domain suffixes are allowed")
 		}
 		for _, domain := range u.CustomDomains {
-			if !validDomainSuffix(domain) {
+			if !model.ValidDomainSuffix(domain) {
 				return errors.New("invalid custom domain suffix")
 			}
 		}

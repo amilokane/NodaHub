@@ -4,10 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/nodahub/nodahub/internal/acme"
 	"github.com/nodahub/nodahub/internal/agent"
 	"github.com/nodahub/nodahub/internal/config"
 	"github.com/nodahub/nodahub/internal/db"
 	"github.com/nodahub/nodahub/internal/hub"
+	"github.com/nodahub/nodahub/internal/tuning"
 	"github.com/nodahub/nodahub/internal/version"
 	"github.com/nodahub/nodahub/web"
 	"log"
@@ -28,12 +30,16 @@ func main() {
 }
 func run() error {
 	if len(os.Args) < 2 {
-		return errors.New("usage: nodahub hub|agent|version")
+		return errors.New("usage: nodahub hub|agent|version|tuning-helper")
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	args := os.Args[2:]
 	switch os.Args[1] {
+	case "acme-issue":
+		return acme.ServeIssue(os.Stdin, os.Stdout)
+	case "tuning-helper":
+		return tuning.Serve(ctx, args)
 	case "version":
 		fmt.Printf("%s commit=%s built=%s\n", version.Version, version.Commit, version.BuildTime)
 		return nil
@@ -68,7 +74,7 @@ func run() error {
 		h := hub.NewServer(cfg, s, files)
 		stopScheduler := h.StartScheduler(ctx)
 		defer stopScheduler()
-		srv := http.Server{Addr: net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.Port)), Handler: h, ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 30 * time.Second, IdleTimeout: 90 * time.Second}
+		srv := http.Server{Addr: net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.Port)), Handler: h, BaseContext: func(net.Listener) context.Context { return ctx }, ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 30 * time.Second, IdleTimeout: 90 * time.Second}
 		done := make(chan error, 1)
 		go func() { done <- srv.ListenAndServe() }()
 		select {

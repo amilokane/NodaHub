@@ -35,10 +35,15 @@ export function Credentials({
             );
             localStorage.setItem("token", token);
           } else {
-            await api("auth/password", "PUT", {
-              current_password: first,
-              new_password: second,
-            });
+            const { token } = await api<{ token: string }>(
+              "auth/password",
+              "PUT",
+              {
+                current_password: first,
+                new_password: second,
+              },
+            );
+            localStorage.setItem("token", token);
             toast.success(t("saved"));
             reset();
           }

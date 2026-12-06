@@ -6,6 +6,9 @@ export function routingDraft(routing: NodeRouting | null | undefined) {
   return {
     block_bt: routing?.block_bt ?? false,
     block_private: routing?.block_private ?? false,
+    block_cn_inbound: routing?.block_cn_inbound ?? false,
+    relay_whitelist_only: routing?.relay_whitelist_only ?? false,
+    allowed_source_cidrs: routing?.allowed_source_cidrs?.join("\n") ?? "",
     enabled: u?.enabled ?? false,
     type: u?.type || "socks5",
     mode: u?.mode || "rules",
@@ -125,9 +128,13 @@ export function routingPayload(draft: RoutingDraft): {
     type: draft.type,
     mode: draft.mode,
   };
+  const sources = splitList(draft.allowed_source_cidrs, /\n/);
   const routing: NodeRouting = {
     block_bt: draft.block_bt,
     block_private: draft.block_private,
+    block_cn_inbound: draft.block_cn_inbound,
+    relay_whitelist_only: draft.relay_whitelist_only,
+    allowed_source_cidrs: sources,
     unlock,
   };
   if (draft.type === "wireguard") {
@@ -177,5 +184,11 @@ export function routingPayload(draft: RoutingDraft): {
     else if (!unlock.custom_domains.length && !unlock.rule_presets.length)
       errors.custom_domains = "emptyRules";
   }
-  return { routing, errors: draft.enabled ? errors : {} };
+  const activeErrors: ValidationErrors = draft.enabled ? errors : {};
+  if (sources.length > 64) {
+    activeErrors.allowed_source_cidrs = "tooManySources";
+  } else if (!sources.every((entry) => validIP(entry) || validCIDR(entry))) {
+    activeErrors.allowed_source_cidrs = "invalidSource";
+  }
+  return { routing, errors: activeErrors };
 }

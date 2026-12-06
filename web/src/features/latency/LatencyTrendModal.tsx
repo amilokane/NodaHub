@@ -20,7 +20,7 @@ import {
 } from "../../api";
 import { ErrorState } from "../../components/common";
 import { Dialog, Skeleton } from "../../components/ui";
-import { ChartTip, axis, grid } from "../dashboard/ChartFrame";
+import { ChartTip, LegendDot, axis, grid } from "../dashboard/ChartFrame";
 import "../dashboard/charts.css";
 import { resultText } from "./latencyModel";
 import { targetDisplayName } from "./presets";
@@ -51,6 +51,90 @@ function historyRows(series: LatencyHistorySeries[]) {
 
 const color = (index: number) => `var(--chart-${1 + (index % 5)})`;
 const dashPatterns = [undefined, "6 3", "2 2", "8 3 2 3", "3 5", "9 4 4 4"];
+const ranges = [
+  ["24h", "latencyUI.range24h"],
+  ["3d", "latencyUI.range3d"],
+  ["7d", "latencyUI.range7d"],
+] as const;
+
+function summarizeTarget({ points }: LatencyHistorySeries) {
+  let successes = 0;
+  let totalLatency = 0;
+  let peak = 0;
+  let totalLoss = 0;
+  for (const point of points) {
+    totalLoss += point.loss_pct;
+    if (point.ok) {
+      successes++;
+      totalLatency += point.latency_ms;
+      peak = Math.max(peak, point.latency_ms);
+    }
+  }
+  return {
+    average: successes ? totalLatency / successes : null,
+    peak: successes ? peak : null,
+    loss: points.length ? totalLoss / points.length : null,
+  };
+}
+
+function TrendSummary({
+  series,
+  labels,
+}: {
+  series: LatencyHistorySeries[];
+  labels: string[];
+}) {
+  const { t, i18n } = useTranslation();
+  const summary = useMemo(() => series.map(summarizeTarget), [series]);
+  const number = new Intl.NumberFormat(i18n.language, {
+    maximumFractionDigits: 1,
+  });
+  const percent = new Intl.NumberFormat(i18n.language, {
+    style: "percent",
+    maximumFractionDigits: 1,
+  });
+  const formatLatency = (value: number | null) =>
+    value === null
+      ? t("hostsUI.unknown")
+      : t("latencyUI.ms", { value: number.format(value) });
+  return (
+    <div className="latencySummary">
+      <table>
+        <thead>
+          <tr>
+            <th scope="col">{t("latencyUI.target")}</th>
+            <th scope="col">{t("latencyUI.average")}</th>
+            <th scope="col">{t("latencyUI.peak")}</th>
+            <th scope="col">{t("latencyUI.averageLoss")}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {summary.map(({ average, peak, loss }, i) => (
+            <tr key={JSON.stringify([series[i].name, series[i].endpoint])}>
+              <th scope="row">
+                <span className="latencySummaryTarget">
+                  <LegendDot color={color(i)} />
+                  {labels[i]}
+                </span>
+              </th>
+              <td>{formatLatency(average)}</td>
+              <td>{formatLatency(peak)}</td>
+              <td
+                className={
+                  loss !== null && loss >= 5 ? "latencySummaryLoss" : undefined
+                }
+              >
+                {loss === null
+                  ? t("hostsUI.unknown")
+                  : percent.format(loss / 100)}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
 
 export default function LatencyTrendModal({
   node,
@@ -64,6 +148,16 @@ export default function LatencyTrendModal({
       api<LatencyHistory>(`nodes/${node.id}/latency/history?range=${range}`),
   });
   const series = history.data?.series;
+  const nameCounts = new Map<string, number>();
+  for (const { name } of series ?? []) {
+    nameCounts.set(name, (nameCounts.get(name) ?? 0) + 1);
+  }
+  const labels = (series ?? []).map(({ name, endpoint }) => {
+    const displayName = targetDisplayName(name, t);
+    return nameCounts.get(name) === 1
+      ? displayName
+      : `${displayName} (${endpoint ?? t("hostsUI.unknown")})`;
+  });
   const data = useMemo(() => historyRows(series ?? []), [series]);
   const date = new Intl.DateTimeFormat(i18n.language, {
     dateStyle: "short",
@@ -79,16 +173,18 @@ export default function LatencyTrendModal({
     <Dialog title={t("latencyUI.trend")} onClose={onClose}>
       <div className="latencyTrend">
         <header>
-          <strong className="latencyHostName">{node.name}</strong>
+          <p className="latencyTrendSubtitle">
+            {t("latencyUI.toTargets", { name: node.name })}
+          </p>
           <fieldset className="segmented" aria-label={t("latencyUI.range")}>
-            {(["24h", "7d"] as const).map((period) => (
+            {ranges.map(([period, label]) => (
               <button
                 key={period}
                 type="button"
                 aria-pressed={range === period}
                 onClick={() => setRange(period)}
               >
-                {t(period)}
+                {t(label)}
               </button>
             ))}
           </fieldset>
@@ -100,84 +196,87 @@ export default function LatencyTrendModal({
         ) : !series || !data.length ? (
           <p className="latencyTrendEmpty">{t("latencyUI.emptyHistory")}</p>
         ) : (
-          <div className="latencyPlot">
-            <ResponsiveContainer width="100%" height="100%" minWidth={0}>
-              <LineChart
-                data={data}
-                margin={{ top: 12, right: 16, bottom: 8, left: 0 }}
-                title={t("latencyUI.trend")}
-              >
-                <CartesianGrid {...grid} vertical={false} />
-                <XAxis
-                  {...axis}
-                  dataKey="ts"
-                  type="number"
-                  scale="time"
-                  domain={["dataMin", "dataMax"]}
-                  tickFormatter={(value) => ticks.format(value)}
-                  minTickGap={32}
-                />
-                <YAxis
-                  {...axis}
-                  tickFormatter={(value) => t("latencyUI.ms", { value })}
-                  width={65}
-                />
-                <Tooltip
-                  filterNull={false}
-                  content={({ active, payload }) => {
-                    const row: Row | undefined = payload?.[0]?.payload;
-                    if (!active || !row) return null;
-                    return (
-                      <ChartTip
-                        title={date.format(row.ts)}
-                        rows={series.map((target, i) => {
-                          const point = row.samples[i];
-                          return {
-                            label: targetDisplayName(target.name, t),
-                            color: color(i),
-                            value: point
-                              ? t("latencyUI.sample", {
-                                  result: resultText(t, point),
-                                  loss: t("latencyUI.loss", {
-                                    value: point.loss_pct.toLocaleString(
-                                      i18n.language,
-                                    ),
-                                  }),
-                                })
-                              : t("hostsUI.unknown"),
-                          };
-                        })}
-                      />
-                    );
-                  }}
-                />
-                <Legend
-                  position="bottom"
-                  iconType="line"
-                  iconSize={14}
-                  wrapperStyle={{
-                    fontSize: 12,
-                    maxHeight: 72,
-                    overflowY: "auto",
-                  }}
-                  labelStyle={{ color: "var(--foreground)" }}
-                />
-                {series.map((target, i) => (
-                  <Line
-                    key={target.name}
-                    name={targetDisplayName(target.name, t)}
-                    dataKey={`values[${i}]`}
-                    stroke={color(i)}
-                    strokeDasharray={dashPatterns[Math.floor(i / 5)]}
-                    strokeWidth={2}
-                    dot={data.length < 40 ? { r: 2 } : false}
-                    activeDot={{ r: 4 }}
-                    isAnimationActive={false}
+          <>
+            <div className="latencyPlot">
+              <ResponsiveContainer width="100%" height="100%" minWidth={0}>
+                <LineChart
+                  data={data}
+                  margin={{ top: 12, right: 16, bottom: 8, left: 0 }}
+                  title={t("latencyUI.trend")}
+                >
+                  <CartesianGrid {...grid} vertical={false} />
+                  <XAxis
+                    {...axis}
+                    dataKey="ts"
+                    type="number"
+                    scale="time"
+                    domain={["dataMin", "dataMax"]}
+                    tickFormatter={(value) => ticks.format(value)}
+                    minTickGap={32}
                   />
-                ))}
-              </LineChart>
-            </ResponsiveContainer>
-          </div>
+                  <YAxis
+                    {...axis}
+                    tickFormatter={(value) => t("latencyUI.ms", { value })}
+                    width={65}
+                  />
+                  <Tooltip
+                    filterNull={false}
+                    content={({ active, payload }) => {
+                      const row: Row | undefined = payload?.[0]?.payload;
+                      if (!active || !row) return null;
+                      return (
+                        <ChartTip
+                          title={date.format(row.ts)}
+                          rows={series.map((_, i) => {
+                            const point = row.samples[i];
+                            return {
+                              label: labels[i],
+                              color: color(i),
+                              value: point
+                                ? t("latencyUI.sample", {
+                                    result: resultText(t, point),
+                                    loss: t("latencyUI.loss", {
+                                      value: point.loss_pct.toLocaleString(
+                                        i18n.language,
+                                      ),
+                                    }),
+                                  })
+                                : t("hostsUI.unknown"),
+                            };
+                          })}
+                        />
+                      );
+                    }}
+                  />
+                  <Legend
+                    position="bottom"
+                    iconType="line"
+                    iconSize={14}
+                    wrapperStyle={{
+                      fontSize: 12,
+                      maxHeight: 72,
+                      overflowY: "auto",
+                    }}
+                    labelStyle={{ color: "var(--foreground)" }}
+                  />
+                  {series.map((target, i) => (
+                    <Line
+                      key={JSON.stringify([target.name, target.endpoint])}
+                      name={labels[i]}
+                      dataKey={`values[${i}]`}
+                      stroke={color(i)}
+                      strokeDasharray={dashPatterns[Math.floor(i / 5)]}
+                      strokeWidth={2}
+                      dot={data.length < 40 ? { r: 2 } : false}
+                      activeDot={{ r: 4 }}
+                      isAnimationActive={false}
+                    />
+                  ))}
+                </LineChart>
+              </ResponsiveContainer>
+            </div>
+            <TrendSummary series={series} labels={labels} />
+          </>
         )}
       </div>
     </Dialog>

@@ -8,6 +8,7 @@ import "./backup.css";
 
 const tables = [
   "nodes",
+  "node_routes",
   "inbounds",
   "certificates",
   "users",
@@ -32,13 +33,15 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 async function previewBackup(file: File): Promise<BackupPreview | FileError> {
   if (!file.name.toLowerCase().endsWith(".json")) return "extension";
-  if (file.size > 16 * 1024 * 1024) return "size";
+  if (file.size > 64 * 1024 * 1024) return "size";
   try {
     const backup: unknown = JSON.parse(await file.text());
     if (
       !isRecord(backup) ||
       backup.format !== "nodahub-backup" ||
-      backup.schema_version !== 5 ||
+      (backup.schema_version !== 5 &&
+        backup.schema_version !== 6 &&
+        backup.schema_version !== 7) ||
       !isRecord(backup.data) ||
       !isRecord(backup.data.settings)
     )
@@ -46,6 +49,12 @@ async function previewBackup(file: File): Promise<BackupPreview | FileError> {
     const counts: BackupPreview["counts"] = [];
     for (const table of tables) {
       const rows = backup.data[table];
+      if (
+        backup.schema_version === 5 &&
+        table === "node_routes" &&
+        rows == null
+      )
+        continue;
       if (!Array.isArray(rows)) return "format";
       counts.push({ table, total: rows.length });
     }
@@ -67,7 +76,8 @@ async function previewBackup(file: File): Promise<BackupPreview | FileError> {
 
 export function BackupSettingsTab() {
   const { t, i18n } = useTranslation();
-  const picker = useRef<HTMLInputElement>(null);
+  const selectedFile = useRef<File | null>(null);
+  const [dragging, setDragging] = useState(false);
   const [preview, setPreview] = useState<BackupPreview | null>(null);
   const [error, setError] = useState<FileError | null>(null);
   const [filename, setFilename] = useState("");
@@ -75,14 +85,14 @@ export function BackupSettingsTab() {
   const [exporting, setExporting] = useState(false);
   const [restoring, setRestoring] = useState(false);
 
-  async function selectFile(file?: File) {
-    setFilename(file?.name ?? "");
+  async function selectFile(file: File) {
+    selectedFile.current = file;
+    setFilename(file.name);
     setError(null);
     setPreview(null);
     setConfirmed(false);
-    if (!file) return;
     const result = await previewBackup(file);
-    if (picker.current?.files?.[0] !== file) return;
+    if (selectedFile.current !== file) return;
     if (typeof result === "string") setError(result);
     else setPreview(result);
   }
@@ -103,7 +113,7 @@ export function BackupSettingsTab() {
     setRestoring(true);
     try {
       await restoreBackup(preview.file);
-      if (picker.current) picker.current.value = "";
+      selectedFile.current = null;
       setFilename("");
       setPreview(null);
       setConfirmed(false);
@@ -120,32 +130,24 @@ export function BackupSettingsTab() {
 
   return (
     <div className="settingsStack">
-      <Card className="settingsCard">
+      <Card className="settingsCard backupExport">
         <header className="settingsCardHeader">
           <h2>{t("backupSettings.exportTitle")}</h2>
           <p>{t("backupSettings.exportDescription")}</p>
         </header>
-        <div className="settingsActions">
-          <Button
-            className="primary"
-            disabled={exporting || restoring}
-            onClick={exportFile}
-          >
-            <Download size={15} aria-hidden="true" />
-            {t(
-              exporting
-                ? "backupSettings.exporting"
-                : "backupSettings.download",
-            )}
-          </Button>
-        </div>
+        <Button disabled={exporting || restoring} onClick={exportFile}>
+          <Download size={15} aria-hidden="true" />
+          {t(
+            exporting ? "backupSettings.exporting" : "backupSettings.download",
+          )}
+        </Button>
       </Card>
       <Card className="settingsCard">
         <header className="settingsCardHeader">
           <h2>{t("backupSettings.restoreTitle")}</h2>
           <p>{t("backupSettings.restoreDescription")}</p>
         </header>
-        <label className="backupPicker">
+        <label className="backupPicker" data-dragging={dragging}>
           <FileUp size={21} aria-hidden="true" />
           <span>
             <strong>{filename || t("backupSettings.choose")}</strong>
@@ -154,16 +156,28 @@ export function BackupSettingsTab() {
           <input
             type="file"
             accept=".json"
-            ref={picker}
             disabled={restoring}
             aria-label={t("backupSettings.choose")}
             aria-invalid={!!error}
             aria-describedby={
               error ? "backup-file-error backup-file-hint" : "backup-file-hint"
             }
-            onChange={(event) =>
-              void selectFile(event.currentTarget.files?.[0])
-            }
+            onChange={(event) => {
+              const file = event.currentTarget.files?.[0];
+              event.currentTarget.value = "";
+              if (file) void selectFile(file);
+            }}
+            onDragOver={(event) => {
+              event.preventDefault();
+              setDragging(event.dataTransfer.types.includes("Files"));
+            }}
+            onDragLeave={() => setDragging(false)}
+            onDrop={(event) => {
+              event.preventDefault();
+              setDragging(false);
+              const file = event.dataTransfer.files[0];
+              if (file && !restoring) void selectFile(file);
+            }}
           />
         </label>
         {error && (
@@ -173,10 +187,8 @@ export function BackupSettingsTab() {
         )}
         {preview && (
           <div className="backupDetails">
-            <dl
-              className="backupPreview"
-              aria-label={t("backupSettings.preview")}
-            >
+            <h3>{t("backupSettings.preview")}</h3>
+            <dl className="backupMetadata">
               <div>
                 <dt>{t("backupSettings.exportedAt")}</dt>
                 <dd>
@@ -188,6 +200,8 @@ export function BackupSettingsTab() {
                 <dt>{t("version")}</dt>
                 <dd>{preview.version || t("backupSettings.unspecified")}</dd>
               </div>
+            </dl>
+            <dl className="backupCounts">
               {preview.counts.map(({ table, total }) => (
                 <div key={table}>
                   <dt>{t(`backupSettings.tables.${table}`)}</dt>

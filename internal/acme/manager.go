@@ -2,6 +2,7 @@ package acme
 
 import (
 	"cmp"
+	"context"
 	"crypto"
 	"crypto/ecdsa"
 	"crypto/elliptic"
@@ -11,19 +12,19 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/go-acme/lego/v4/certificate"
+	"net/http"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
 	"github.com/go-acme/lego/v4/challenge"
-	"github.com/go-acme/lego/v4/lego"
 	"github.com/go-acme/lego/v4/providers/dns/alidns"
 	"github.com/go-acme/lego/v4/providers/dns/cloudflare"
 	"github.com/go-acme/lego/v4/providers/dns/dnspod"
 	"github.com/go-acme/lego/v4/registration"
 	local "github.com/nodahub/nodahub/internal/crypto"
 	"github.com/nodahub/nodahub/internal/model"
-	"net/http"
-	"strings"
-	"sync"
-	"time"
 )
 
 type HTTP01ChallengeHandler struct{ tokens sync.Map }
@@ -48,12 +49,12 @@ func (h *HTTP01ChallengeHandler) ServeHTTP(w http.ResponseWriter, r *http.Reques
 }
 
 type Issuer interface {
-	Issue(*model.Certificate) error
+	Issue(context.Context, *model.Certificate) error
 }
 type LegoIssuer struct {
 	HTTP01ChallengeHandler
 	mu       sync.Mutex
-	accounts map[string]*account
+	accounts map[string]*ecdsa.PrivateKey
 }
 type account struct {
 	email string
@@ -64,32 +65,21 @@ type account struct {
 func (a *account) GetEmail() string                        { return a.email }
 func (a *account) GetPrivateKey() crypto.PrivateKey        { return a.key }
 func (a *account) GetRegistration() *registration.Resource { return a.reg }
-func (i *LegoIssuer) client(email string) (*lego.Client, error) {
+func (i *LegoIssuer) accountKey(email string) (*ecdsa.PrivateKey, error) {
 	i.mu.Lock()
 	defer i.mu.Unlock()
-	a := i.accounts[email]
-	if a == nil {
-		k, e := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-		if e != nil {
-			return nil, e
-		}
-		a = &account{email: email, key: k}
+	if key := i.accounts[email]; key != nil {
+		return key, nil
 	}
-	client, e := lego.NewClient(lego.NewConfig(a))
-	if e != nil {
-		return nil, e
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		return nil, err
 	}
-	if a.reg == nil {
-		a.reg, e = client.Registration.Register(registration.RegisterOptions{TermsOfServiceAgreed: true})
-		if e != nil {
-			return nil, e
-		}
-		if i.accounts == nil {
-			i.accounts = map[string]*account{}
-		}
-		i.accounts[email] = a
+	if i.accounts == nil {
+		i.accounts = make(map[string]*ecdsa.PrivateKey)
 	}
-	return client, nil
+	i.accounts[email] = key
+	return key, nil
 }
 func dnsProvider(kind, raw string) (challenge.Provider, error) {
 	var d map[string]string
@@ -117,7 +107,10 @@ func dnsProvider(kind, raw string) (challenge.Provider, error) {
 	}
 	return nil, errors.New("unsupported DNS provider")
 }
-func (i *LegoIssuer) Issue(c *model.Certificate) error {
+func (i *LegoIssuer) Issue(ctx context.Context, c *model.Certificate) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	switch c.Provider {
 	case "manual":
 	case "self_signed":
@@ -127,30 +120,11 @@ func (i *LegoIssuer) Issue(c *model.Certificate) error {
 		}
 		c.CertPEM, c.KeyPEM = string(cert), string(key)
 	case "acme":
-		client, e := i.client(c.ACMEEmail)
+		cert, key, e := i.obtain(ctx, c)
 		if e != nil {
-			return fmt.Errorf("ACME account registration failed: %w", e)
+			return e
 		}
-		switch c.ACMEChallenge {
-		case "http-01":
-			e = client.Challenge.SetHTTP01Provider(i)
-		case "dns-01", "cloudflare", "alidns", "dnspod":
-			var p challenge.Provider
-			p, e = dnsProvider(c.ACMEChallenge, c.DNSConfigJSON)
-			if e == nil {
-				e = client.Challenge.SetDNS01Provider(p)
-			}
-		default:
-			return errors.New("unsupported ACME challenge")
-		}
-		if e != nil {
-			return fmt.Errorf("invalid challenge configuration: %w", e)
-		}
-		r, e := client.Certificate.Obtain(certificate.ObtainRequest{Domains: append([]string{c.Domain}, c.SANDomains...), Bundle: true})
-		if e != nil {
-			return fmt.Errorf("ACME issuance failed: %w", e)
-		}
-		c.CertPEM, c.KeyPEM = string(r.Certificate), string(r.PrivateKey)
+		c.CertPEM, c.KeyPEM = cert, key
 	default:
 		return errors.New("unsupported certificate provider")
 	}
@@ -161,6 +135,18 @@ func (i *LegoIssuer) Issue(c *model.Certificate) error {
 	leaf, e := x509.ParseCertificate(pair.Certificate[0])
 	if e != nil {
 		return e
+	}
+	now := time.Now()
+	if now.Before(leaf.NotBefore) || !now.Before(leaf.NotAfter) {
+		return errors.New("certificate is outside its validity period")
+	}
+	for _, name := range append([]string{c.Domain}, c.SANDomains...) {
+		if strings.HasPrefix(name, "*.") && slices.ContainsFunc(leaf.DNSNames, func(s string) bool { return strings.EqualFold(s, name) }) {
+			continue
+		}
+		if err := leaf.VerifyHostname(name); err != nil {
+			return fmt.Errorf("certificate does not cover %q", name)
+		}
 	}
 	c.NotAfter = leaf.NotAfter.Unix()
 	return nil

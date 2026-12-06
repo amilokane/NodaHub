@@ -132,7 +132,8 @@ func TestServerDetourValidationAndManagedCredentials(t *testing.T) {
 		}
 		return ""
 	}
-	if got := preview(); !strings.Contains(got, fallback) || !strings.Contains(got, `"xhttpSettings"`) {
+	service := preview()
+	if got := service; strings.Contains(got, fallback) || !strings.Contains(got, `"xhttpSettings"`) {
 		t.Fatal(got)
 	}
 	policy := model.AccessPolicy{Mode: "filtered", InboundIDs: []int64{target.ID}}
@@ -143,7 +144,7 @@ func TestServerDetourValidationAndManagedCredentials(t *testing.T) {
 	if _, err = f.store.SaveUser(model.User{Username: "second", Enabled: true, Policy: policy}); err != nil {
 		t.Fatal(err)
 	}
-	if got := preview(); !strings.Contains(got, first.UUID) || strings.Contains(got, fallback) {
+	if got := preview(); got != service || strings.Contains(got, first.UUID) {
 		t.Fatal("unexpected managed exit credentials", got)
 	}
 	target.Enabled = false

@@ -14,6 +14,7 @@ import {
 } from "react-router-dom";
 import { Toaster } from "sonner";
 import { client } from "./api";
+import { appBase } from "./appPath";
 import { Skeleton } from "./components/ui";
 const Login = lazy(() => import("./pages/LoginPage"));
 const Shell = lazy(() => import("./AppShell"));
@@ -40,7 +41,7 @@ const root = document.getElementById("root");
 if (root)
   createRoot(root).render(
     <QueryClientProvider client={client}>
-      <BrowserRouter>
+      <BrowserRouter basename={appBase || "/"}>
         <Suspense fallback={<Skeleton />}>
           <Routes>
             <Route path="/login" element={<Login />} />

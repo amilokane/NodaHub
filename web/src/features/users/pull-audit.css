@@ -19,8 +19,7 @@ dialog:has(.pullAudit) {
   border-left: 1px solid var(--border);
   padding-left: 18px;
 }
-.pullAuditStats dt,
-.pullAuditCaption {
+.pullAuditStats dt {
   color: var(--muted-foreground);
   font-size: 12px;
 }
@@ -31,12 +30,9 @@ dialog:has(.pullAudit) {
   font-variant-numeric: tabular-nums;
   line-height: 1.3;
 }
-.badge.pullAuditWarning,
 .pullAuditHint {
   background: color-mix(in oklch, var(--warning) 13%, var(--card));
   color: color-mix(in oklch, var(--warning) 52%, var(--foreground));
-}
-.pullAuditHint {
   padding: 8px 12px;
   border-radius: 7px;
   font-size: 12px;
@@ -60,10 +56,13 @@ dialog:has(.pullAudit) {
 }
 .pullAuditUA {
   max-width: 140px;
+}
+.pullAuditUA .badge {
+  display: inline-block;
+  max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  color: var(--muted-foreground);
 }
 .pullAuditEmpty {
   display: grid;

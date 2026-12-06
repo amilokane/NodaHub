@@ -13,15 +13,31 @@ import (
 	"github.com/nodahub/nodahub/internal/model"
 )
 
+const maxBackupBytes = 64 << 20
+
 func (s *Server) exportBackup(w http.ResponseWriter, r *http.Request) {
 	b, err := s.store.ExportBackup(r.Context())
 	if err != nil {
 		result(w, nil, err)
 		return
 	}
+	if err := validateBackupSettings(b.Data.Settings); err != nil {
+		fail(w, http.StatusConflict, err.Error()+"; correct the setting before export")
+		return
+	}
+	raw, err := json.Marshal(b)
+	if err != nil {
+		result(w, nil, err)
+		return
+	}
+	if len(raw) > maxBackupBytes {
+		fail(w, http.StatusRequestEntityTooLarge, "configuration exceeds the 64 MiB JSON backup limit; use a consistent SQLite backup")
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="nodahub-backup-%s.json"`, b.ExportedAt.Format("20060102-150405")))
-	reply(w, http.StatusOK, b)
+	w.Write(raw)
 }
 
 func validateBackupSettings(settings map[string]string) error {
@@ -33,7 +49,9 @@ func validateBackupSettings(settings map[string]string) error {
 		case "default_theme":
 			valid = v == "dark" || v == "light" || v == "system"
 		case "hub_public_url":
-			valid = v == "" || publicURLPattern.MatchString(v)
+			valid = validPublicURL(v)
+		case "github_proxy":
+			valid = model.ValidGitHubProxy(v)
 		case "traffic_retention_days":
 			n, err := strconv.Atoi(v)
 			valid = err == nil && n >= 0
@@ -55,12 +73,11 @@ func validateBackupSettings(settings map[string]string) error {
 }
 
 func (s *Server) restoreBackup(w http.ResponseWriter, r *http.Request) {
-	const maxSize = 16 << 20
-	if r.ContentLength > maxSize {
-		fail(w, http.StatusRequestEntityTooLarge, "backup exceeds 16 MiB")
+	if r.ContentLength > maxBackupBytes {
+		fail(w, http.StatusRequestEntityTooLarge, "backup exceeds 64 MiB")
 		return
 	}
-	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxSize))
+	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBackupBytes))
 	decoder.UseNumber()
 	decoder.DisallowUnknownFields()
 	var b db.Backup
@@ -76,7 +93,7 @@ func (s *Server) restoreBackup(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		var sizeErr *http.MaxBytesError
 		if errors.As(err, &sizeErr) {
-			fail(w, http.StatusRequestEntityTooLarge, "backup exceeds 16 MiB")
+			fail(w, http.StatusRequestEntityTooLarge, "backup exceeds 64 MiB")
 		} else {
 			fail(w, http.StatusBadRequest, "invalid backup JSON")
 		}
@@ -103,7 +120,7 @@ func (s *Server) restoreBackup(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) installBackup(ctx context.Context, b *db.Backup) error {
-	// Certificate renewal may hold certMu before inboundMu.
+	// Exclude certificate commits until the restored rows and their epoch match.
 	s.certMu.Lock()
 	defer s.certMu.Unlock()
 	s.settingsMu.Lock()
@@ -112,16 +129,53 @@ func (s *Server) installBackup(ctx context.Context, b *db.Backup) error {
 	defer s.gate.Unlock()
 	s.inboundMu.Lock()
 	defer s.inboundMu.Unlock()
-	if err := s.store.RestoreBackup(ctx, b); err != nil {
+	// Freeze command registration and session membership across commit. In-flight
+	// socket writes complete before stopOnly becomes the peer's final write mode.
+	m := s.WS
+	m.mu.Lock()
+	connected := make([]string, 0, len(m.peers))
+	for _, q := range m.peers {
+		connected = append(connected, q.token)
+	}
+	if err := s.store.RestoreBackup(ctx, b, connected...); err != nil {
+		m.mu.Unlock()
 		return err
 	}
 	s.restoreEpoch.Add(1)
-	s.WS.mu.Lock()
-	for id, p := range s.WS.peers {
-		s.WS.drop(id, p)
+	s.setWebMount(b.Data.Settings["hub_public_url"])
+	restored := make(map[string]bool, len(b.Data.Nodes))
+	for _, row := range b.Data.Nodes {
+		restored[row["token"].(string)] = true
 	}
-	clear(s.WS.latency)
-	s.WS.mu.Unlock()
+	for token, q := range m.retired {
+		if restored[token] {
+			m.dropRetired(q)
+		}
+	}
+	var stops []*peer
+	for id, q := range m.peers {
+		if restored[q.token] {
+			m.drop(id, q)
+			continue
+		}
+		q.write.Lock()
+		q.stopOnly.Store(true)
+		q.write.Unlock()
+		delete(m.peers, id)
+		m.retired[q.token] = q
+		stops = append(stops, q)
+	}
+	clear(m.latency)
+	clear(m.routes)
+	m.rates = nil
+	routes, err := s.store.ListNodeRoutes()
+	if err == nil {
+		m.routes = routes
+	}
+	m.mu.Unlock()
+	for _, q := range stops {
+		s.beginNodeStop(model.Node{}, q)
+	}
 	s.resetOfflineAlerts()
-	return nil
+	return err
 }

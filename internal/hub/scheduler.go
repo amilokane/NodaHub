@@ -2,12 +2,15 @@ package hub
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"fmt"
 	"log"
 	"sync"
 	"time"
 
 	"github.com/nodahub/nodahub/internal/db"
+	"github.com/nodahub/nodahub/internal/model"
 	"golang.org/x/sync/errgroup"
 )
 
@@ -33,24 +36,30 @@ func (s *Server) StartScheduler(parent context.Context) func() {
 			}
 		}()
 	}
-	users := map[string]bool{}
+	users := map[int64]bool{}
 	nodes := map[int64]bool{}
+	start(5*time.Second, func(now time.Time) error {
+		s.WS.RecordRates(now.Unix())
+		return nil
+	})
 	start(time.Minute, func(now time.Time) error {
-		next := map[string]bool{}
-		var crossed []string
-		r, e := s.store.DB.Query(`SELECT username FROM users WHERE enabled AND ((expire_at>0 AND expire_at<=?) OR (traffic_limit>0 AND traffic_used>=traffic_limit))`, now.Unix())
+		next := map[int64]bool{}
+		var crossed db.Crossing
+		r, e := s.store.DB.Query(`SELECT id,username FROM users WHERE enabled AND ((expire_at>0 AND expire_at<=?) OR (traffic_limit>0 AND traffic_used>=traffic_limit))`, now.Unix())
 		if e != nil {
 			return e
 		}
 		for r.Next() {
 			var name string
-			if e = r.Scan(&name); e != nil {
+			var id int64
+			if e = r.Scan(&id, &name); e != nil {
 				r.Close()
 				return e
 			}
-			next[name] = true
-			if !users[name] {
-				crossed = append(crossed, name)
+			next[id] = true
+			if !users[id] {
+				crossed.Users = append(crossed.Users, name)
+				crossed.UserIDs = append(crossed.UserIDs, id)
 			}
 		}
 		e = r.Err()
@@ -59,8 +68,8 @@ func (s *Server) StartScheduler(parent context.Context) func() {
 			return e
 		}
 		users = next
-		if len(crossed) > 0 {
-			s.enforce(0, db.Crossing{Users: crossed})
+		if len(crossed.Users) > 0 {
+			s.enforce(0, crossed)
 		}
 		ns, e := s.store.ListNodes()
 		if e != nil {
@@ -79,50 +88,74 @@ func (s *Server) StartScheduler(parent context.Context) func() {
 		return s.checkScheduledAlerts(now, ns)
 	})
 	start(time.Hour, s.resetMonthly)
-	start(5*time.Minute, func(time.Time) error { return s.probeOnline(ctx) })
+	start(5*time.Minute, func(time.Time) error {
+		return s.forOnlineNodes(ctx, func(id int64) error {
+			_, err := s.ProbeNode(ctx, id)
+			return err
+		})
+	})
+	start(5*time.Minute, func(time.Time) error {
+		return s.forOnlineNodes(ctx, func(id int64) error {
+			_, err := s.traceNode(ctx, id, false)
+			return err
+		})
+	})
 	start(24*time.Hour, s.pruneHistory)
 	start(6*time.Hour, func(now time.Time) error {
-		s.certMu.Lock()
-		defer s.certMu.Unlock()
-		cs, e := s.store.ListCertificates()
-		if e != nil {
-			return e
-		}
-		for _, c := range cs {
-			if ctx.Err() != nil {
-				break
-			}
-			if c.AutoRenew && c.Provider != "manual" && c.NotAfter < now.AddDate(0, 0, 30).Unix() {
-				if e = s.renewCertificate(c); e != nil {
-					log.Printf("certificate %d renewal failed", c.ID)
-				}
-			}
-		}
-		return nil
+		return s.renewDueCertificates(ctx, now)
 	})
 	return func() { cancel(); wg.Wait() }
 }
+func (s *Server) renewDueCertificates(ctx context.Context, now time.Time) error {
+	epoch := s.restoreEpoch.Load()
+	cs, err := s.store.ListCertificates()
+	if err != nil {
+		return err
+	}
+	due := func(c model.Certificate) bool {
+		return c.AutoRenew && c.Provider != "manual" && c.NotAfter < now.AddDate(0, 0, 30).Unix()
+	}
+	var group errgroup.Group
+	group.SetLimit(4)
+	for _, c := range cs {
+		if ctx.Err() != nil {
+			break
+		}
+		if !due(c) {
+			continue
+		}
+		group.Go(func() error {
+			release, err := s.certificateOps.acquire(ctx, c.ID)
+			if err != nil {
+				return err
+			}
+			defer release()
+			if err = s.lockCertificateCommit(ctx, epoch); err != nil {
+				return err
+			}
+			current, err := s.store.GetCertificate(c.ID)
+			s.certMu.Unlock()
+			if errors.Is(err, sql.ErrNoRows) {
+				return nil
+			}
+			if err != nil || !due(current) {
+				return err
+			}
+			if err := s.renewCertificate(ctx, epoch, &current); err != nil {
+				log.Printf("certificate %d renewal failed", current.ID)
+			}
+			return nil
+		})
+	}
+	return group.Wait()
+}
+
 func (s *Server) resetMonthly(now time.Time) error {
-	tx, e := s.store.DB.Begin()
+	changed, e := s.store.ResetMonthlyTraffic(now)
 	if e != nil {
 		return e
 	}
-	defer tx.Rollback()
-	month := now.Format("2006-01")
-	users, e := tx.Exec(`UPDATE users SET traffic_used=0,upload_used=0,download_used=0,last_reset_at=? WHERE reset_day BETWEEN 1 AND ? AND coalesce(substr(last_reset_at,1,7),'')<?`, now, now.Day(), month)
-	if e != nil {
-		return e
-	}
-	nodes, e := tx.Exec(`UPDATE nodes SET config=json_set(config,'$.last_reset_month',?,'$.traffic_used',0,'$.upload_used',0,'$.download_used',0) WHERE json_extract(config,'$.reset_day') BETWEEN 1 AND ? AND coalesce(json_extract(config,'$.last_reset_month'),'')<?`, month, now.Day(), month)
-	if e != nil {
-		return e
-	}
-	if e = tx.Commit(); e != nil {
-		return e
-	}
-	n, _ := nodes.RowsAffected()
-	u, _ := users.RowsAffected()
-	if n+u > 0 {
+	if changed {
 		ins, e := s.store.ListAllInbounds()
 		if e != nil {
 			return e
@@ -156,11 +189,13 @@ func (s *Server) pruneHistory(now time.Time) error {
 	return e
 }
 
-func (s *Server) probeOnline(ctx context.Context) error {
+func (s *Server) forOnlineNodes(ctx context.Context, probe func(int64) error) error {
 	s.WS.mu.Lock()
 	ids := make([]int64, 0, len(s.WS.peers))
-	for id := range s.WS.peers {
-		ids = append(ids, id)
+	for id, q := range s.WS.peers {
+		if q.hello && !q.stopping {
+			ids = append(ids, id)
+		}
 	}
 	s.WS.mu.Unlock()
 
@@ -171,7 +206,7 @@ func (s *Server) probeOnline(ctx context.Context) error {
 			break
 		}
 		group.Go(func() error {
-			if _, err := s.ProbeNode(ctx, id); err != nil {
+			if err := probe(id); err != nil {
 				return fmt.Errorf("probe node %d: %w", id, err)
 			}
 			return nil

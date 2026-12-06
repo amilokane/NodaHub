@@ -1,0 +1,51 @@
+.nodeAccessField {
+  min-width: 0;
+  grid-column: 1 / -1;
+}
+.nodeAccessField legend {
+  margin-bottom: 6px;
+  font-size: 13px;
+  font-weight: 540;
+}
+.nodeAccessField .segmented {
+  display: flex;
+  width: fit-content;
+  max-width: 100%;
+  flex-wrap: wrap;
+}
+.nodeAccessField .segmented button {
+  white-space: normal;
+}
+.nodeAccessField small {
+  display: block;
+  margin-top: 6px;
+  color: var(--muted-foreground);
+  font-size: 12px;
+}
+.badge.hostAccessBadge {
+  flex: none;
+  gap: 3px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  font-size: 10px;
+  font-weight: 550;
+  line-height: 1.6;
+  white-space: nowrap;
+}
+.hostRole-relay {
+  --host-access-tone: var(--chart-5);
+}
+.hostRole-residential {
+  --host-access-tone: var(--chart-3);
+}
+.hostAccessRestricted {
+  --host-access-tone: var(--info);
+}
+.hostAccessBadge:is(
+    .hostRole-relay,
+    .hostRole-residential,
+    .hostAccessRestricted
+  ) {
+  background: color-mix(in oklch, var(--host-access-tone) 11%, var(--card));
+  color: color-mix(in oklch, var(--host-access-tone) 72%, var(--foreground));
+}

@@ -11,7 +11,7 @@ import (
 )
 
 func TestLatencyMigrationForDeployedSchemas(t *testing.T) {
-	for _, version := range []int{2, 3, 4} {
+	for _, version := range []int{2, 3, 4, 5} {
 		t.Run("v"+strconv.Itoa(version), func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "existing.db")
 			legacy, err := sql.Open("sqlite", path)
@@ -32,9 +32,14 @@ func TestLatencyMigrationForDeployedSchemas(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			if version == 4 {
+			if version >= 4 {
 				if _, err := legacy.Exec(latencySchema + `INSERT INTO schema_migrations VALUES(4);
 					INSERT INTO settings VALUES('telegram_config','{"chat_id":"existing"}');`); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if version == 5 {
+				if _, err := legacy.Exec(schemaV5); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -46,10 +51,10 @@ func TestLatencyMigrationForDeployedSchemas(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer s.Close()
-			checkV5Schema(t, s)
+			checkSchema(t, s)
 			var telegram string
 			wantTelegram := "{}"
-			if version == 4 {
+			if version >= 4 {
 				wantTelegram = `{"chat_id":"existing"}`
 			}
 			if err := s.DB.QueryRow(`SELECT value FROM settings WHERE key='telegram_config'`).Scan(&telegram); err != nil || telegram != wantTelegram {
@@ -119,5 +124,39 @@ func TestLatencySamplesAndLatestCommitTogether(t *testing.T) {
 	}
 	if err != nil || !reflect.DeepEqual(history, want) {
 		t.Fatalf("history = %+v, err = %v", history, err)
+	}
+}
+
+func TestLatencyEndpointMigrationForExistingV7(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "legacy.db")
+	s, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	n, err := s.CreateNode(model.Node{Name: "offline"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.InsertLatencySamples(n.ID, model.NodeLatency{UpdatedAt: 123, Points: []model.LatencyPointResult{{Name: "same", LatencyMs: 80}}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.DB.Exec(`ALTER TABLE node_latency_history DROP COLUMN endpoint`); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s, err = Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	old, err := s.QueryLatencyHistory(n.ID, 0)
+	if err != nil || len(old) != 1 || old[0].Endpoint != "" || old[0].LatencyMs != 80 {
+		t.Fatalf("legacy history %+v, err=%v", old, err)
+	}
+	if latest, err := s.LatestLatencyByNode(); err != nil || len(latest) != 0 {
+		t.Fatalf("legacy snapshot %+v, err=%v", latest, err)
 	}
 }

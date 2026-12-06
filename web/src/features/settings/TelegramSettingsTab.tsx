@@ -51,13 +51,17 @@ function NotificationLogs() {
     <Card className="settingsCard">
       <header className="settingsCardHeader telegramLogHeader">
         <h2 id="telegram-log-title">{t("telegramSettings.logs")}</h2>
-        <Button disabled={logs.isFetching} onClick={() => void logs.refetch()}>
-          <RefreshCw size={14} />
+        <Button
+          className="ghost sm"
+          disabled={logs.isFetching}
+          onClick={() => void logs.refetch()}
+        >
+          <RefreshCw size={14} aria-hidden="true" />
           {t("refresh")}
         </Button>
       </header>
       {logs.error && (
-        <p role="alert">
+        <p className="settingsFieldError" role="alert">
           {t("telegramSettings.logsError", { detail: logs.error.message })}
         </p>
       )}
@@ -148,7 +152,7 @@ export function TelegramSettingsTab({ settings }: { settings: Settings }) {
     getValues,
     handleSubmit,
     reset,
-    formState: { isSubmitting },
+    formState: { isDirty, isSubmitting },
   } = useForm<TelegramConfig>({
     values: settings.telegram,
     resetOptions: { keepDirtyValues: true },
@@ -221,6 +225,8 @@ export function TelegramSettingsTab({ settings }: { settings: Settings }) {
                 {...register("bot_token")}
               />
               <Button
+                className="iconBtn ghost"
+                aria-pressed={visible}
                 aria-label={t(
                   visible ? "telegramSettings.hide" : "telegramSettings.show",
                 )}
@@ -268,13 +274,6 @@ export function TelegramSettingsTab({ settings }: { settings: Settings }) {
                 testing ? "telegramSettings.testing" : "telegramSettings.test",
               )}
             </Button>
-            <Button
-              type="submit"
-              className="primary"
-              disabled={isSubmitting || testing}
-            >
-              {t(isSubmitting ? "loading" : "telegramSettings.save")}
-            </Button>
           </footer>
         </Card>
         <Card className="settingsCard">
@@ -312,6 +311,15 @@ export function TelegramSettingsTab({ settings }: { settings: Settings }) {
               </Label>
             ))}
           </div>
+          <footer className="settingsActions">
+            <Button
+              type="submit"
+              className={isDirty ? "primary" : undefined}
+              disabled={!isDirty || isSubmitting || testing}
+            >
+              {t(isSubmitting ? "loading" : "telegramSettings.save")}
+            </Button>
+          </footer>
         </Card>
       </form>
       <NotificationLogs />

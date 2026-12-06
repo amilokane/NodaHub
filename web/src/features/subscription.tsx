@@ -1,8 +1,7 @@
 import { useMutation } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
-import { type PublicSubInfo, type User, api, bytes, client } from "../api";
-import { TrafficBar } from "../components/common";
+import { type PublicSubInfo, type User, api, client } from "../api";
 import { Badge, Button, Dialog } from "../components/ui";
 export function useWrite(resource: string, done: () => void) {
   const { t } = useTranslation();
@@ -63,40 +62,5 @@ export function AccountBadge({ value }: { value: PublicSubInfo["status"] }) {
       <b />
       {t(value)}
     </Badge>
-  );
-}
-export function Usage({ u }: { u: User | PublicSubInfo }) {
-  const { t, i18n } = useTranslation();
-  return (
-    <div className="stack usage">
-      <small className="eyebrow">{t("quota")}</small>
-      <strong
-        className="font-mono"
-        title={t("exactBytes", { n: u.traffic_used })}
-      >
-        {bytes(u.traffic_used)} /{" "}
-        {u.traffic_limit ? bytes(u.traffic_limit) : t("unlimited")}
-      </strong>
-      <TrafficBar
-        label={t("quota")}
-        value={u.traffic_limit ? u.traffic_used : 0}
-        max={u.traffic_limit}
-      />
-      <div className="row wrap">
-        <span>
-          {t("upload")} {bytes(u.upload_used)}
-        </span>
-        <span>
-          {t("download")} {bytes(u.download_used)}
-        </span>
-      </div>
-      <small>
-        {t("expire_at")}:{" "}
-        {u.expire_at
-          ? new Date(u.expire_at * 1000).toLocaleDateString(i18n.language)
-          : t("never")}{" "}
-        · {t("monthly", { day: u.reset_day })}
-      </small>
-    </div>
   );
 }

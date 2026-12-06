@@ -1,7 +1,6 @@
 import type { LucideIcon } from "lucide-react";
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { Card } from "../../components/ui";
 
 export type Metric = "total" | "download" | "upload";
 export type Traffic = { upload: number; download: number };
@@ -18,15 +17,9 @@ export const axis = {
   tick: { fontSize: 11, fill: "var(--muted-foreground)" },
 };
 export const grid = { strokeDasharray: "3 4", stroke: "var(--border)" };
-export const barCursor = { fill: "var(--muted)", fillOpacity: 0.55 };
 
 export function metricValue(row: Traffic, metric: Metric) {
   return metric === "total" ? row.upload + row.download : row[metric];
-}
-
-export function shortName(name: string) {
-  const chars = Array.from(name);
-  return chars.length > 9 ? `${chars.slice(0, 8).join("")}…` : name;
 }
 
 export function MetricSwitch({
@@ -40,7 +33,7 @@ export function MetricSwitch({
 }) {
   const { t } = useTranslation();
   return (
-    <fieldset className="chartSwitch" aria-label={label}>
+    <fieldset className="overviewTabs trafficMetric" aria-label={label}>
       {(["total", ...directions] as const).map((metric) => (
         <button
           type="button"
@@ -56,47 +49,34 @@ export function MetricSwitch({
 }
 
 export function LegendDot({ color }: { color: string }) {
-  return <span className="chartDot" style={{ backgroundColor: color }} />;
+  return (
+    <span
+      aria-hidden="true"
+      className="chartDot"
+      style={{ backgroundColor: color }}
+    />
+  );
 }
 
-export function ChartFrame({
-  title,
-  caption,
+export function ChartPlaceholder({
   icon: Icon,
-  actions,
-  empty,
-  status,
   children,
 }: {
-  title: string;
-  caption?: string;
   icon: LucideIcon;
-  actions?: ReactNode;
-  empty?: string;
-  status?: ReactNode;
   children: ReactNode;
 }) {
   return (
-    <Card className="dashChart" aria-label={title}>
-      <header className="dashChartHeader">
-        <div>
-          <h2>
-            <Icon size={15} aria-hidden="true" />
-            {title}
-          </h2>
-          {caption && <p>{caption}</p>}
-        </div>
-        {actions}
-      </header>
-      {status || empty ? (
-        <div className="chartPlaceholder">
-          <Icon size={17} aria-hidden="true" />
-          {status || empty}
-        </div>
-      ) : (
-        <div className="dashPlot">{children}</div>
-      )}
-    </Card>
+    <div className="chartPlaceholder">
+      <div className="trafficBaselines" aria-hidden="true">
+        <i />
+        <i />
+        <i />
+      </div>
+      <div className="trafficPlaceholderContent">
+        <Icon size={23} strokeWidth={1.25} aria-hidden="true" />
+        <div className="trafficPlaceholderText">{children}</div>
+      </div>
+    </div>
   );
 }
 

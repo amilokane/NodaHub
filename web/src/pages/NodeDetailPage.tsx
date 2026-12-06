@@ -1,170 +1,293 @@
-import { ArrowLeft, Terminal } from "lucide-react";
+import { useMutation, useQuery } from "@tanstack/react-query";
+import { Boxes, Network, Route, SlidersHorizontal } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Link, useParams } from "react-router-dom";
-import { type Node, type Settings, bytes, useResource } from "../api";
-import { ErrorState, StatusBadge } from "../components/common";
-import { Badge, Button, Card, Dialog, Skeleton } from "../components/ui";
-import { formatRate } from "../features/dashboard/OverviewStats";
+import {
+  Link,
+  Navigate,
+  useNavigate,
+  useParams,
+  useSearchParams,
+} from "react-router-dom";
+import { toast } from "sonner";
+import { type Node, type Settings, api, client, useResource } from "../api";
+import { NodeForm } from "../components/NodeForm";
+import { ErrorState } from "../components/common";
+import { Button, Card, Dialog, Skeleton } from "../components/ui";
 import { Deployment } from "../features/hosts/Deployment";
+import type { HostAction } from "../features/hosts/HostActions";
+import { HostDetailHeader } from "../features/hosts/HostDetailHeader";
+import { HostDetailTelemetry } from "../features/hosts/HostDetailTelemetry";
+import { HostLatencyStrip } from "../features/hosts/HostLatencyStrip";
 import { HostRoutingCard } from "../features/hosts/HostRoutingCard";
 import {
-  AgentInfo,
-  HostBilling,
-  HostLoad,
-  HostRate,
-  HostTraffic,
-} from "../features/hosts/HostSummary";
+  HostTuningCard,
+  hostTuningStatusOptions,
+} from "../features/hosts/HostTuningCard";
 import "../features/hosts/hosts.css";
 import "../features/hosts/detail.css";
 import { InboundManager } from "../features/kernels/InboundManager";
 import { KernelCard } from "../features/kernels/KernelCard";
 import type { Inbound, KernelCapabilities } from "../features/kernels/types";
-import { LatencyCell } from "../features/latency/LatencyCell";
+import { LatencyTargetsModal } from "../features/latency/LatencyTargetsModal";
+import {
+  removeNodeCaches,
+  updateNodeCaches,
+} from "../features/latency/latencyModel";
+
+const tabs = [
+  ["inbounds", Network],
+  ["kernels", Boxes],
+  ["routing", Route],
+  ["tuning", SlidersHorizontal],
+] as const;
+type DetailTab = (typeof tabs)[number][0];
+function tabLink(params: URLSearchParams, tab: DetailTab) {
+  const next = new URLSearchParams(params);
+  next.set("tab", tab);
+  return { search: next.toString() };
+}
+
+function HostTabs({
+  node,
+  active,
+  inboundCount,
+  kernels,
+}: {
+  node: Node;
+  active: DetailTab;
+  inboundCount: number;
+  kernels?: KernelCapabilities[];
+}) {
+  const { t } = useTranslation();
+  const [params] = useSearchParams();
+  const status = useQuery(hostTuningStatusOptions(node));
+  const congestion =
+    status.isEnabled && !status.error
+      ? status.data?.snapshot?.congestion
+      : undefined;
+  const unlock = node.routing?.unlock;
+  const running = node.online
+    ? kernels?.filter((cap) =>
+        node.kernels?.some((k) => k.kernel_type === cap.type && k.running),
+      ).length
+    : 0;
+  const badges = {
+    inbounds: inboundCount,
+    kernels: kernels?.length ? `${running}/${kernels.length}` : undefined,
+    routing:
+      unlock?.enabled && unlock.type
+        ? unlock.type === "wireguard"
+          ? "WireGuard"
+          : unlock.type.toUpperCase()
+        : t("hostDetail.direct"),
+    tuning:
+      congestion?.toLowerCase() === "bbr" ? "BBR" : congestion || undefined,
+  };
+  return (
+    <nav
+      className="hostTabs hostDetailTabs"
+      aria-label={t("hostDetail.sections")}
+    >
+      {tabs.map(([tab, Icon]) => (
+        <Link
+          key={tab}
+          id={`detail-tab-${tab}`}
+          to={tabLink(params, tab)}
+          preventScrollReset
+          aria-current={active === tab ? "page" : undefined}
+        >
+          <Icon size={16} aria-hidden="true" />
+          {t(`hostDetail.tabs.${tab}`)}
+          {badges[tab] != null && (
+            <span className="detailTabBadge">{badges[tab]}</span>
+          )}
+        </Link>
+      ))}
+    </nav>
+  );
+}
+
 export default function NodeDetailPage() {
   const { id } = useParams();
   return <Detail key={id} id={Number(id)} />;
 }
+
 function Detail({ id }: { id: number }) {
   const { t } = useTranslation();
-  const node = useResource<Node>(`nodes/${id}`, 10000);
+  const navigate = useNavigate();
+  const [params, setParams] = useSearchParams();
+  const active = tabs.find(([key]) => key === params.get("tab"))?.[0];
+  const path = `nodes/${id}`;
+  const node = useResource<Node>(path, 10000);
   const caps = useResource<KernelCapabilities[]>("kernels");
   const settings = useResource<Settings>("settings");
-  const path = `nodes/${id}/inbounds`;
-  const list = useResource<Inbound[]>(path);
-  const [deploy, openDeploy] = useState(false);
+  const list = useResource<Inbound[]>(`${path}/inbounds`);
+  const [modal, open] = useState<HostAction | null>(null);
   const n = node.data;
-  const kernels = caps.data ?? [];
+  async function saved(updated: Node) {
+    await updateNodeCaches(updated, () => updated);
+    void client.invalidateQueries({ queryKey: ["dashboard"] });
+    open(null);
+    toast.success(t("saved"));
+  }
+  const mutation = useMutation({
+    mutationFn: async (action: "reset" | "remove") => {
+      if (action === "reset") {
+        const updated = await api<Node>(`${path}/reset-token`, "POST");
+        client.removeQueries({ queryKey: [`${path}/install`] });
+        await saved(updated);
+        return;
+      }
+      const result = await api<Node | { status: string }>(path, "DELETE");
+      if ("pending_action" in result && result.pending_action === "delete") {
+        await saved(result);
+        return;
+      }
+      await removeNodeCaches(id);
+      void client.invalidateQueries({ queryKey: ["dashboard"] });
+      open(null);
+      toast.success(t("hostDetail.deleted"));
+      navigate("/hosts", { replace: true });
+    },
+    onError: (error) => toast.error(error.message),
+  });
+  if (!active) return <Navigate replace to={tabLink(params, "inbounds")} />;
+  const inboundCount = list.data?.length ?? n?.inbound_count ?? 0;
+  const linkedDeploy = params.get("action") === "deploy";
+  const close = () => {
+    open(null);
+    if (linkedDeploy) {
+      const next = new URLSearchParams(params);
+      next.delete("action");
+      setParams(next, { replace: true });
+    }
+  };
   return (
     <div className="hostDetail">
-      <Link className="hostDetailBack" to="/hosts">
-        <ArrowLeft size={15} aria-hidden="true" />
-        {t("hostsUI.back")}
-      </Link>
+      <nav className="detailBreadcrumb" aria-label={t("hostDetail.breadcrumb")}>
+        <Link to="/hosts">{t("hosts")}</Link>
+        {n && (
+          <>
+            <span aria-hidden="true">/</span>
+            <span aria-current="page" title={n.name}>
+              {n.name}
+            </span>
+          </>
+        )}
+      </nav>
       {node.error ? (
         <ErrorState error={node.error} retry={node.refetch} />
       ) : !n ? (
         <Skeleton />
       ) : (
         <>
-          <Card className="hostDetailSummary">
-            <header className="hostDetailHeader">
-              <div className="hostDetailIdentity">
-                <div className="row wrap">
-                  <h1>{n.name}</h1>
-                  <StatusBadge online={n.online} />
-                  {n.tags?.map((tag) => (
-                    <Badge key={tag}>{tag}</Badge>
-                  ))}
-                </div>
-                <div className="row wrap">
-                  {n.host && <small className="hostAddress">{n.host}</small>}
-                  <AgentInfo node={n} />
-                </div>
-              </div>
-              <Button className="primary" onClick={() => openDeploy(true)}>
-                <Terminal size={15} aria-hidden="true" />
-                {t("deploy")}
-              </Button>
-            </header>
-            <dl className="hostDetailFacts">
-              <div>
-                <dt>{t("hostsUI.rate")}</dt>
-                <dd>
-                  <HostRate node={n} showLoad={false} />
-                  {n.online && (
-                    <small>
-                      {t("dashboard.directionRates", {
-                        up: formatRate(n.up_rate ?? 0),
-                        down: formatRate(n.down_rate ?? 0),
-                      })}
-                    </small>
-                  )}
-                </dd>
-              </div>
-              <div>
-                <dt>{t("hostDetail.load")}</dt>
-                <dd>
-                  <HostLoad node={n} />
-                  {n.online && n.mem_total > 0 && (
-                    <small className="hostDetailBytes">
-                      {t("hostDetail.capacity", {
-                        name: t("memory"),
-                        used: bytes(n.mem_used),
-                        total: bytes(n.mem_total),
-                      })}
-                    </small>
-                  )}
-                  {n.online && n.disk_total > 0 && (
-                    <small className="hostDetailBytes">
-                      {t("hostDetail.capacity", {
-                        name: t("disk"),
-                        used: bytes(n.disk_used),
-                        total: bytes(n.disk_total),
-                      })}
-                    </small>
-                  )}
-                </dd>
-              </div>
-              <div>
-                <dt>{t("hostsUI.traffic")}</dt>
-                <dd>
-                  <HostTraffic node={n} />
-                </dd>
-              </div>
-              <div>
-                <dt>{t("hostsUI.billing")}</dt>
-                <dd>
-                  <HostBilling node={n} />
-                </dd>
-              </div>
-            </dl>
-            <section className="hostDetailLatency">
-              <h2>{t("hostDetail.latency")}</h2>
-              {settings.error ? (
-                <ErrorState error={settings.error} retry={settings.refetch} />
-              ) : settings.data ? (
-                <LatencyCell
+          <div className="hostDetailTop">
+            <Card className="hostDetailSummary">
+              <HostDetailHeader
+                node={n}
+                targetsReady={!!settings.data}
+                onAction={open}
+              />
+              <HostDetailTelemetry node={n} inboundCount={inboundCount} />
+              {settings.data ? (
+                <HostLatencyStrip
                   node={n}
                   targets={settings.data.latency_targets ?? []}
+                  onConfigure={() => open("targets")}
                 />
               ) : (
-                <Skeleton />
+                <div className="detailLatencyFallback">
+                  {settings.error ? (
+                    <ErrorState
+                      error={settings.error}
+                      retry={settings.refetch}
+                    />
+                  ) : (
+                    <Skeleton />
+                  )}
+                </div>
               )}
-            </section>
-          </Card>
-          <section className="hostDetailSection">
-            <h2>{t("hostsUI.kernels")}</h2>
-            {caps.error ? (
-              <ErrorState error={caps.error} retry={caps.refetch} />
-            ) : !caps.data ? (
-              <Skeleton />
-            ) : (
-              <div className="hostDetailKernels">
-                {kernels.map((cap) => (
-                  <KernelCard key={cap.type} cap={cap} node={n} />
-                ))}
-              </div>
-            )}
+            </Card>
+            <HostTabs
+              node={n}
+              active={active}
+              inboundCount={inboundCount}
+              kernels={caps.data}
+            />
+          </div>
+          <section
+            className="detailWorkspace"
+            aria-labelledby={`detail-tab-${active}`}
+          >
+            {active === "inbounds" &&
+              (list.error ? (
+                <ErrorState error={list.error} retry={list.refetch} />
+              ) : caps.error ? (
+                <ErrorState error={caps.error} retry={caps.refetch} />
+              ) : !list.data || !caps.data ? (
+                <Skeleton />
+              ) : (
+                <InboundManager
+                  nodeId={id}
+                  hosts={[n]}
+                  kernels={caps.data}
+                  records={list.data}
+                />
+              ))}
+            {active === "kernels" &&
+              (caps.error ? (
+                <ErrorState error={caps.error} retry={caps.refetch} />
+              ) : !caps.data ? (
+                <Skeleton />
+              ) : (
+                <div className="hostDetailKernels">
+                  {caps.data.map((cap) => (
+                    <KernelCard key={cap.type} cap={cap} node={n} />
+                  ))}
+                </div>
+              ))}
+            <div hidden={active !== "routing"}>
+              <HostRoutingCard node={n} />
+            </div>
+            {active === "tuning" && <HostTuningCard node={n} />}
           </section>
-          <HostRoutingCard node={n} />
-          <section className="hostDetailInbounds">
-            {list.error ? (
-              <ErrorState error={list.error} retry={list.refetch} />
-            ) : list.isPending ? (
-              <Skeleton />
-            ) : (
-              <InboundManager
-                nodeId={id}
-                hosts={[n]}
-                kernels={kernels}
-                records={list.data ?? []}
-              />
-            )}
-          </section>
-          {deploy && (
-            <Dialog title={t("deploy")} onClose={() => openDeploy(false)}>
+          {(modal === "deploy" || linkedDeploy) && (
+            <Dialog title={t("hostDetail.deploy")} onClose={close}>
               <Deployment id={id} />
+            </Dialog>
+          )}
+          {modal === "edit" && (
+            <Dialog title={t("edit")} onClose={close}>
+              <NodeForm node={n} done={saved} />
+            </Dialog>
+          )}
+          {modal === "targets" && settings.data && (
+            <LatencyTargetsModal
+              node={n}
+              targets={settings.data.latency_targets ?? []}
+              onClose={close}
+            />
+          )}
+          {(modal === "remove" || modal === "reset") && (
+            <Dialog
+              title={t(modal === "reset" ? "hostDetail.resetToken" : "remove")}
+              onClose={close}
+            >
+              <div className="detailConfirm">
+                <strong>{n.name}</strong>
+                <p>{t(modal === "reset" ? "resetDesc" : "removeDesc")}</p>
+                <footer>
+                  <Button onClick={close}>{t("cancel")}</Button>
+                  <Button
+                    className="danger"
+                    disabled={mutation.isPending}
+                    onClick={() => mutation.mutate(modal)}
+                  >
+                    {t(modal === "reset" ? "hostDetail.resetToken" : "remove")}
+                  </Button>
+                </footer>
+              </div>
             </Dialog>
           )}
         </>

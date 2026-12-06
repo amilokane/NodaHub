@@ -1,0 +1,253 @@
+package agent
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	p "github.com/nodahub/nodahub/internal/protocol"
+	"golang.org/x/net/proxy"
+)
+
+func TestTrafficOutboxReplaysAfterRestart(t *testing.T) {
+	dir := t.TempDir()
+	box, err := openOutbox(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var c TrafficCollector
+	id := key{tag: "in-4", userID: 17}
+	before := time.Date(2026, 1, 31, 23, 59, 59, 0, time.UTC)
+	after := before.Add(2 * time.Second)
+	c.addAt(before.UnixNano(), id, 12, 33)
+	c.addAt(after.UnixNano(), id, 5, 7)
+	if err = box.store(&c); err != nil {
+		t.Fatal(err)
+	}
+	first, err := box.next()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first == nil || len(c.pending) != 0 {
+		t.Fatal("missing durable batch")
+	}
+	box.db.Close()
+	box, err = openOutbox(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer box.db.Close()
+	next, err := box.next()
+	if err != nil || next == nil || next.RequestID != first.RequestID {
+		t.Fatal("outbox replay", err)
+	}
+	var b p.TrafficBatchPayload
+	if err = json.Unmarshal(next.Payload, &b); err != nil || len(b.Entries) != 2 {
+		t.Fatal("payload", err)
+	}
+	got := map[int64]count{}
+	for _, entry := range b.Entries {
+		if entry.UserID != id.userID || entry.InboundTag != id.tag {
+			t.Fatalf("wrong stored identity: %+v", entry)
+		}
+		got[entry.CollectedAt] = count{entry.Upload, entry.Download}
+	}
+	if got[before.UnixNano()] != (count{12, 33}) || got[after.UnixNano()] != (count{5, 7}) {
+		t.Fatalf("outbox lost sample times across month boundary: %v", got)
+	}
+	if err = box.acknowledge(next.RequestID); err != nil {
+		t.Fatal(err)
+	}
+	if next, err = box.next(); err != nil || next != nil {
+		t.Fatal("committed batch still present", err)
+	}
+}
+func TestSingboxTrafficWithRealKernel(t *testing.T) {
+	testRealKernel(t, "singbox", "NODAHUB_TEST_SINGBOX")
+}
+func TestXrayTrafficWithRealKernel(t *testing.T) { testRealKernel(t, "xray", "NODAHUB_TEST_XRAY") }
+func testRealKernel(t *testing.T, kind, variable string) {
+	bin := os.Getenv(variable)
+	if bin == "" {
+		t.Skip(variable + " is unset")
+	}
+	ver, err := exec.Command(bin, "version").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	listener, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := listener.Addr().String()
+	port := listener.Addr().(*net.TCPAddr).Port
+	listener.Close()
+	raw := fmt.Sprintf(`{"inbounds":[{"type":"vless","tag":"in-7","listen":"127.0.0.1","listen_port":%d,"users":[{"name":"alice","uuid":"60715afd-b688-479f-aab4-96450624da03"}]}],"outbounds":[{"type":"direct","tag":"direct"}]}`, port)
+	if kind == "xray" {
+		raw = fmt.Sprintf(`{"inbounds":[{"protocol":"vless","tag":"in-7","listen":"127.0.0.1","port":%d,"settings":{"decryption":"none","clients":[{"id":"60715afd-b688-479f-aab4-96450624da03","email":"alice"}]}}],"outbounds":[{"protocol":"freedom","settings":{"finalRules":[{"action":"allow","ip":["127.0.0.1"]}]}}]}`, port)
+	}
+	cfg, err := inject(kind, []byte(raw), string(ver), map[string]map[string]int64{"in-7": {"alice": 42}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(t.TempDir(), "config.json")
+	if err = os.WriteFile(file, cfg, 0600); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	child := exec.CommandContext(ctx, bin, "run", "-c", file)
+	var logs strings.Builder
+	child.Stderr = &logs
+	child.Stdout = &logs
+	if err = child.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		cancel()
+		child.Wait()
+		if t.Failed() {
+			t.Log(logs.String())
+		}
+	}()
+	var collector TrafficCollector
+	done := make(chan struct{})
+	go func() { defer close(done); collector.run(ctx, kind, bin, cfg) }()
+	defer func() { cancel(); <-done }()
+	if kind == "singbox" {
+		// The inbound socket can accept a request before the kernel finishes
+		// initializing its API services. Wait for the first Clash snapshot.
+		deadline := time.Now().Add(8 * time.Second)
+		for {
+			collector.mu.Lock()
+			ready := collector.seeded
+			collector.mu.Unlock()
+			if ready {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatal("kernel monitoring API did not become ready")
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, strings.Repeat("X", 4000)) }))
+	defer server.Close()
+	local, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr = local.Addr().String()
+	localPort := local.Addr().(*net.TCPAddr).Port
+	local.Close()
+	clientConfig := fmt.Sprintf(`{"inbounds":[{"type":"socks","listen":"127.0.0.1","listen_port":%d}],"outbounds":[{"type":"vless","server":"127.0.0.1","server_port":%d,"uuid":"60715afd-b688-479f-aab4-96450624da03"}]}`, localPort, port)
+	if kind == "xray" {
+		clientConfig = fmt.Sprintf(`{"inbounds":[{"protocol":"socks","listen":"127.0.0.1","port":%d}],"outbounds":[{"protocol":"vless","settings":{"vnext":[{"address":"127.0.0.1","port":%d,"users":[{"encryption":"none","id":"60715afd-b688-479f-aab4-96450624da03"}]}]}}]}`, localPort, port)
+	}
+	cf := filepath.Join(t.TempDir(), "client.json")
+	if err = os.WriteFile(cf, []byte(clientConfig), 0600); err != nil {
+		t.Fatal(err)
+	}
+	proc := exec.CommandContext(ctx, bin, "run", "-c", cf)
+	if err = proc.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { cancel(); proc.Wait() }()
+
+	dialer, err := proxy.SOCKS5("tcp", addr, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	transport := &http.Transport{Dial: dialer.Dial, DisableKeepAlives: true}
+	defer transport.CloseIdleConnections()
+	client := http.Client{Transport: transport, Timeout: time.Second * 2}
+	until := time.Now().Add(10 * time.Second)
+	for time.Now().Before(until) {
+		resp, err := client.Get(server.URL)
+		if err == nil {
+			io.Copy(io.Discard, resp.Body)
+			resp.Body.Close()
+			break
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	for time.Now().Before(until) {
+		collector.mu.Lock()
+		total := pendingCount(&collector, key{tag: "in-7", userID: 42}).Download
+		collector.mu.Unlock()
+		if total >= 4000 {
+			t.Logf("attributed %d bytes to alice on in-7", total)
+			if kind == "singbox" && hasNativeStats(string(ver)) {
+				testLiveSingboxKick(t, &collector, dialer)
+			}
+			return
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	if kind == "xray" {
+		var config statConfig
+		json.Unmarshal(cfg, &config)
+		for _, v := range config.Inbounds {
+			if v.Tag == "api-in" {
+				b, e := exec.Command(bin, "api", "statsquery", "--server="+net.JoinHostPort(v.Listen, fmt.Sprint(v.Port))).CombinedOutput()
+				t.Log(string(b), e)
+			}
+		}
+	}
+	collector.mu.Lock()
+	t.Log("pending", collector.pending)
+	collector.mu.Unlock()
+	t.Fatal("no authenticated transfer recorded")
+}
+
+func testLiveSingboxKick(t *testing.T, collector *TrafficCollector, dialer proxy.Dialer) {
+	t.Helper()
+	dst, err := net.ListenTCP("tcp4", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dst.Close()
+	client, err := dialer.Dial("tcp", dst.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	if _, err := client.Write([]byte{1}); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(6 * time.Second)
+	dst.SetDeadline(deadline)
+	target, err := dst.Accept()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer target.Close()
+	target.SetReadDeadline(deadline)
+	var handshake [1]byte
+	if _, err := io.ReadFull(target, handshake[:]); err != nil || handshake[0] != 1 {
+		t.Fatal("proxy did not establish test connection", err)
+	}
+	for {
+		err = collector.KickUser(t.Context(), p.KickUserPayload{UserID: 42})
+		if err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("could not kick live sing-box connection: %v", err)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if _, err := target.Read(handshake[:]); err != io.EOF {
+		t.Fatalf("destination did not observe disconnect: %v", err)
+	}
+}

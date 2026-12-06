@@ -3,7 +3,7 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router-dom";
 import { toast } from "sonner";
-import { type LatencyTarget, type Node, api } from "../../api";
+import { type LatencyTarget, type Node, api, client } from "../../api";
 import { Button, Dialog } from "../../components/ui";
 import { effectiveTargets, updateNodeCaches } from "./latencyModel";
 import { targetDisplayName } from "./presets";
@@ -33,6 +33,7 @@ export function LatencyTargetsModal({
       }),
     onSuccess: async (updated) => {
       await updateNodeCaches(updated, () => updated);
+      await client.invalidateQueries({ queryKey: ["nodeRoute", updated.id] });
       toast.success(t("saved"));
       onClose();
     },
@@ -116,8 +117,13 @@ export function LatencyTargetsModal({
         ) : (
           <p className="latencyEmpty">
             {t("latencyUI.unconfigured")}{" "}
-            <Link to="/settings">{t("latencyUI.openSettings")}</Link>
+            <Link to="/settings?tab=latency">
+              {t("latencyUI.openSettings")}
+            </Link>
           </p>
+        )}
+        {custom && (
+          <p className="latencyTargetHint">{t("latencyUI.emptySelection")}</p>
         )}
         <footer className="latencyFooter">
           <Button onClick={onClose}>{t("cancel")}</Button>

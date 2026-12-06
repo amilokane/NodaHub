@@ -229,6 +229,7 @@ export function InboundForm({
     }
     setValidation("");
     save.mutate({
+      updated_at: item?.updated_at,
       kernel_type: cap.type,
       protocol: p,
       name: val("name"),
@@ -341,7 +342,7 @@ export function InboundForm({
           <div className="wizardNotice">
             <Info size={15} aria-hidden="true" />
             <span>{t("wizard.installNotice", { kernel: cap.name })}</span>
-            <Link to={`/hosts/${host.id}`} onClick={onNavigate}>
+            <Link to={`/hosts/${host.id}?tab=kernels`} onClick={onNavigate}>
               {t("wizard.install")}
             </Link>
           </div>
@@ -436,7 +437,6 @@ export function InboundForm({
                     readOnly: generating,
                   })}
                   {field("reality_public_key", {
-                    required: !item,
                     readOnly: generating,
                   })}
                   {field("reality_short_ids", { readOnly: generating })}
@@ -574,7 +574,7 @@ export function InboundForm({
                 choices(
                   "ss_method",
                   method,
-                  ssMethods,
+                  proto?.multi_user_methods ?? ssMethods,
                   (v) => {
                     update("ss_method", v);
                     update("server_password", "");

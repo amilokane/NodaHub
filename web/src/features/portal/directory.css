@@ -1,0 +1,173 @@
+.portalDirectory {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+.portalDirectoryToolbar,
+.portalDirectoryActions,
+.portalDirectoryTitle,
+.portalEndpointHead,
+.portalEndpointTags {
+  display: flex;
+  align-items: center;
+}
+.portalDirectoryToolbar,
+.portalEndpointHead {
+  justify-content: space-between;
+  gap: 12px;
+}
+.portalDirectoryTitle,
+.portalDirectoryActions,
+.portalEndpointTags,
+.portalEndpointActions {
+  flex-wrap: wrap;
+}
+.portalDirectoryTitle {
+  gap: 8px;
+}
+.portalDirectoryActions {
+  flex: 1;
+  justify-content: flex-end;
+  min-width: 0;
+  gap: 8px;
+}
+.portalDirectoryTitle h2 {
+  font-size: 18px;
+}
+.portalDirectoryTitle .badge,
+.portalEndpointHead .badge {
+  white-space: nowrap;
+}
+.portalDirectoryToolbar .managementSearch input {
+  font-size: 13px;
+}
+.portalDirectoryFilters.hostPills {
+  gap: 6px;
+  margin: 0;
+}
+.portalEndpointGrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+.card.portalEndpoint {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 15px 16px;
+}
+.portalEndpoint h3,
+.portalEndpointTags .badge,
+.portalDirectory dialog h2 {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.portalEndpoint h3 {
+  font-size: 15px;
+  line-height: 1.4;
+}
+.portalEndpointTags {
+  gap: 5px;
+  margin-block: 2px;
+}
+.portalEndpointTags .badge {
+  max-width: 100%;
+  border-radius: 99px;
+}
+.portalByoBadge {
+  --access-tone: var(--chart-3);
+}
+.portalRelayBadge {
+  --access-tone: var(--chart-5);
+}
+.portalRestrictedBadge {
+  --access-tone: var(--info);
+}
+.portalEndpointTags
+  :is(.portalByoBadge, .portalRelayBadge, .portalRestrictedBadge) {
+  background: color-mix(in oklch, var(--access-tone) 12%, var(--card));
+  color: color-mix(in oklch, var(--access-tone) 72%, var(--foreground));
+}
+.portalEndpointHead .badge,
+.portalRestrictedBadge svg {
+  flex: none;
+}
+.portalEndpointHint,
+.portalSnippet p {
+  color: var(--muted-foreground);
+  font-size: 12px;
+}
+.portalEndpointActions {
+  margin-top: auto;
+  padding-top: 9px;
+  border-top: 1px solid var(--border);
+}
+.portalEndpointActions small {
+  display: flex;
+  align-items: center;
+  min-height: 28px;
+}
+.portalDirectory .empty h3 {
+  color: var(--foreground);
+}
+.portalDirectory .empty button:disabled {
+  cursor: default;
+}
+.portalEndpointQr {
+  display: grid;
+  justify-items: center;
+  gap: 12px;
+  margin: 16px auto 0;
+  max-width: 280px;
+  text-align: center;
+}
+.portalSnippet {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+}
+.hostPills.portalSnippetClients {
+  gap: 5px;
+  min-width: 0;
+  margin: 0;
+}
+.portalSnippetClients button {
+  white-space: normal;
+}
+.portalSnippet pre {
+  margin: 0;
+  padding: 12px;
+  max-height: 42dvh;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--muted);
+  color: var(--foreground);
+  font: 12px / 1.6 var(--font-mono);
+}
+.portalSnippet pre code {
+  padding: 0;
+  font: inherit;
+  background: transparent;
+}
+.portalSnippet > .btn {
+  justify-self: end;
+}
+@media (max-width: 620px) {
+  .portalDirectoryToolbar {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .portalDirectoryToolbar .managementSearch {
+    flex: 1 1 180px;
+    max-width: none;
+  }
+  .portalDirectoryActions {
+    justify-content: flex-start;
+  }
+  .portalEndpointGrid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

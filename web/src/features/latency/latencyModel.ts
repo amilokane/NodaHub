@@ -13,6 +13,18 @@ export function effectiveTargets(node: Node, targets: LatencyTarget[]) {
   );
 }
 
+export function currentLatencyPoints(node: Node, targets: LatencyTarget[]) {
+  const endpoints = new Map(
+    targets.map(({ name, host, port }) => [
+      name,
+      `${host.includes(":") ? `[${host}]` : host}:${port}`,
+    ]),
+  );
+  return (node.latency?.points ?? []).filter(
+    (point) => point.endpoint && endpoints.get(point.name) === point.endpoint,
+  );
+}
+
 export function severity(point: LatencyPointResult) {
   if (!point.ok) return 3;
   if (point.latency_ms >= 300 || point.loss_pct >= 50) return 2;
@@ -41,14 +53,33 @@ export function resultText(
 export async function updateNodeCaches(
   node: Node,
   update: (current: Node) => Node,
+  { insertIfMissing = false } = {},
 ) {
   const detail = [`nodes/${node.id}`];
   await Promise.all([
     client.cancelQueries({ queryKey: ["nodes"], exact: true }),
     client.cancelQueries({ queryKey: detail, exact: true }),
   ]);
-  client.setQueryData<Node[]>(["nodes"], (list) =>
-    list?.map((item) => (item.id === node.id ? update(item) : item)),
-  );
+  client.setQueryData<Node[]>(["nodes"], (list) => {
+    if (insertIfMissing && !list?.some((item) => item.id === node.id)) {
+      return [...(list ?? []), update(node)];
+    }
+    return list?.map((item) => (item.id === node.id ? update(item) : item));
+  });
   client.setQueryData<Node>(detail, (current) => update(current ?? node));
+}
+
+export async function removeNodeCaches(id: number) {
+  const path = `nodes/${id}`;
+  await client.cancelQueries({ queryKey: ["nodes"], exact: true });
+  client.setQueryData<Node[]>(["nodes"], (list) =>
+    list?.filter((item) => item.id !== id),
+  );
+  client.removeQueries({
+    predicate: ({ queryKey: [key, owner] }) =>
+      key === path ||
+      (typeof key === "string" && key.startsWith(`${path}/`)) ||
+      (key === "latencyHistory" && owner === id),
+  });
+  void client.invalidateQueries({ queryKey: ["inbounds"] });
 }

@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/nodahub/nodahub/internal/kernel"
 	"github.com/nodahub/nodahub/internal/kernel/singbox"
@@ -38,15 +39,22 @@ func ValidateTemplate(format, content string) error {
 
 type Endpoint struct {
 	kernel.ProxyEndpoint
-	Node        model.Node
-	KernelType  string
-	DialerProxy string
-	Source      string
-	Insecure    bool
+	Node           model.Node
+	KernelType     string
+	DialerProxy    string
+	Source         string
+	Insecure       bool
+	NodeRole       string
+	AccessMode     string
+	RelayRequired  bool
+	BlockCNInbound bool
 }
 
-func Export(u model.User, ns []model.Node, ins []model.Inbound, now time.Time) ([]Endpoint, error) {
-	return ExportAll(u, ns, ins, nil, nil, now)
+func (e Endpoint) WithRelay(name string) Endpoint {
+	if e.RelayRequired && e.DialerProxy == "" {
+		e.DialerProxy = name
+	}
+	return e
 }
 
 func ExportAll(u model.User, ns []model.Node, ins []model.Inbound, exts []model.ExternalNode, relays []model.Relay, now time.Time) ([]Endpoint, error) {
@@ -60,7 +68,7 @@ func ExportAll(u model.User, ns []model.Node, ins []model.Inbound, exts []model.
 			nodes[n.ID] = n
 		}
 	}
-	used := map[string]bool{"PROXY": true, "Auto": true, "DIRECT": true, "direct": true, "GLOBAL": true, "REJECT": true}
+	used := map[string]bool{"PROXY": true, "Auto": true, "DIRECT": true, "direct": true, "GLOBAL": true, "REJECT": true, residentialGroup: true}
 	add := func(ep Endpoint, base string) Endpoint {
 		ep.Name = base
 		for j := 2; used[ep.Name]; j++ {
@@ -90,12 +98,18 @@ func ExportAll(u model.User, ns []model.Node, ins []model.Inbound, exts []model.
 			if base == "" {
 				base = n.Name + "-" + i.Protocol
 			}
-			managed[i.ID] = add(Endpoint{ProxyEndpoint: ep, Node: n, KernelType: i.KernelType, Source: "managed"}, base)
+			endpoint := Endpoint{ProxyEndpoint: ep, Node: n, KernelType: i.KernelType, Source: "managed",
+				NodeRole: n.NodeRole, AccessMode: n.AccessMode, RelayRequired: n.AccessMode == "byo_relay",
+				BlockCNInbound: n.Routing != nil && n.Routing.BlockCNInbound}
+			if n.AccessMode != "managed_relay_only" {
+				endpoint = add(endpoint, base)
+			}
+			managed[i.ID] = endpoint
 		}
 	}
 	for _, n := range exts {
 		// A managed ID allowlist cannot grant access to an external node.
-		if !n.Enabled || (u.Policy.Mode == "filtered" && (len(u.Policy.NodeIDs) != 0 || len(u.Policy.InboundIDs) != 0)) ||
+		if !n.Enabled || (u.Policy.Mode == "filtered" && (u.Policy.RequireNodeID || u.Policy.RequireInboundID || len(u.Policy.NodeIDs) != 0 || len(u.Policy.InboundIDs) != 0)) ||
 			!model.PolicyAllows(u.Policy, model.Node{Tags: n.Tags}, model.Inbound{Protocol: n.Protocol}) {
 			continue
 		}
@@ -107,7 +121,7 @@ func ExportAll(u model.User, ns []model.Node, ins []model.Inbound, exts []model.
 	}
 	for _, r := range relays {
 		entry, ok := managed[r.EntryInboundID]
-		if !ok || !r.Enabled || r.Mode != "client_chain" {
+		if !ok || entry.AccessMode == "managed_relay_only" || !r.Enabled || r.Mode != "client_chain" {
 			continue
 		}
 		var exit Endpoint
@@ -128,19 +142,26 @@ func ExportAll(u model.User, ns []model.Node, ins []model.Inbound, exts []model.
 	return out, nil
 }
 func DetectFormat(ua, q string) string {
-	switch strings.ToLower(q) {
-	case "mihomo", "singbox", "uri", "base64":
-		return strings.ToLower(q)
+	q = strings.ToLower(strings.TrimSpace(q))
+	switch q {
+	case "mihomo", "singbox", "egern", "surge", "loon", "uri", "base64":
+		return q
 	}
 	ua = strings.ToLower(ua)
 	switch {
-	case strings.Contains(ua, "mihomo"), strings.Contains(ua, "clash"), strings.Contains(ua, "stash"):
+	case strings.Contains(ua, "egern"):
+		return "egern"
+	case strings.Contains(ua, "surge"):
+		return "surge"
+	case strings.Contains(ua, "loon"):
+		return "loon"
+	case strings.Contains(ua, "mihomo"), strings.Contains(ua, "clash"), strings.Contains(ua, "stash"), strings.Contains(ua, "verge"), strings.Contains(ua, "bettbox"):
 		return "mihomo"
 	case strings.Contains(ua, "sing-box"), strings.Contains(ua, "singbox"),
-		strings.Contains(ua, "hiddify"), strings.Contains(ua, "karing"):
+		strings.Contains(ua, "hiddify"), strings.Contains(ua, "karing"), strings.Contains(ua, "nekobox"):
 		return "singbox"
 	}
-	for _, product := range strings.FieldsFunc(ua, func(r rune) bool { return r < 'a' || r > 'z' }) {
+	for _, product := range strings.FieldsFunc(ua, func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) && r != '_' }) {
 		switch product {
 		case "sfa", "sfi", "sfm":
 			return "singbox"
@@ -342,10 +363,6 @@ func mergeNamed(generated []obj, existing any, key string) []obj {
 	}
 	return generated
 }
-func Render(format string, eps []Endpoint, tmpl string) ([]byte, error) {
-	body, _, err := RenderWithCount(format, eps, tmpl)
-	return body, err
-}
 
 // RenderWithCount reports the number of authorized endpoints represented in
 // the output. Generated groups and custom template outbounds are excluded.
@@ -363,27 +380,35 @@ func RenderWithCount(format string, eps []Endpoint, tmpl string) ([]byte, int, e
 		}
 		return b, len(lines), nil
 	}
-	cfg := obj{}
-	nodes := []obj{}
-	names := []string{}
-	mih := format == "mihomo"
-	unsupported := make(map[string]bool)
-	if format == "singbox" {
-		for _, ep := range eps {
-			if ep.Config.Transport == "xhttp" {
-				unsupported[ep.Name] = true
-			}
-		}
+	switch format {
+	case "mihomo", "egern", "surge", "loon", "singbox":
+	default:
+		return nil, 0, errors.New("unknown format")
 	}
-	for _, e := range eps {
-		if unsupported[e.Name] || unsupported[e.DialerProxy] {
-			continue
-		}
-		nodes = append(nodes, e.proxy(mih))
-		names = append(names, e.Name)
+	rendered, groups := clientNodes(format, eps)
+	if format == "surge" || format == "loon" {
+		return renderProfile(format, rendered), len(rendered), nil
+	}
+	cfg := obj{}
+	nodes := make([]obj, 0, len(rendered))
+	for _, node := range rendered {
+		nodes = append(nodes, node.config)
 	}
 	const testURL = "https://www.gstatic.com/generate_204"
-	if mih {
+	if format == "egern" {
+		policies := []obj{
+			{"select": obj{"name": "PROXY", "policies": groups.selector}},
+			{"auto_test": obj{"name": "Auto", "policies": groups.auto}},
+		}
+		if len(groups.residential) > 0 {
+			policies = append(policies, obj{"select": obj{"name": residentialGroup, "policies": groups.residential}})
+		}
+		cfg["proxies"], cfg["policy_groups"] = nodes, policies
+		cfg["rules"] = []obj{{"default": obj{"policy": "PROXY"}}}
+		data, err := yaml.Marshal(cfg)
+		return data, len(nodes), err
+	}
+	if format == "mihomo" {
 		cfg["mixed-port"] = 7890
 		cfg["mode"] = "rule"
 		cfg["rules"] = []string{"MATCH,PROXY"}
@@ -393,16 +418,16 @@ func RenderWithCount(format string, eps []Endpoint, tmpl string) ([]byte, int, e
 			}
 		}
 		cfg["proxies"] = nodes
-		if len(names) == 0 {
-			names = []string{"DIRECT"}
+		generated := []obj{
+			{"name": "PROXY", "type": "select", "proxies": groups.selector},
+			{"name": "Auto", "type": "url-test", "proxies": groups.auto, "url": testURL, "interval": 300},
 		}
-		groups := []obj{{"name": "PROXY", "type": "select", "proxies": append([]string{"Auto"}, names...)}, {"name": "Auto", "type": "url-test", "proxies": names, "url": testURL, "interval": 300}}
-		cfg["proxy-groups"] = mergeNamed(groups, cfg["proxy-groups"], "name")
+		if len(groups.residential) > 0 {
+			generated = append(generated, obj{"name": residentialGroup, "type": "select", "proxies": groups.residential})
+		}
+		cfg["proxy-groups"] = mergeNamed(generated, cfg["proxy-groups"], "name")
 		data, err := yaml.Marshal(cfg)
 		return data, len(nodes), err
-	}
-	if format != "singbox" {
-		return nil, 0, errors.New("unknown format")
 	}
 	cfg["inbounds"] = []obj{{"type": "mixed", "tag": "mixed-in", "listen": "127.0.0.1", "listen_port": 2080}}
 	cfg["route"] = obj{"final": "PROXY"}
@@ -411,10 +436,13 @@ func RenderWithCount(format string, eps []Endpoint, tmpl string) ([]byte, int, e
 			return nil, 0, errors.New("invalid singbox template")
 		}
 	}
-	if len(names) == 0 {
-		names = []string{"direct"}
+	out := []obj{
+		{"type": "selector", "tag": "PROXY", "outbounds": groups.selector},
+		{"type": "urltest", "tag": "Auto", "url": testURL, "interval": "5m", "outbounds": groups.auto},
 	}
-	out := []obj{{"type": "selector", "tag": "PROXY", "outbounds": append([]string{"Auto"}, names...)}, {"type": "urltest", "tag": "Auto", "url": testURL, "interval": "5m", "outbounds": names}}
+	if len(groups.residential) > 0 {
+		out = append(out, obj{"type": "selector", "tag": residentialGroup, "outbounds": groups.residential})
+	}
 	out = append(append(out, nodes...), obj{"tag": "direct", "type": "direct"})
 	cfg["outbounds"] = mergeNamed(out, cfg["outbounds"], "tag")
 	data, err := json.MarshalIndent(cfg, "", "  ")

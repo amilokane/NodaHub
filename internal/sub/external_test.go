@@ -15,6 +15,9 @@ import (
 )
 
 func TestExternalShareProtocols(t *testing.T) {
+	if nodes, errs := ParseExternalURIs("ss://YWVzLTEyOC1nY206cHc@proxy.test:8388/?plugin=obfs-local#node"); len(nodes) != 0 || len(errs) != 1 {
+		t.Fatal("unsupported SIP002 plugins must produce a per-line import error")
+	}
 	vmess := base64.StdEncoding.EncodeToString([]byte(`{"v":"2","ps":"vm","add":"vm.example","port":443,"id":"uid","net":"ws","host":"front.example","path":"/socket","tls":"tls","alpn":"h2,http/1.1","allowInsecure":true}`))
 	legacy := base64.StdEncoding.EncodeToString([]byte("aes-256-gcm:p@ss:word@[2001:db8::1]:444"))
 	auth := base64.RawURLEncoding.EncodeToString([]byte("aes-128-gcm:p@ss"))
@@ -184,6 +187,9 @@ func TestExportAllPoliciesAndClientChain(t *testing.T) {
 		{model.AccessPolicy{Mode: "filtered", Protocols: []string{"trojan"}}, 1},
 		{model.AccessPolicy{Mode: "filtered", Tags: []string{"guest"}}, 0},
 		{model.AccessPolicy{Mode: "filtered", NodeIDs: []int64{1}, Tags: []string{"paid"}}, 1},
+		{model.AccessPolicy{Mode: "filtered", RequireNodeID: true, Tags: []string{"paid"}}, 1},
+		{model.AccessPolicy{Mode: "filtered", RequireNodeID: true, Protocols: []string{"vless"}}, 0},
+		{model.AccessPolicy{Mode: "filtered", RequireInboundID: true, Tags: []string{"paid"}}, 0},
 		{model.AccessPolicy{Mode: "filtered", InboundIDs: []int64{4}}, 1},
 		{model.AccessPolicy{Mode: "filtered"}, 0},
 	} {

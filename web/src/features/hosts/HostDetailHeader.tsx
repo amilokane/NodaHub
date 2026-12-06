@@ -1,0 +1,151 @@
+import {
+  Check,
+  Copy,
+  MapPin,
+  Pencil,
+  RotateCcw,
+  Terminal,
+  Trash2,
+} from "lucide-react";
+import { useEffect, useState } from "react";
+import { useTranslation } from "react-i18next";
+import { toast } from "sonner";
+import type { Node } from "../../api";
+import { StatusBadge } from "../../components/common";
+import { ActionMenu } from "../../components/common/ManagementTools";
+import { Badge, Button } from "../../components/ui";
+import type { HostAction } from "./HostActions";
+import { HostRoleBadges } from "./HostRoleBadges";
+import { AgentInfo, HostPendingAction } from "./HostSummary";
+
+function uptime(seconds: number, language: string) {
+  const [unit, divisor] =
+    seconds >= 86400
+      ? (["day", 86400] as const)
+      : seconds >= 3600
+        ? (["hour", 3600] as const)
+        : seconds >= 60
+          ? (["minute", 60] as const)
+          : (["second", 1] as const);
+  return new Intl.NumberFormat(language, {
+    style: "unit",
+    unit,
+    unitDisplay: "short",
+  }).format(Math.floor(seconds / divisor));
+}
+
+function CopyAddress({ address }: { address: string }) {
+  const { t } = useTranslation();
+  const [copied, setCopied] = useState(false);
+  useEffect(() => {
+    if (!copied) return;
+    const timer = window.setTimeout(() => setCopied(false), 1800);
+    return () => window.clearTimeout(timer);
+  }, [copied]);
+  const Icon = copied ? Check : Copy;
+  return (
+    <button
+      type="button"
+      className="detailCopyAddress"
+      aria-label={t("hostDetail.copyAddress", { address })}
+      title={t("hostDetail.copyAddress", { address })}
+      onClick={async () => {
+        try {
+          await navigator.clipboard.writeText(address);
+          setCopied(true);
+          toast.success(t("copied"));
+        } catch {
+          toast.error(t("failed"));
+        }
+      }}
+    >
+      <span>{address}</span>
+      <Icon size={12} aria-hidden="true" />
+    </button>
+  );
+}
+
+export function HostDetailHeader({
+  node,
+  targetsReady,
+  onAction,
+}: {
+  node: Node;
+  targetsReady: boolean;
+  onAction: (action: HostAction) => void;
+}) {
+  const { t, i18n } = useTranslation();
+  return (
+    <header className="hostDetailHeader">
+      <div className="hostDetailIdentity">
+        <div className="detailIdentityLine">
+          <h1>{node.name}</h1>
+          <StatusBadge online={node.online} />
+          <HostRoleBadges node={node} />
+          <HostPendingAction node={node} />
+          {node.tags?.map((tag) => (
+            <Badge className="detailTag" key={tag} title={tag}>
+              {tag}
+            </Badge>
+          ))}
+        </div>
+        <div className="detailMeta">
+          {node.host && <CopyAddress key={node.host} address={node.host} />}
+          <AgentInfo node={node} />
+          {node.online && node.uptime_sec > 0 && (
+            <small>
+              {t("hostDetail.uptime", {
+                time: uptime(node.uptime_sec, i18n.language),
+              })}
+            </small>
+          )}
+        </div>
+        {node.remark && (
+          <p className="detailRemark" title={node.remark}>
+            {node.remark}
+          </p>
+        )}
+      </div>
+      <div className="detailHeaderActions">
+        <Button className="primary" onClick={() => onAction("deploy")}>
+          <Terminal size={15} aria-hidden="true" />
+          {t("hostDetail.deploy")}
+        </Button>
+        <Button onClick={() => onAction("edit")}>
+          <Pencil size={14} aria-hidden="true" />
+          {t("edit")}
+        </Button>
+        <ActionMenu
+          aria-label={t("hostsUI.more", { name: node.name })}
+          groups={[
+            [
+              {
+                id: "targets",
+                label: t("hostDetail.targets"),
+                icon: <MapPin size={15} />,
+                disabled: !targetsReady,
+                onSelect: () => onAction("targets"),
+              },
+              {
+                id: "reset",
+                label: t("hostDetail.resetToken"),
+                icon: <RotateCcw size={15} />,
+                disabled: Boolean(node.pending_action),
+                onSelect: () => onAction("reset"),
+              },
+            ],
+            [
+              {
+                id: "remove",
+                label: t("remove"),
+                icon: <Trash2 size={15} />,
+                danger: true,
+                onSelect: () => onAction("remove"),
+              },
+            ],
+          ]}
+        />
+      </div>
+    </header>
+  );
+}

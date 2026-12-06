@@ -8,10 +8,13 @@ import (
 	"mime"
 	"net"
 	"net/http"
+	"net/url"
 	"regexp"
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/nodahub/nodahub/internal/model"
@@ -66,7 +69,7 @@ func (s *Server) dynamicSubscription(w http.ResponseWriter, r *http.Request, web
 		if webFS == nil {
 			http.NotFound(w, r)
 		} else {
-			http.ServeFileFS(w, r, webFS, "index.html")
+			s.serveIndex(w, r, webFS)
 		}
 		return true
 	}
@@ -153,6 +156,19 @@ func (s *Server) subscription(w http.ResponseWriter, r *http.Request, token stri
 		fail(w, 403, "subscription disabled")
 		return
 	}
+	q, err := url.ParseQuery(r.URL.RawQuery)
+	relay := q.Get("relay")
+	if err != nil || len(q["relay"]) > 1 || !utf8.ValidString(relay) || strings.ContainsFunc(relay, func(r rune) bool {
+		return unicode.IsControl(r) || r == '\u2028' || r == '\u2029'
+	}) {
+		fail(w, 400, "invalid subscription query or relay name")
+		return
+	}
+	relay = strings.TrimSpace(relay)
+	if utf8.RuneCountInString(relay) > 128 {
+		fail(w, 400, "relay name exceeds 128 characters")
+		return
+	}
 	eps, e := s.endpoints(u, now)
 	if e != nil {
 		result(w, nil, e)
@@ -164,9 +180,18 @@ func (s *Server) subscription(w http.ResponseWriter, r *http.Request, token stri
 			return
 		}
 		link := base + "/" + settings.SubPath + "/" + u.SubToken
-		urls := map[string]string{"auto": link}
-		for _, f := range []string{"mihomo", "singbox", "uri", "base64"} {
-			urls[f] = link + "?format=" + f
+		params := url.Values{}
+		if relay != "" {
+			params.Set("relay", relay)
+		}
+		auto := link
+		if len(params) > 0 {
+			auto += "?" + params.Encode()
+		}
+		urls := map[string]string{"auto": auto}
+		for _, f := range []string{"mihomo", "singbox", "egern", "surge", "loon", "uri", "base64"} {
+			params.Set("format", f)
+			urls[f] = link + "?" + params.Encode()
 		}
 		out := []map[string]any{}
 		for _, ep := range eps {
@@ -174,16 +199,34 @@ func (s *Server) subscription(w http.ResponseWriter, r *http.Request, token stri
 			if tags == nil {
 				tags = []string{}
 			}
-			out = append(out, map[string]any{"name": ep.Name, "node_name": ep.Node.Name, "tags": tags, "kernel_type": ep.KernelType, "protocol": ep.Protocol, "transport": ep.Config.Transport, "security": ep.Config.Security, "online": ep.Node.Online, "uri": ep.URI(), "source": ep.Source, "dialer_proxy": ep.DialerProxy})
+			uri := ep.URI() // A BYO exit can also be copied into a manually configured chain.
+			ep = ep.WithRelay(relay)
+			// Only managed endpoints have an Agent that can report availability.
+			var online *bool
+			if ep.Node.ID != 0 {
+				online = &ep.Node.Online
+			}
+			item := map[string]any{
+				"name": ep.Name, "node_name": ep.Node.Name, "tags": tags, "kernel_type": ep.KernelType,
+				"protocol": ep.Protocol, "transport": ep.Config.Transport, "security": ep.Config.Security,
+				"online": online, "uri": uri, "source": ep.Source, "dialer_proxy": ep.DialerProxy,
+				"node_role": ep.NodeRole, "access_mode": ep.AccessMode, "relay_required": ep.RelayRequired,
+				"block_cn_inbound": ep.BlockCNInbound,
+			}
+			if ep.RelayRequired {
+				item["snippets"] = ep.Snippets()
+			}
+			out = append(out, item)
 		}
-		if err := s.recordSubPull(r, u, "portal", len(out)); err != nil {
-			result(w, nil, err)
-			return
-		}
-		reply(w, 200, map[string]any{"username": u.Username, "status": status, "upload_used": u.UploadUsed, "download_used": u.DownloadUsed, "traffic_used": u.TrafficUsed, "traffic_limit": u.TrafficLimit, "reset_day": u.ResetDay, "expire_at": u.ExpireAt, "sub_url": link, "urls": urls, "endpoints": out})
+		reply(w, 200, map[string]any{"username": u.Username, "status": status, "upload_used": u.UploadUsed, "download_used": u.DownloadUsed, "traffic_used": u.TrafficUsed, "traffic_limit": u.TrafficLimit, "reset_day": u.ResetDay, "expire_at": u.ExpireAt, "sub_url": auto, "urls": urls, "endpoints": out})
 		return
 	}
-	f := sub.DetectFormat(r.UserAgent(), r.URL.Query().Get("format"))
+	f := sub.DetectFormat(r.UserAgent(), q.Get("format"))
+	if relay != "" && f != "uri" && f != "base64" {
+		for i := range eps {
+			eps[i] = eps[i].WithRelay(relay)
+		}
+	}
 	var tmpl string
 	if f == "singbox" || f == "mihomo" {
 		t, e := s.store.DefaultTemplate(f)
@@ -206,8 +249,10 @@ func (s *Server) subscription(w http.ResponseWriter, r *http.Request, token stri
 	switch f {
 	case "singbox":
 		suffix, typ = ".json", "application/json"
-	case "mihomo":
+	case "mihomo", "egern":
 		suffix, typ = ".yaml", "application/yaml"
+	case "surge", "loon":
+		suffix = ".conf"
 	}
 	h := w.Header()
 	h.Set("Content-Type", typ)

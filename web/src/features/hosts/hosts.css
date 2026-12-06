@@ -113,6 +113,7 @@
 }
 .hostIdentity {
   flex: 1;
+  flex-wrap: wrap;
 }
 .hostIdentity .statusDot {
   margin-inline: 2px 1px;
@@ -161,11 +162,8 @@
   flex: none;
   font-size: 10px;
 }
-.hostMetadata,
-.hostAddress {
-  font-family: var(--font-mono);
-}
 .hostMetadata {
+  font-family: var(--font-mono);
   font-size: 11px;
   line-height: 1.45;
 }
@@ -290,57 +288,6 @@
 .hostActions {
   flex: none;
   justify-content: flex-end;
-}
-.hostActions .hostMore {
-  min-height: 25px;
-  width: 27px;
-  padding: 0;
-  border-color: transparent;
-  background: transparent;
-  color: var(--muted-foreground);
-  opacity: 0.58;
-}
-.hostCard:hover .hostMore,
-.hostMore:focus-visible,
-.hostTable tr:hover .hostMore,
-.hostActions:focus-within .hostMore {
-  opacity: 1;
-}
-.hostActions .hostMore:hover {
-  color: var(--foreground);
-  background: var(--muted);
-}
-.hostActionMenu {
-  position: fixed;
-  inset: auto;
-  margin: 0;
-  min-width: 154px;
-  padding: 4px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: var(--popover);
-  color: var(--popover-foreground);
-  box-shadow: 0 4px 14px color-mix(in oklch, var(--foreground) 12%, transparent);
-}
-.hostActionMenu :is(button, a) {
-  display: flex;
-  align-items: center;
-  width: 100%;
-  gap: 8px;
-  border-radius: 4px;
-  padding: 6px 8px;
-  font-size: 12px;
-}
-.hostActionMenu .danger {
-  margin-top: 4px;
-  border-top: 1px solid var(--border);
-  border-start-start-radius: 0;
-  border-start-end-radius: 0;
-  padding-top: 8px;
-}
-.hostActionMenu :is(button, a):hover,
-.hostActionMenu :is(button, a):focus-visible {
-  background: var(--muted);
 }
 @media (max-width: 540px) {
   .hostToolbar .managementSearch {

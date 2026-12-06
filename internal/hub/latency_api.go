@@ -3,6 +3,7 @@ package hub
 import (
 	"errors"
 	"net/http"
+	"slices"
 	"strconv"
 	"time"
 
@@ -53,6 +54,7 @@ func (s *Server) nodeLatencyTargets(w http.ResponseWriter, r *http.Request) {
 		result(w, nil, err)
 		return
 	}
+	previous := resolveNodeTargets(settings.LatencyTargets, node)
 	node.LatencyTargets = nil
 	if *in.Custom {
 		available := make(map[string]bool, len(settings.LatencyTargets))
@@ -68,19 +70,27 @@ func (s *Server) nodeLatencyTargets(w http.ResponseWriter, r *http.Request) {
 		}
 		node.LatencyTargets = &model.NodeLatencyTargets{Points: in.Points}
 	}
-	clearLatest := len(resolveNodeTargets(settings.LatencyTargets, node)) == 0
-	if err = s.store.SetNodeLatencyTargets(id, node.LatencyTargets, clearLatest); err != nil {
+	current := resolveNodeTargets(settings.LatencyTargets, node)
+	changed := !slices.Equal(previous, current)
+	var latest *model.NodeLatency
+	if changed || len(current) == 0 {
+		res := s.retainedLatency(id, current)
+		latest = &res
+	}
+	if err = s.store.SetNodeLatencyTargets(id, node.LatencyTargets, latest); err != nil {
 		result(w, nil, err)
 		return
 	}
-	if clearLatest {
-		s.WS.setLatency(id, model.NodeLatency{})
+	if latest != nil {
+		s.WS.setLatency(id, *latest)
+		s.WS.setRoute(id, model.NodeRoute{})
 	}
 	node, err = s.store.GetNode(id)
 	if err == nil {
 		s.WS.merge(&node)
-		if node.Online && !clearLatest {
+		if changed && node.Online && len(current) > 0 {
 			go s.probeInBackground(id)
+			go s.routeInBackground(id)
 		}
 	}
 	result(w, node, err)
@@ -93,10 +103,12 @@ func (s *Server) latencyHistory(w http.ResponseWriter, r *http.Request) {
 	switch period {
 	case "", "24h":
 		period = "24h"
+	case "3d":
+		duration *= 3
 	case "7d":
 		duration *= 7
 	default:
-		fail(w, 400, "range must be 24h or 7d")
+		fail(w, 400, "range must be 24h, 3d or 7d")
 		return
 	}
 	if _, err := s.store.GetNode(id); err != nil {
@@ -115,17 +127,20 @@ func (s *Server) latencyHistory(w http.ResponseWriter, r *http.Request) {
 		LossPct   float64 `json:"loss_pct"`
 	}
 	type series struct {
-		Name   string  `json:"name"`
-		Points []point `json:"points"`
+		Name     string  `json:"name"`
+		Endpoint string  `json:"endpoint,omitempty"`
+		Points   []point `json:"points"`
 	}
-	seriesByName := make(map[string]int)
+	type target struct{ name, endpoint string }
+	seriesByTarget := make(map[target]int)
 	seriesList := []series{}
 	for _, row := range samples {
-		i, found := seriesByName[row.TargetName]
+		key := target{row.TargetName, row.Endpoint}
+		i, found := seriesByTarget[key]
 		if !found {
 			i = len(seriesList)
-			seriesByName[row.TargetName] = i
-			seriesList = append(seriesList, series{Name: row.TargetName})
+			seriesByTarget[key] = i
+			seriesList = append(seriesList, series{Name: row.TargetName, Endpoint: row.Endpoint})
 		}
 		seriesList[i].Points = append(seriesList[i].Points, point{row.SampledAt, row.OK, row.LatencyMs, row.LossPct})
 	}

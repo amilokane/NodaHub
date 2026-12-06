@@ -60,6 +60,7 @@ export function InboundManager({
   const [search, setSearch] = useState("");
   const [view, setView] = useState<ListView>("cards");
   const [modal, open] = useState<Modal | null>(null);
+  const hostDetail = nodeId !== undefined;
   const byId = new Map(hosts.map((h) => [h.id, h]));
   const counts = new Map<number, number>();
   for (const i of records)
@@ -70,7 +71,7 @@ export function InboundManager({
       (!kernel || i.kernel_type === kernel) &&
       (!owner || i.node_id === owner) &&
       (!protocol || i.protocol === protocol) &&
-      [i.name, byId.get(i.node_id)?.name, i.port, i.protocol]
+      [i.name, hostDetail ? "" : byId.get(i.node_id)?.name, i.port, i.protocol]
         .join(" ")
         .toLowerCase()
         .includes(query),
@@ -135,6 +136,7 @@ export function InboundManager({
       item={item}
       host={byId.get(item.node_id)}
       kernel={kernels.find((k) => k.type === item.kernel_type)}
+      hostDetail={hostDetail}
       view={view}
       sharing={share.isPending}
       onShare={() => {
@@ -153,9 +155,7 @@ export function InboundManager({
 
   return (
     <>
-      {nodeId ? (
-        <h2 className="sectionHead">{t("inboundManagement")}</h2>
-      ) : (
+      {!hostDetail && (
         <>
           {!hideHeader && (
             <PageHeader title={t("nodes")} desc={t("inboundsDesc")} />
@@ -189,7 +189,7 @@ export function InboundManager({
       )}
       <div className="managementToolbar">
         <SearchBox
-          label={t("inboundSearch")}
+          label={t(hostDetail ? "hostDetail.inboundSearch" : "inboundSearch")}
           value={search}
           onChange={setSearch}
         />
@@ -236,24 +236,16 @@ export function InboundManager({
       ) : (
         <div className="managementTableWrap">
           <table
-            className="managementTable inboundTable"
+            className={`managementTable inboundTable${hostDetail ? " hostInboundTable" : ""}`}
             aria-label={t("nodes")}
           >
             <thead>
               <tr>
-                {(
-                  [
-                    "management.endpoint",
-                    "management.stack",
-                    "port",
-                    "ownerHost",
-                    "management.actions",
-                  ] as const
-                ).map((key) => (
-                  <th scope="col" key={key}>
-                    {t(key)}
-                  </th>
-                ))}
+                <th scope="col">{t("management.endpoint")}</th>
+                <th scope="col">{t("management.stack")}</th>
+                <th scope="col">{t("port")}</th>
+                {!hostDetail && <th scope="col">{t("ownerHost")}</th>}
+                <th scope="col">{t("management.actions")}</th>
               </tr>
             </thead>
             <tbody>{rows}</tbody>

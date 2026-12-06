@@ -30,9 +30,6 @@ export function Select(p: ComponentProps<"select">) {
 export function Switch(p: ComponentProps<"input">) {
   return <input {...p} type="checkbox" className="switch" />;
 }
-export function Separator() {
-  return <hr />;
-}
 export function Skeleton() {
   const { t } = useTranslation();
   return <output className="skeleton">{t("loading")}</output>;
@@ -59,43 +56,6 @@ export function Dialog({
       </div>
       {children}
     </dialog>
-  );
-}
-export function DropdownMenu({
-  label,
-  title,
-  children,
-}: { label: ReactNode; title?: string; children: ReactNode }) {
-  const ref = useRef<HTMLDetailsElement>(null);
-  useEffect(() => {
-    const close = (e: PointerEvent) => {
-      if (ref.current && !ref.current.contains(e.target as Node))
-        ref.current.open = false;
-    };
-    document.addEventListener("pointerdown", close);
-    return () => document.removeEventListener("pointerdown", close);
-  }, []);
-  return (
-    <details
-      ref={ref}
-      onBlur={(e) => {
-        if (!e.currentTarget.contains(e.relatedTarget))
-          e.currentTarget.open = false;
-      }}
-      onKeyDown={(e) => {
-        if (e.key === "Escape" && ref.current?.open) {
-          e.preventDefault();
-          e.stopPropagation();
-          ref.current.open = false;
-          ref.current.querySelector("summary")?.focus();
-        }
-      }}
-    >
-      <summary aria-label={title} title={title}>
-        {label}
-      </summary>
-      <div className="popover">{children}</div>
-    </details>
   );
 }
 export function Tabs<T extends string>({

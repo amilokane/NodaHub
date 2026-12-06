@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -14,8 +15,11 @@ import (
 )
 
 // Decode only administrator-editable fields. Runtime state and credentials are server-owned.
-func editNode(w http.ResponseWriter, r *http.Request, n *model.Node) bool {
+func editNode(w http.ResponseWriter, r *http.Request, n *model.Node) (ok, routingEdited bool) {
 	in := struct {
+		NodeRole   *string         `json:"node_role"`
+		AccessMode *string         `json:"access_mode"`
+		Routing    json.RawMessage `json:"routing"`
 		Name       *string         `json:"name"`
 		Host       *string         `json:"host"`
 		Tags       *[]string       `json:"tags"`
@@ -27,7 +31,29 @@ func editNode(w http.ResponseWriter, r *http.Request, n *model.Node) bool {
 		Remark     *string         `json:"remark"`
 	}{}
 	if !body(w, r, &in) {
-		return false
+		return false, false
+	}
+	if in.NodeRole != nil {
+		n.NodeRole = *in.NodeRole
+	}
+	if in.AccessMode != nil {
+		n.AccessMode = *in.AccessMode
+	}
+	if in.Routing != nil {
+		var routing *model.NodeRouting
+		if err := json.Unmarshal(in.Routing, &routing); err != nil {
+			fail(w, 400, "invalid routing")
+			return false, false
+		}
+		if err := validateRouting(routing); err != nil {
+			fail(w, 400, err.Error())
+			return false, false
+		}
+		n.Routing = routing
+	}
+	if err := n.ValidateAccess(); err != nil {
+		fail(w, 400, err.Error())
+		return false, false
 	}
 	if in.Name != nil {
 		n.Name = strings.TrimSpace(*in.Name)
@@ -53,7 +79,7 @@ func editNode(w http.ResponseWriter, r *http.Request, n *model.Node) bool {
 	if in.Expire != nil {
 		if json.Unmarshal(in.Expire, &n.ExpireAt) != nil {
 			fail(w, 400, "invalid expiration date")
-			return false
+			return false, false
 		}
 	}
 	if in.Remark != nil {
@@ -61,10 +87,21 @@ func editNode(w http.ResponseWriter, r *http.Request, n *model.Node) bool {
 	}
 	if n.Name == "" || n.TrafficLimit < 0 || n.TrafficMultiplier < 0 || n.ResetDay < 0 || n.ResetDay > 31 {
 		fail(w, 400, "invalid node configuration")
-		return false
+		return false, false
 	}
-	return true
+	return true, in.Routing != nil
 }
+
+func relayRoleIP(n model.Node) string {
+	if !n.Enabled || n.NodeRole != "relay" {
+		return ""
+	}
+	if ip := publicRelayIP(n.Host); ip.IsValid() {
+		return ip.String()
+	}
+	return ""
+}
+
 func (s *Server) nodes(w http.ResponseWriter, r *http.Request) {
 	if r.Method == "GET" {
 		ns, e := s.store.ListNodes()
@@ -75,14 +112,26 @@ func (s *Server) nodes(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	n := model.Node{Enabled: true, TrafficMultiplier: 1, ResetDay: 1}
-	if !editNode(w, r, &n) {
+	if ok, _ := editNode(w, r, &n); !ok {
 		return
+	}
+	s.gate.Lock()
+	defer s.gate.Unlock()
+	var filtered []model.Inbound
+	if relayRoleIP(n) != "" {
+		var err error
+		filtered, err = s.store.SourceFilteredInbounds()
+		if err != nil {
+			result(w, nil, err)
+			return
+		}
 	}
 	n, e := s.store.CreateNode(n)
 	if e != nil {
 		result(w, nil, e)
 		return
 	}
+	s.syncEntries(filtered)
 	reply(w, 201, n)
 }
 func (s *Server) node(w http.ResponseWriter, r *http.Request) {
@@ -97,46 +146,120 @@ func (s *Server) node(w http.ResponseWriter, r *http.Request) {
 			result(w, nil, err)
 			return
 		}
+		exits, err := s.store.DetourExitsForNode(id)
+		if err != nil {
+			result(w, nil, err)
+			return
+		}
+		entries = append(entries, exits...)
 	}
-	if r.Method == "DELETE" {
+	n, e := s.store.GetNode(id)
+	if e != nil {
+		result(w, nil, e)
+		return
+	}
+	// A node that has never connected, or already confirmed suspension, can
+	// be removed immediately. Keep the token for every outstanding stop.
+	canRemove := !s.WS.online(id) && (n.LastSeenAt == nil || (!n.Enabled && n.PendingAction == "" && n.StopConfirmed))
+	old := n
+	var routingEdited bool
+	if r.Method == "PUT" {
+		var valid bool
+		if valid, routingEdited = editNode(w, r, &n); !valid {
+			return
+		}
+	} else if r.Method == "DELETE" {
+		n.Enabled = false
+	}
+	if relayRoleIP(n) != relayRoleIP(old) {
+		filtered, err := s.store.SourceFilteredInbounds()
+		if err != nil {
+			result(w, nil, err)
+			return
+		}
+		entries = append(entries, filtered...)
+	} else if n.Enabled != old.Enabled || publicRelayIP(n.Host) != publicRelayIP(old.Host) {
+		filtered, err := s.store.SourceDependents(id, 0)
+		if err != nil {
+			result(w, nil, err)
+			return
+		}
+		entries = append(entries, filtered...)
+	}
+	if r.Method == "DELETE" && canRemove {
 		e := s.store.DeleteNode(id)
 		if e == nil {
 			s.WS.Disconnect(id)
 			s.clearOfflineAlert(id)
 			s.WS.setLatency(id, model.NodeLatency{})
+			s.WS.setRoute(id, model.NodeRoute{})
 			s.syncEntries(entries)
 		}
 		result(w, ok, e)
 		return
 	}
-	n, e := s.store.GetNode(id)
-	if e == nil && r.Method == "PUT" {
-		if !editNode(w, r, &n) {
-			return
+	if r.Method == "PUT" || r.Method == "DELETE" {
+		if r.Method == "DELETE" {
+			n.PendingAction = "delete"
 		}
-		e = s.store.UpdateNode(n)
+		if n.Enabled {
+			n.PendingAction = ""
+			n.StopConfirmed = false
+		} else if n.PendingAction == "" && !n.StopConfirmed && (!canRemove || n.LastSeenAt != nil) {
+			n.PendingAction = "disable"
+		}
+		if routingEdited {
+			e = s.store.UpdateNodeWithRouting(n)
+		} else {
+			e = s.store.UpdateNode(n)
+		}
 		if e == nil {
 			s.syncEntries(entries)
-			if !n.Enabled {
-				s.WS.Disconnect(id)
+			if n.PendingAction != "" {
+				s.beginNodeStop(n, s.WS.currentPeer(id))
 				s.clearOfflineAlert(id)
+			} else if n.Enabled && (routingEdited || !old.Enabled || !slices.Equal(old.Tags, n.Tags) || nodeAvailable(old, time.Now()) != nodeAvailable(n, time.Now())) {
+				if old.PendingAction != "" {
+					s.WS.Disconnect(id)
+				}
+				s.syncNodeInbounds(id)
 			}
 			n, e = s.store.GetNode(id)
 		}
 	}
 	s.WS.merge(&n)
+	if e == nil && r.Method == "DELETE" && n.PendingAction != "" {
+		reply(w, http.StatusAccepted, n)
+		return
+	}
 	result(w, n, e)
+}
+
+func (s *Server) syncNodeInbounds(id int64) {
+	if ins, err := s.store.ListInboundsByNode(id); err == nil {
+		s.syncEntries(ins)
+	}
 }
 func (s *Server) reset(w http.ResponseWriter, r *http.Request) {
 	id, _ := strconv.ParseInt(chi.URLParam(r, "id"), 10, 64)
 	s.gate.Lock()
 	defer s.gate.Unlock()
-	if _, e := s.store.ResetToken(id); e != nil {
+	n, e := s.store.GetNode(id)
+	if e != nil {
+		result(w, nil, e)
+		return
+	}
+	if n.PendingAction != "" || !n.Enabled && canConnect(n) {
+		fail(w, http.StatusConflict, "wait for the Agent to confirm shutdown before rotating its token")
+		return
+	}
+	_, e = s.store.ResetToken(id)
+	if e != nil {
 		result(w, nil, e)
 		return
 	}
 	s.WS.Disconnect(id)
-	n, e := s.store.GetNode(id)
+	n, e = s.store.GetNode(id)
 	s.WS.merge(&n)
 	result(w, n, e)
 }
@@ -160,7 +283,24 @@ func (s *Server) install(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	args := "agent --hub-url " + url + " --node-token " + n.Token
-	reply(w, 200, model.InstallInfo{HubURL: url, NodeToken: n.Token, BinaryCmd: "nodahub " + args, SystemdCmd: "sudo systemd-run --unit=nodahub-agent --property=Restart=always /usr/local/bin/nodahub " + args, DockerCompose: fmt.Sprintf("services:\n  agent:\n    image: nodahub/nodahub\n    restart: unless-stopped\n    command: %s\n", args)})
+	compose := fmt.Sprintf(`services:
+  agent:
+    build:
+      context: .
+      dockerfile: deploy/Dockerfile.agent
+    command: ["agent"]
+    restart: unless-stopped
+    network_mode: host
+    environment:
+      NODAHUB_HUB_URL: %q
+      NODAHUB_NODE_TOKEN: %q
+      NODAHUB_DATA_DIR: /agent-data
+    volumes:
+      - agent-data:/agent-data
+volumes:
+  agent-data:
+`, url, n.Token)
+	reply(w, 200, model.InstallInfo{HubURL: url, NodeToken: n.Token, BinaryCmd: "nodahub " + args, SystemdCmd: "sudo bash deploy/install-agent.sh --bin ./nodahub --hub-url " + url + " --node-token " + n.Token, DockerCompose: compose})
 }
 
 var publicURLPattern = regexp.MustCompile(`^https?://[a-zA-Z0-9.\[\]:-]+(/[a-zA-Z0-9._~%/-]*)?$`)
@@ -192,7 +332,7 @@ func (s *Server) settings(w http.ResponseWriter, r *http.Request) {
 		HubPublicURL         *string         `json:"hub_public_url"`
 		GitHubProxy          *string         `json:"github_proxy"`
 		DefaultTheme         *string         `json:"default_theme"`
-		TrafficRetentionDays *int            `json:"traffic_retention_days"`
+		TrafficRetentionDays json.RawMessage `json:"traffic_retention_days"`
 		LatencyTargets       json.RawMessage `json:"latency_targets"`
 		Telegram             json.RawMessage `json:"telegram"`
 	}
@@ -216,17 +356,20 @@ func (s *Server) settings(w http.ResponseWriter, r *http.Request) {
 	if in.HubPublicURL != nil {
 		m.HubPublicURL = *in.HubPublicURL
 		// This URL is interpolated into copyable shell and compose commands.
-		if m.HubPublicURL != "" && !publicURLPattern.MatchString(m.HubPublicURL) {
+		if !validPublicURL(m.HubPublicURL) {
 			fail(w, 400, "invalid public URL")
 			return
 		}
 	}
 	if in.GitHubProxy != nil {
+		if !model.ValidGitHubProxy(*in.GitHubProxy) {
+			fail(w, 400, "GitHub proxy must be an HTTPS base URL without credentials, query or fragment")
+			return
+		}
 		m.GitHubProxy = *in.GitHubProxy
 	}
 	if in.TrafficRetentionDays != nil {
-		m.TrafficRetentionDays = *in.TrafficRetentionDays
-		if m.TrafficRetentionDays < 0 {
+		if string(in.TrafficRetentionDays) == "null" || json.Unmarshal(in.TrafficRetentionDays, &m.TrafficRetentionDays) != nil || m.TrafficRetentionDays < 0 {
 			fail(w, 400, "invalid retention period")
 			return
 		}
@@ -240,6 +383,7 @@ func (s *Server) settings(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	changed := make(map[int64]model.NodeLatency)
 	var toProbe []int64
 	if in.Telegram != nil {
 		if string(in.Telegram) == "null" || json.Unmarshal(in.Telegram, &m.Telegram) != nil {
@@ -261,31 +405,43 @@ func (s *Server) settings(w http.ResponseWriter, r *http.Request) {
 			fail(w, 400, err.Error())
 			return
 		}
-		m.LatencyTargets = targets
 		// Serialize selection changes with the final check of in-flight probes.
 		s.gate.Lock()
 		defer s.gate.Unlock()
-	}
-	if e = s.store.SetMany(m); e != nil {
-		result(w, nil, e)
-		return
-	}
-	if in.LatencyTargets != nil {
-		if nodes, err := s.store.ListNodes(); err == nil {
+		if !slices.Equal(m.LatencyTargets, targets) {
+			nodes, err := s.store.ListNodes()
+			if err != nil {
+				result(w, nil, err)
+				return
+			}
 			for _, n := range nodes {
-				if len(resolveNodeTargets(m.LatencyTargets, n)) == 0 {
-					_ = s.store.InsertLatencySamples(n.ID, model.NodeLatency{})
-					s.WS.setLatency(n.ID, model.NodeLatency{})
-				} else if s.WS.online(n.ID) {
+				previous := resolveNodeTargets(m.LatencyTargets, n)
+				current := resolveNodeTargets(targets, n)
+				if slices.Equal(previous, current) {
+					continue
+				}
+				changed[n.ID] = s.retainedLatency(n.ID, current)
+				if len(current) != 0 && n.Enabled && s.WS.online(n.ID) {
 					toProbe = append(toProbe, n.ID)
 				}
 			}
 		}
+		m.LatencyTargets = targets
+	}
+	if e = s.store.SetManyWithProbeChanges(m, changed); e != nil {
+		result(w, nil, e)
+		return
+	}
+	s.setWebMount(m.HubPublicURL)
+	for id, latest := range changed {
+		s.WS.setRoute(id, model.NodeRoute{})
+		s.WS.setLatency(id, latest)
 	}
 	m, e = s.store.GetAll()
 	result(w, m, e)
 	for _, id := range toProbe {
 		go s.probeInBackground(id)
+		go s.routeInBackground(id)
 	}
 }
 func (s *Server) dashboard(w http.ResponseWriter, r *http.Request) {
@@ -293,12 +449,18 @@ func (s *Server) dashboard(w http.ResponseWriter, r *http.Request) {
 	if e == nil {
 		d.Nodes, e = s.store.ListNodes()
 	}
+	if e != nil {
+		result(w, nil, e)
+		return
+	}
 	now := time.Now()
 	expiringBy := now.Add(14 * 24 * time.Hour)
 	d.NodesTotal = len(d.Nodes)
+	onlineByID := make(map[int64]bool, len(d.Nodes))
 	for i := range d.Nodes {
 		n := &d.Nodes[i]
 		s.WS.merge(n)
+		onlineByID[n.ID] = n.Online
 		if n.Enabled && n.ExpireAt != nil && n.ExpireAt.After(now) && !n.ExpireAt.After(expiringBy) {
 			d.NodesExpiring++
 		}
@@ -310,13 +472,46 @@ func (s *Server) dashboard(w http.ResponseWriter, r *http.Request) {
 		d.TotalUpRate += n.UpRate
 		d.TotalDownRate += n.DownRate
 		d.ActiveConnections += n.ActiveConnections
+		d.ConnectionsUnavailable = d.ConnectionsUnavailable || n.Online && n.ConnectionsUnavailable
 	}
-	result(w, d, e)
+	d.RelaysTotal = len(d.Relays)
+	for i := range d.Relays {
+		rel := &d.Relays[i]
+		rel.EntryOnline = onlineByID[rel.EntryNodeID]
+		if rel.ExitType == "external" {
+			rel.ExitOnline = rel.ExitExists
+		} else if rel.ExitExists {
+			rel.ExitOnline = onlineByID[rel.ExitNodeID]
+		}
+		if !rel.Enabled {
+			continue
+		}
+		d.RelaysEnabled++
+		switch {
+		case !rel.EntryEnabled:
+			rel.Issue = "entry_disabled"
+		case !rel.EntryOnline:
+			rel.Issue = "entry_offline"
+		case !rel.ExitExists:
+			rel.Issue = "exit_missing"
+		case !rel.ExitEnabled:
+			rel.Issue = "exit_disabled"
+		case !rel.ExitOnline:
+			rel.Issue = "exit_offline"
+		default:
+			rel.Healthy = true
+		}
+		if !rel.Healthy {
+			d.RelaysBroken++
+		}
+	}
+	d.RateSeries = s.WS.rateSnapshot(now.Unix())
+	result(w, d, nil)
 }
 
 func (s *Server) publicURL(w http.ResponseWriter, r *http.Request, settings model.SystemSettings) (string, bool) {
 	url := strings.TrimRight(settings.HubPublicURL, "/")
-	if settings.HubPublicURL != "" && !publicURLPattern.MatchString(settings.HubPublicURL) {
+	if !validPublicURL(settings.HubPublicURL) {
 		fail(w, 400, "invalid configured public URL")
 		return "", false
 	}

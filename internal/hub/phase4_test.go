@@ -49,8 +49,13 @@ func TestPhase4PortalAndAccess(t *testing.T) {
 			URLs map[string]string
 		}
 		raw := f.request("GET", "/api/public/sub/"+u.SubToken, "", 200, &data)
-		if data.Endpoints == nil || len(data.Endpoints) != count || data.Status != status || len(data.URLs) != 5 || strings.Contains(raw, u.Password) || strings.Contains(raw, n.Token) && n.Token != "" {
+		if data.Endpoints == nil || len(data.Endpoints) != count || data.Status != status || strings.Contains(raw, u.Password) || strings.Contains(raw, n.Token) && n.Token != "" {
 			t.Fatal(raw)
+		}
+		for _, format := range []string{"auto", "mihomo", "singbox", "uri", "base64", "egern", "surge", "loon"} {
+			if data.URLs[format] == "" {
+				t.Fatalf("missing %s subscription link", format)
+			}
 		}
 		if count == 1 && data.Endpoints[0].Name != "vless" {
 			t.Fatal(raw)

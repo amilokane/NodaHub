@@ -14,6 +14,10 @@ import (
 type sampler struct{ total, idle uint64 }
 
 func (s *sampler) cpu() float64 {
+	if runtime.GOOS == "windows" {
+		total, idle := windowsCPUTimes()
+		return s.cpuDelta(total, idle)
+	}
 	if runtime.GOOS != "linux" {
 		return 0
 	}
@@ -36,6 +40,10 @@ func (s *sampler) cpu() float64 {
 			idle += n
 		}
 	}
+	return s.cpuDelta(total, idle)
+}
+
+func (s *sampler) cpuDelta(total, idle uint64) float64 {
 	t, d := s.total, s.idle
 	s.total, s.idle = total, idle
 	if t == 0 || total <= t || idle < d || idle-d > total-t {
@@ -66,6 +74,10 @@ func diskUsage(dataDir string) (used, total uint64) {
 func (s *sampler) sample(dataDir string) (h p.HeartbeatPayload) {
 	h.DiskUsed, h.DiskTotal = diskUsage(dataDir)
 	h.CPUPercent = s.cpu()
+	if runtime.GOOS == "windows" {
+		h.MemUsed, h.MemTotal = windowsMemory()
+		return
+	}
 	if runtime.GOOS == "linux" {
 		b, _ := os.ReadFile("/proc/meminfo")
 		var free uint64
@@ -87,9 +99,5 @@ func (s *sampler) sample(dataDir string) (h p.HeartbeatPayload) {
 			return
 		}
 	}
-	var m runtime.MemStats
-	runtime.ReadMemStats(&m)
-	h.MemUsed = m.Alloc
-	h.MemTotal = m.Sys
 	return
 }

@@ -1,0 +1,24 @@
+syntax = "proto3";
+package nodahub.statswire;
+option go_package = "github.com/nodahub/nodahub/internal/agent/statswire";
+
+// Wire-compatible client subset of sing-box daemon/started_service.proto and
+// experimental/v2rayapi/stats.proto. The kernel is a separately installed executable.
+message Subscribe { int64 interval = 1; }
+message Connection {
+ string inbound = 2;
+ string user = 10;
+ int64 closed_at = 13;
+ int64 upload = 16;
+ int64 download = 17;
+}
+message Event {
+ int32 type = 1;
+ string id = 2;
+ Connection connection = 3;
+ int64 upload_delta = 4;
+ int64 download_delta = 5;
+}
+message Events { repeated Event events = 1; bool reset = 2; }
+message Stat { string name = 1; int64 value = 2; }
+message Stats { repeated Stat stat = 1; }

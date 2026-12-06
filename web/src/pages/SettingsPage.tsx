@@ -5,17 +5,17 @@ import {
   ShieldCheck,
   SlidersHorizontal,
 } from "lucide-react";
+import { useEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, Navigate, useSearchParams } from "react-router-dom";
 import { type Settings, useResource } from "../api";
 import { ErrorState } from "../components/common";
-import { Badge, Skeleton } from "../components/ui";
+import { Skeleton } from "../components/ui";
 import { LatencySettingsCard } from "../features/latency/LatencySettingsCard";
 import { BackupSettingsTab } from "../features/settings/BackupSettingsTab";
 import { GeneralSettingsTab } from "../features/settings/GeneralSettingsTab";
 import { SecuritySettingsTab } from "../features/settings/SecuritySettingsTab";
 import { TelegramSettingsTab } from "../features/settings/TelegramSettingsTab";
-import "../features/hosts/hosts.css";
 import "../features/settings/settings.css";
 
 const tabs = [
@@ -31,6 +31,14 @@ export default function SettingsPage() {
   const settings = useResource<Settings>("settings");
   const [params] = useSearchParams();
   const active = tabs.find(([key]) => key === params.get("tab"))?.[0];
+  const activeLink = useRef<HTMLAnchorElement>(null);
+  useEffect(() => {
+    const link = activeLink.current;
+    const nav = link?.parentElement;
+    if (active && link && nav && nav.scrollWidth > nav.clientWidth) {
+      link.scrollIntoView({ block: "nearest", inline: "nearest" });
+    }
+  }, [active]);
   function search(tab: (typeof tabs)[number][0]) {
     const next = new URLSearchParams(params);
     next.set("tab", tab);
@@ -38,39 +46,26 @@ export default function SettingsPage() {
   }
   if (!active) return <Navigate replace to={search("general")} />;
   const data = settings.data;
-  const version = data?.version.replace(/^v/i, "");
   return (
-    <>
-      <header className="hostPageHead settingsHead">
-        <div>
-          <h1>{t("settings")}</h1>
-          <p>{t("settingsDesc")}</p>
-        </div>
-        {version && (
-          <Badge
-            className="settingsVersion"
-            title={t("settingsUI.buildVersion", { version })}
-          >
-            {t("settingsUI.version", { version: version.split(/[-+]/)[0] })}
-          </Badge>
-        )}
+    <div className="settingsShell">
+      <header className="settingsHead">
+        <h1>{t("settings")}</h1>
+        <p>{t("settingsDesc")}</p>
       </header>
-      <nav
-        className="hostTabs settingsTabs"
-        aria-label={t("settingsUI.navigation")}
-      >
+      <nav className="settingsNav" aria-label={t("settingsUI.navigation")}>
         {tabs.map(([tab, Icon]) => (
           <Link
             key={tab}
+            ref={active === tab ? activeLink : undefined}
             to={search(tab)}
             aria-current={active === tab ? "page" : undefined}
           >
-            <Icon size={15} aria-hidden="true" />
+            <Icon size={15} strokeWidth={1.75} aria-hidden="true" />
             {t(`settingsUI.tabs.${tab}`)}
           </Link>
         ))}
       </nav>
-      <div className="settingsCanvas" data-tab={active}>
+      <div className="settingsCanvas">
         {active === "backup" ? (
           <BackupSettingsTab />
         ) : active === "security" ? (
@@ -89,6 +84,6 @@ export default function SettingsPage() {
           <TelegramSettingsTab settings={data} />
         )}
       </div>
-    </>
+    </div>
   );
 }

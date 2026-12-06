@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"strings"
 	"time"
 
@@ -37,14 +38,28 @@ type Backup struct {
 type BackupRow map[string]any
 
 type BackupData struct {
-	Settings      map[string]string `json:"settings"`
-	Certificates  []BackupRow       `json:"certificates"`
-	Nodes         []BackupRow       `json:"nodes"`
-	Inbounds      []BackupRow       `json:"inbounds"`
-	Users         []BackupRow       `json:"users"`
-	Templates     []BackupRow       `json:"sub_templates"`
-	ExternalNodes []BackupRow       `json:"external_nodes"`
-	Relays        []BackupRow       `json:"relays"`
+	Sequences      map[string]int64      `json:"sequences,omitempty"`
+	TrafficStreams []backupTrafficStream `json:"traffic_streams,omitempty"`
+	Settings       map[string]string     `json:"settings"`
+	Certificates   []BackupRow           `json:"certificates"`
+	Nodes          []BackupRow           `json:"nodes"`
+	NodeRoutes     []BackupRow           `json:"node_routes"`
+	Inbounds       []BackupRow           `json:"inbounds"`
+	Users          []BackupRow           `json:"users"`
+	Templates      []BackupRow           `json:"sub_templates"`
+	ExternalNodes  []BackupRow           `json:"external_nodes"`
+	Relays         []BackupRow           `json:"relays"`
+}
+
+// Only configuration tables with AUTOINCREMENT travel in a backup.
+var backupSequenceTables = []string{"certificates", "nodes", "inbounds", "users", "sub_templates", "external_nodes", "relays"}
+
+// Watermarks belong to the quota snapshot: an unacknowledged batch can be
+// replayed after restoring a backup on another Hub.
+type backupTrafficStream struct {
+	Node     int64  `json:"node_id"`
+	Stream   string `json:"stream"`
+	Sequence int64  `json:"sequence"`
 }
 type backupTable struct {
 	name, columns string
@@ -56,6 +71,7 @@ func (d *BackupData) tables() []backupTable {
 	return []backupTable{
 		{"certificates", "id,name,domain,san_domains,provider,acme_challenge,acme_email,dns_config_json,cert_pem,key_pem,not_after,auto_renew,last_error,created_at,updated_at", &d.Certificates},
 		{"nodes", nodeColumns, &d.Nodes},
+		{"node_routes", "node_id,result_json,checked_at", &d.NodeRoutes},
 		{"inbounds", inCols, &d.Inbounds},
 		{"users", userCols, &d.Users},
 		{"sub_templates", templateCols, &d.Templates},
@@ -77,6 +93,16 @@ func (s *Store) ExportBackup(ctx context.Context) (*Backup, error) {
 	}
 	defer tx.Rollback()
 	data := BackupData{Settings: make(map[string]string)}
+	data.Sequences = make(map[string]int64)
+	for _, table := range backupSequenceTables {
+		var seq int64
+		err := tx.QueryRowContext(ctx, "SELECT seq FROM sqlite_sequence WHERE name=?", table).Scan(&seq)
+		if err == nil {
+			data.Sequences[table] = seq
+		} else if !errors.Is(err, sql.ErrNoRows) {
+			return nil, err
+		}
+	}
 	rows, err := tx.QueryContext(ctx, "SELECT key,value FROM settings")
 	if err != nil {
 		return nil, err
@@ -92,6 +118,21 @@ func (s *Store) ExportBackup(ctx context.Context) (*Backup, error) {
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
+	marks, err := tx.QueryContext(ctx, "SELECT node_id,stream,sequence FROM traffic_streams ORDER BY node_id,stream")
+	if err != nil {
+		return nil, err
+	}
+	defer marks.Close()
+	for marks.Next() {
+		var mark backupTrafficStream
+		if err = marks.Scan(&mark.Node, &mark.Stream, &mark.Sequence); err != nil {
+			return nil, err
+		}
+		data.TrafficStreams = append(data.TrafficStreams, mark)
+	}
+	if err = marks.Err(); err != nil {
+		return nil, err
+	}
 	for _, table := range data.tables() {
 		if err := exportRows(ctx, tx, table); err != nil {
 			return nil, err
@@ -103,7 +144,8 @@ func (s *Store) ExportBackup(ctx context.Context) (*Backup, error) {
 	return &Backup{Format: BackupFormat, SchemaVersion: SchemaVersion, AppVersion: version.Version, ExportedAt: time.Now().UTC(), Counts: data.Counts(), Data: &data}, nil
 }
 func exportRows(ctx context.Context, tx *sql.Tx, table backupTable) error {
-	rows, err := tx.QueryContext(ctx, "SELECT "+table.columns+" FROM "+table.name+" ORDER BY id")
+	// Each allowlisted projection begins with the table's primary key.
+	rows, err := tx.QueryContext(ctx, "SELECT "+table.columns+" FROM "+table.name+" ORDER BY 1")
 	if err != nil {
 		return err
 	}
@@ -164,7 +206,7 @@ func validBackupValue(col string, value any) bool {
 		return integer && n >= 0 && n <= 65535 && (n > 0 || col == "share_port")
 	case "auto_renew", "enabled", "is_default":
 		return integer && (n == 0 || n == 1)
-	case "traffic_limit", "traffic_used", "upload_used", "download_used", "not_after", "expire_at", "reset_day":
+	case "traffic_limit", "traffic_used", "upload_used", "download_used", "not_after", "expire_at", "reset_day", "checked_at":
 		return integer && n >= 0 && (col != "reset_day" || n <= 31)
 	case "sort_order":
 		return integer
@@ -187,7 +229,7 @@ func validBackupValue(col string, value any) bool {
 		if json.Unmarshal([]byte(s), &node) != nil || node == nil {
 			return false
 		}
-		return strings.TrimSpace(node.Name) != "" && node.TrafficLimit >= 0 && node.TrafficMultiplier >= 0 &&
+		return node.ValidateAccess() == nil && strings.TrimSpace(node.Name) != "" && node.TrafficLimit >= 0 && node.TrafficMultiplier >= 0 &&
 			node.UploadUsed >= 0 && node.DownloadUsed >= 0 && node.TrafficUsed >= 0 && node.ResetDay >= 0 && node.ResetDay <= 31
 	case "policy_json":
 		var policy *model.AccessPolicy
@@ -209,6 +251,22 @@ func validBackupValue(col string, value any) bool {
 // Called after checking the types of every column in the row.
 func validateBackupRow(table string, row BackupRow) error {
 	switch table {
+	case "external_nodes":
+		port, _ := backupInteger(row["port"])
+		node := model.ExternalNode{Name: row["name"].(string), Host: row["host"].(string), Port: int(port),
+			Protocol: row["protocol"].(string), ConfigJSON: row["config_json"].(string), RawURI: row["raw_uri"].(string)}
+		if strings.TrimSpace(node.Name) == "" {
+			return invalidField(table, "name")
+		}
+		if _, err := sub.ExternalNodeToEndpoint(node); err != nil {
+			return fmt.Errorf("%w: %s", ErrInvalidBackup, err)
+		}
+	case "node_routes":
+		var route model.NodeRoute
+		checkedAt, _ := backupInteger(row["checked_at"])
+		if json.Unmarshal([]byte(row["result_json"].(string)), &route) != nil || route.Points == nil || route.CheckedAt != checkedAt {
+			return invalidField(table, "result_json")
+		}
 	case "sub_templates":
 		if err := sub.ValidateTemplate(row["format"].(string), row["content"].(string)); err != nil {
 			return invalidField(table, "template")
@@ -226,16 +284,22 @@ func validateBackupRow(table string, row BackupRow) error {
 		if cert, ok := backupInteger(row["cert_id"]); ok || enabled == 0 {
 			in.CertID = &cert
 		}
-		if err := a.ValidateInbound(in); err != nil {
-			return invalidField(table, "configuration")
+		if err := a.NormalizeInbound(&in); err != nil {
+			return fmt.Errorf("%w: %v", invalidField(table, "configuration"), err)
 		}
+		row["config_json"] = in.ConfigJSON
 	case "relays":
+		mode, exitType := row["mode"], row["exit_type"]
+		if mode != "client_chain" && mode != "server_detour" || exitType != "external" && exitType != "inbound" {
+			return invalidField(table, "mode or exit_type")
+		}
 		external := row["exit_external_id"] != nil
 		inbound := row["exit_inbound_id"] != nil
-		if external == inbound {
-			return invalidField(table, "exit")
+		if !external && !inbound && mode == "server_detour" {
+			// The referenced exit was deleted. This entry rejects traffic.
+			return nil
 		}
-		if (row["exit_type"] == "external" && !external) || (row["exit_type"] == "inbound" && !inbound) {
+		if external == inbound || (exitType == "external") != external {
 			return invalidField(table, "exit_type")
 		}
 	}
@@ -243,8 +307,18 @@ func validateBackupRow(table string, row BackupRow) error {
 }
 
 func (b *Backup) Validate() error {
-	if b == nil || b.Format != BackupFormat || b.SchemaVersion != SchemaVersion || b.Data == nil || b.Data.Settings == nil {
+	if b == nil || b.Format != BackupFormat || b.SchemaVersion < 5 || b.SchemaVersion > SchemaVersion || b.Data == nil || b.Data.Settings == nil {
 		return ErrInvalidBackup
+	}
+	for _, m := range b.Data.TrafficStreams {
+		if _, err := uuid.Parse(m.Stream); err != nil || m.Sequence <= 0 || m.Node <= 0 {
+			return invalidField("traffic_streams", "watermark")
+		}
+	}
+	for table, seq := range b.Data.Sequences {
+		if !slices.Contains(backupSequenceTables, table) || seq < 0 || seq == math.MaxInt64 {
+			return invalidField("sequences", table)
+		}
 	}
 	for key := range b.Data.Settings {
 		if strings.TrimSpace(key) == "" {
@@ -252,6 +326,11 @@ func (b *Backup) Validate() error {
 		}
 	}
 	for _, table := range b.Data.tables() {
+		// Version 5 backups predate route snapshots. Their absence restores
+		// an empty table together with the rest of the configuration.
+		if b.SchemaVersion == 5 && table.name == "node_routes" && *table.rows == nil {
+			continue
+		}
 		if *table.rows == nil {
 			return invalidField("data", table.name)
 		}
@@ -262,23 +341,38 @@ func (b *Backup) Validate() error {
 		}
 		cols := strings.Split(table.columns, ",")
 		for _, row := range *table.rows {
+			id, _ := backupInteger(row[cols[0]])
 			if len(row) != len(cols) {
-				return invalidField("data", table.name)
+				return fmt.Errorf("%s row %d: %w", table.name, id, invalidField("data", table.name))
 			}
 			for _, col := range cols {
 				v, exists := row[col]
 				if !exists || !validBackupValue(col, v) {
-					return invalidField(table.name, col)
+					return fmt.Errorf("%s row %d: %w", table.name, id, invalidField(table.name, col))
 				}
 			}
 			if err := validateBackupRow(table.name, row); err != nil {
-				return err
+				return fmt.Errorf("%s row %d: %w", table.name, id, err)
 			}
 		}
 	}
+	graph := detourGraph{}
+	for _, row := range b.Data.Relays {
+		if enabled, _ := backupInteger(row["enabled"]); enabled == 0 || row["mode"] != "server_detour" {
+			continue
+		}
+		entry, _ := backupInteger(row["entry_inbound_id"])
+		exit, _ := backupInteger(row["exit_inbound_id"])
+		if err := graph.add(entry, exit); err != nil {
+			return fmt.Errorf("%w: %w", ErrInvalidBackup, err)
+		}
+	}
+	if err := graph.validate(); err != nil {
+		return fmt.Errorf("%w: %w", ErrInvalidBackup, err)
+	}
 	return nil
 }
-func (s *Store) RestoreBackup(ctx context.Context, b *Backup) error {
+func (s *Store) RestoreBackup(ctx context.Context, b *Backup, connectedTokens ...string) error {
 	if err := b.Validate(); err != nil {
 		return err
 	}
@@ -287,7 +381,10 @@ func (s *Store) RestoreBackup(ctx context.Context, b *Backup) error {
 		return err
 	}
 	defer tx.Rollback()
-	for _, name := range []string{"relays", "external_nodes", "inbounds", "node_kernels", "node_latency_latest", "node_latency_history", "traffic_hourly", "sub_pull_logs", "nodes", "certificates", "users", "sub_templates", "settings"} {
+	if err := retainStopTokens(ctx, tx, b.Data.Nodes, connectedTokens); err != nil {
+		return err
+	}
+	for _, name := range []string{"relays", "external_nodes", "inbounds", "node_kernels", "node_latency_latest", "node_latency_history", "node_routes", "traffic_hourly", "sub_pull_logs", "nodes", "certificates", "users", "sub_templates", "settings"} {
 		if _, err := tx.ExecContext(ctx, "DELETE FROM "+name); err != nil {
 			return err
 		}
@@ -302,13 +399,38 @@ func (s *Store) RestoreBackup(ctx context.Context, b *Backup) error {
 			return err
 		}
 	}
+	if err := reconcileStopTokens(ctx, tx); err != nil {
+		return err
+	}
+	for _, m := range b.Data.TrafficStreams {
+		if _, err := tx.ExecContext(ctx, "INSERT INTO traffic_streams VALUES(?,?,?)", m.Node, m.Stream, m.Sequence); err != nil {
+			var se *sqlite.Error
+			if errors.As(err, &se) && se.Code()&0xff == sqlite3.SQLITE_CONSTRAINT {
+				return invalidField("traffic_streams", "node or stream")
+			}
+			return err
+		}
+	}
+	if err := migrateSharedPasswords(tx); err != nil {
+		return err
+	}
+	if err := pruneUserPolicies(ctx, tx); err != nil {
+		return err
+	}
+	// DELETE leaves the destination high-water mark intact. Explicit ID
+	// inserts have already raised it to at least the largest restored row.
+	for table, seq := range b.Data.Sequences {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO sqlite_sequence(name,seq)
+			SELECT ?,? WHERE NOT EXISTS (SELECT 1 FROM sqlite_sequence WHERE name=?)`, table, seq, table); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, "UPDATE sqlite_sequence SET seq=? WHERE name=? AND seq<?", seq, table, seq); err != nil {
+			return err
+		}
+	}
 	return tx.Commit()
 }
 func restoreRows(ctx context.Context, tx *sql.Tx, table backupTable) error {
-	// Explicit ID inserts advance sqlite_sequence to the restored maximum.
-	if _, err := tx.ExecContext(ctx, "DELETE FROM sqlite_sequence WHERE name=?", table.name); err != nil {
-		return err
-	}
 	cols := strings.Split(table.columns, ",")
 	marks := strings.TrimSuffix(strings.Repeat("?,", len(cols)), ",")
 	stmt, err := tx.PrepareContext(ctx, "INSERT INTO "+table.name+"("+table.columns+") VALUES("+marks+")")

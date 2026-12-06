@@ -1,11 +1,12 @@
 import { zodResolver } from "@hookform/resolvers/zod";
+import { Monitor, Moon, Sun } from "lucide-react";
 import { useForm } from "react-hook-form";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import { z } from "zod";
 import { type Settings, api, client } from "../../api";
 import { themes } from "../../components/Controls";
-import { Button, Card, Input, Select } from "../../components/ui";
+import { Button, Card, Input } from "../../components/ui";
 
 const reserved = new Set(
   "api ws assets install healthz login nodes hosts inbounds certificates users templates settings .well-known".split(
@@ -30,7 +31,16 @@ const schema = z.object({
           (s) => /^[\w-][\w.-]*$/.test(s) && !reserved.has(s.toLowerCase()),
         ),
     ),
-  github_proxy: url.or(z.literal("")),
+  github_proxy: z.string().refine((raw) => {
+    if (!raw) return true;
+    if (!/^https:\/\/[^/?#\\\s@]+(?:\/[^?#\\\s]*)?$/.test(raw)) return false;
+    try {
+      const parsed = new URL(raw);
+      return !!parsed.hostname && parsed.port !== "0";
+    } catch {
+      return false;
+    }
+  }),
   default_theme: z.enum(themes),
   traffic_retention_days: z.number().int().nonnegative().safe(),
 });
@@ -41,6 +51,7 @@ const fields = [
   "default_theme",
   "traffic_retention_days",
 ] as const;
+const themeIcons = { system: Monitor, light: Sun, dark: Moon };
 function values(settings: Settings) {
   return {
     hub_public_url: settings.hub_public_url,
@@ -68,7 +79,7 @@ export function GeneralSettingsTab({ settings }: { settings: Settings }) {
   return (
     <Card className="settingsCard">
       <header className="settingsCardHeader">
-        <h2>{t("config")}</h2>
+        <h2>{t("settingsUI.tabs.general")}</h2>
       </header>
       <form
         className="settingsForm"
@@ -88,22 +99,38 @@ export function GeneralSettingsTab({ settings }: { settings: Settings }) {
           {fields.map((field) => (
             <div key={field} className="settingsRow">
               <div className="settingsRowLabel">
-                <label htmlFor={field}>{t(field)}</label>
+                {field === "default_theme" ? (
+                  <strong id={`${field}-label`}>{t(field)}</strong>
+                ) : (
+                  <label htmlFor={field}>{t(field)}</label>
+                )}
                 <p id={`${field}-hint`}>{t(`settingsUI.hints.${field}`)}</p>
               </div>
               <div className="settingsField">
                 {field === "default_theme" ? (
-                  <Select
-                    id={field}
+                  <div
+                    className="settingsThemeSegments"
+                    role="radiogroup"
+                    aria-labelledby={`${field}-label`}
                     aria-describedby={`${field}-hint`}
-                    {...register(field)}
                   >
-                    {themes.map((theme) => (
-                      <option key={theme} value={theme}>
-                        {t(theme)}
-                      </option>
-                    ))}
-                  </Select>
+                    {themes.map((theme) => {
+                      const Icon = themeIcons[theme];
+                      return (
+                        <label key={theme}>
+                          <input
+                            type="radio"
+                            value={theme}
+                            {...register(field)}
+                          />
+                          <span>
+                            <Icon size={15} aria-hidden="true" />
+                            {t(theme)}
+                          </span>
+                        </label>
+                      );
+                    })}
+                  </div>
                 ) : (
                   <Input
                     id={field}
@@ -138,9 +165,18 @@ export function GeneralSettingsTab({ settings }: { settings: Settings }) {
           ))}
         </fieldset>
         <footer className="settingsActions">
+          {isDirty && (
+            <Button
+              className="ghost"
+              disabled={isSubmitting}
+              onClick={() => reset(values(settings))}
+            >
+              {t("settingsUI.discard")}
+            </Button>
+          )}
           <Button
             type="submit"
-            className="primary"
+            className={isDirty ? "primary" : "subtle"}
             disabled={!isDirty || isSubmitting}
           >
             {t("save")}

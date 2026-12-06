@@ -1,41 +1,83 @@
-.card.hostRouting {
+.hostRouting {
+  margin: 0;
+  gap: 14px;
+  min-width: 0;
+}
+.card.routingPanel {
+  min-width: 0;
   padding: 0;
 }
-.hostRouting form {
-  gap: 0;
+.routingPanelHead,
+.routingGroup,
+.routingEditor,
+.routingFooter {
+  padding-inline: clamp(14px, 2.5vw, 24px);
+}
+.routingPanelHead {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  padding-block: 16px;
+}
+.routingPanelIcon {
+  display: grid;
+  flex: none;
+  width: 34px;
+  height: 34px;
+  place-items: center;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  color: color-mix(in oklch, var(--foreground) 75%, var(--card));
+  background: color-mix(in oklch, var(--muted) 70%, var(--card));
+}
+.routingPanelHead h2,
+.routingPanelHead label {
   margin: 0;
+  font: 650 15px / 1.4 var(--font-sans);
+  letter-spacing: -.015em;
+}
+.routingPanelHead label {
+  cursor: pointer;
+}
+.routingPanelHead .switch {
+  flex: none;
+  margin-inline-start: auto;
 }
 .routingGroup,
-.hostRouting footer {
+.routingEditor {
   min-width: 0;
-  padding: 14px 18px;
-}
-.routingGroup legend {
-  float: left;
-  width: 100%;
-  margin-bottom: 5px;
-  font-size: 13px;
-  font-weight: 650;
+  border-top: 1px solid var(--border);
 }
 .routingToggle {
-  clear: both;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 16px;
-  padding-block: 6px;
+  padding-block: 12px;
+  cursor: pointer;
+}
+.routingToggle + .routingToggle {
+  border-top: 1px solid var(--border);
+}
+.routingGroup > .routingField {
+  padding-block: 12px 16px;
+  border-top: 1px solid var(--border);
+}
+.routingToggleCopy {
+  display: grid;
+  min-width: 0;
+  gap: 3px;
+  overflow-wrap: anywhere;
+}
+.routingToggleCopy small {
+  font-size: 12px;
+  font-weight: 400;
 }
 .routingToggle .switch {
   flex: none;
 }
-.routingUnlock,
-.hostRouting footer {
-  border-top: 1px solid var(--border);
-}
-.routingUnlock > .routingToggle {
-  font-weight: 650;
-}
 .routingEditor,
+.routingEditorBlock,
 .routingFields,
 .routingField,
 .routingPasteBody {
@@ -43,30 +85,43 @@
   min-width: 0;
 }
 .routingEditor {
-  gap: 16px;
-  padding: 12px 0 4px;
+  gap: 18px;
+  padding-block: 18px;
+}
+.routingEditorBlock {
+  gap: 14px;
+  padding-top: 16px;
+  border-top: 1px solid var(--border);
+}
+.routingEditorBlock h3 {
+  margin: 0;
+  font-size: 14px;
+}
+.routingFields {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px 20px;
 }
 .routingField {
   align-content: start;
-  gap: 5px;
+  gap: 6px;
 }
 .routingField > .segmented {
   justify-self: start;
   max-width: 100%;
   flex-wrap: wrap;
 }
-.routingLabel {
-  font-size: 13px;
-  font-weight: 540;
+.routingField > .segmented button {
+  white-space: normal;
 }
-.routingFields {
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 12px 16px;
+.routingLabel,
+.routingPresets legend {
+  font-size: 13px;
+  font-weight: 600;
 }
 .hostRouting textarea {
   width: 100%;
   min-width: 0;
-  padding: 7px 11px;
+  padding: 8px 11px;
   border: 1px solid var(--border);
   border-radius: 7px;
   background: var(--card);
@@ -75,40 +130,63 @@
   font: 13px / 1.55 var(--font-mono);
 }
 .hostRouting [aria-invalid="true"] {
-  border-color: var(--foreground);
+  border-color: var(--destructive);
 }
 .hostRouting [role="alert"] {
-  color: var(--foreground);
+  color: var(--destructive);
   font-size: 12px;
   overflow-wrap: anywhere;
 }
 .routingSecret {
+  position: relative;
   display: flex;
-  gap: 6px;
+  align-items: center;
 }
 .routingSecret input {
-  flex: 1;
+  width: 100%;
+  padding-inline-end: 36px;
+}
+.routingSecret .iconBtn {
+  position: absolute;
+  inset-inline-end: 3px;
+  color: var(--muted-foreground);
 }
 .routingPaste {
   border: 1px solid var(--border);
-  border-radius: 7px;
+  border-radius: 9px;
+  background: color-mix(in oklch, var(--muted) 46%, var(--card));
 }
-.routingPaste summary {
-  border: 0;
+.routingPasteBar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 10px;
+}
+.routingPasteTrigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 30px;
+  text-align: start;
   font-size: 13px;
   font-weight: 550;
-  list-style: none;
-  background: var(--muted);
 }
-.routingPaste summary::-webkit-details-marker {
-  display: none;
+.routingPasteTrigger svg {
+  flex: none;
+  color: var(--muted-foreground);
 }
-.routingPaste[open] summary svg {
+.routingPasteTrigger[aria-expanded="true"] svg {
   transform: rotate(90deg);
 }
 .routingPasteBody {
   gap: 8px;
   padding: 10px;
+  border-top: 1px solid var(--border);
+}
+.routingPasteBody[hidden] {
+  display: none;
 }
 .routingPasteBody button {
   justify-self: start;
@@ -116,28 +194,72 @@
 .routingPresets {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px 18px;
+  gap: 7px;
   min-width: 0;
+}
+.routingPresets legend {
+  margin-block-end: 7px;
 }
 .routingPresets label {
   display: inline-flex;
   align-items: center;
-  gap: 7px;
+  gap: 6px;
+  max-width: 100%;
+  padding: 5px 10px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  color: var(--muted-foreground);
+  font-size: 12px;
+  cursor: pointer;
+}
+.routingPresets label:has(:checked) {
+  border-color: color-mix(in oklch, var(--info) 48%, var(--border));
+  background: color-mix(in oklch, var(--info) 8%, var(--card));
+  color: var(--foreground);
 }
 .routingPresets input {
+  flex: none;
+  width: 13px;
+  height: 13px;
   min-height: 0;
+  padding: 0;
+  accent-color: var(--info);
 }
-.hostRouting footer {
+.routingFooter {
   display: flex;
+  align-items: center;
   justify-content: flex-end;
-  padding-block: 11px;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-block: 12px;
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  box-shadow: var(--shadow-card);
+}
+.routingDirty {
+  margin-inline-end: auto;
+  font-size: 12px;
+  color: var(--muted-foreground);
+}
+.routingFooter .subtle:disabled {
+  cursor: default;
+}
+.routingDirty::before {
+  display: inline-block;
+  content: "";
+  width: 6px;
+  height: 6px;
+  margin-inline-end: 7px;
+  border-radius: 50%;
+  background: var(--warning);
+  vertical-align: .1em;
 }
 @media (max-width: 680px) {
   .routingFields {
     grid-template-columns: minmax(0, 1fr);
   }
-  .routingGroup,
-  .hostRouting footer {
-    padding-inline: 12px;
+  .routingDirty {
+    flex-basis: 100%;
   }
 }

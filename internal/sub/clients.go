@@ -1,0 +1,177 @@
+package sub
+
+import (
+	"encoding/json"
+	"fmt"
+	"strings"
+
+	"gopkg.in/yaml.v3"
+)
+
+const residentialGroup = "Residential"
+
+type clientNode struct {
+	endpoint Endpoint
+	config   obj
+	line     string
+}
+
+func (e Endpoint) clientNode(format string) clientNode {
+	node := clientNode{endpoint: e}
+	switch format {
+	case "mihomo":
+		node.config = e.proxy(true)
+	case "singbox":
+		if e.Config.Transport != "xhttp" {
+			node.config = e.proxy(false)
+		}
+	case "egern":
+		node.config = e.egernProxy()
+	case "surge", "loon":
+		node.line = e.profileLine(format)
+	}
+	return node
+}
+
+type proxyGroups struct {
+	selector, auto, residential []string
+}
+
+func clientNodes(format string, eps []Endpoint) ([]clientNode, proxyGroups) {
+	nodes := make([]clientNode, len(eps))
+	byName := make(map[string]int, len(eps))
+	for i, e := range eps {
+		nodes[i] = e.clientNode(format)
+		byName[e.Name] = i
+	}
+	// A chain is usable only when each local hop can be rendered. A name
+	// outside the subscription can refer to the user's existing policy.
+	const (
+		visiting = 1
+		usable   = 2
+		omitted  = 3
+	)
+	state := make([]int, len(eps))
+	var available func(int) bool
+	available = func(i int) bool {
+		if state[i] != 0 {
+			return state[i] == usable
+		}
+		state[i] = visiting
+		node := nodes[i]
+		ok := node.config != nil || node.line != ""
+		if hop, exists := byName[node.endpoint.DialerProxy]; ok && exists && node.endpoint.DialerProxy != "" {
+			ok = available(hop)
+			// Loon supports gRPC for standalone nodes but not chain hops.
+			if format == "loon" && eps[hop].Config.Transport == "grpc" {
+				ok = false
+			}
+		}
+		if ok {
+			state[i] = usable
+		} else {
+			state[i] = omitted
+		}
+		return ok
+	}
+	selected := make([]clientNode, 0, len(nodes))
+	var g proxyGroups
+	for i, node := range nodes {
+		if !available(i) {
+			continue
+		}
+		selected = append(selected, node)
+		e := node.endpoint
+		if e.RelayRequired || e.NodeRole == "residential" && e.DialerProxy != "" {
+			g.residential = append(g.residential, e.Name)
+		} else {
+			g.auto = append(g.auto, e.Name)
+		}
+	}
+	if len(g.auto) > 0 {
+		g.selector = append([]string{"Auto"}, g.auto...)
+	}
+	if len(g.residential) > 0 {
+		g.selector = append(g.selector, residentialGroup)
+	}
+	if len(g.auto) == 0 {
+		direct := "DIRECT"
+		if format == "singbox" {
+			direct = "direct"
+		}
+		g.auto = []string{direct}
+		if len(selected) == 0 {
+			g.selector = []string{"Auto", direct}
+		}
+	}
+	return selected, g
+}
+
+func (e Endpoint) Snippets() map[string]string {
+	e = e.WithRelay("<你的前置中转名称>")
+	snippets := make(map[string]string)
+	for _, format := range []string{"mihomo", "egern", "singbox", "surge", "loon"} {
+		node := e.clientNode(format)
+		switch {
+		case node.line != "":
+			snippets[format] = profileNodes(format, []clientNode{node})
+		case node.config != nil:
+			var data []byte
+			if format == "singbox" {
+				var b strings.Builder
+				encoder := json.NewEncoder(&b)
+				encoder.SetEscapeHTML(false)
+				encoder.SetIndent("", "  ")
+				_ = encoder.Encode(node.config)
+				snippets[format] = strings.TrimSpace(b.String())
+				continue
+			} else {
+				data, _ = yaml.Marshal([]obj{node.config})
+			}
+			snippets[format] = strings.TrimSpace(string(data))
+		}
+	}
+	return snippets
+}
+
+// Loon names a chain separately from its last hop. Keep the public endpoint
+// name for the chain and generate a collision-free local name for that hop.
+func profileNodes(format string, nodes []clientNode) string {
+	var proxies, chains strings.Builder
+	proxies.WriteString("[Proxy]\n")
+	used := make(map[string]bool)
+	for _, node := range nodes {
+		used[node.endpoint.Name] = true
+		used[node.endpoint.DialerProxy] = true
+	}
+	for _, node := range nodes {
+		e := node.endpoint
+		name := e.Name
+		if format == "loon" && e.DialerProxy != "" {
+			base := e.Name + " (exit)"
+			name = base
+			for i := 2; used[name]; i++ {
+				name = fmt.Sprintf("%s-%d", base, i)
+			}
+			used[name] = true
+			fmt.Fprintf(&chains, "%s = %s, %s, udp=true\n", e.Name, profileValue(e.DialerProxy), profileValue(name))
+		}
+		fmt.Fprintf(&proxies, "%s = %s\n", name, node.line)
+	}
+	if chains.Len() > 0 {
+		proxies.WriteString("\n[Proxy Chain]\n")
+		proxies.WriteString(chains.String())
+	}
+	return proxies.String()
+}
+
+func renderProfile(format string, nodes []clientNode) []byte {
+	names := make([]string, 0, len(nodes))
+	for _, node := range nodes {
+		names = append(names, profileValue(node.endpoint.Name))
+	}
+	if len(names) == 0 {
+		names = append(names, "DIRECT")
+	}
+	return []byte(profileNodes(format, nodes) + "\n[Proxy Group]\nPROXY = select, " + strings.Join(names, ", ") + "\n\n[Rule]\nFINAL,PROXY\n")
+}

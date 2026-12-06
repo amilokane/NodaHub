@@ -73,6 +73,8 @@ type managed struct {
 	driver    KernelDriver
 	dir, bin  string
 	proc      *process
+	retry     *time.Timer
+	failures  int
 	logs      ring
 	state     p.KernelRuntimeInfo
 }
@@ -97,19 +99,51 @@ func NewMultiKernelSupervisor(root string, custom ...map[string]KernelDriver) *M
 			cancel()
 			k.state.Installed = true
 			if _, e = os.Stat(k.config()); e == nil {
-				if e = k.start(); e != nil {
+				k.mu.Lock()
+				if e = k.startSavedConfig(); e != nil {
 					k.state.LastError = e.Error()
 				} else {
 					hash, _ := os.ReadFile(filepath.Join(dir, "config.hash"))
-					k.state.ConfigHash = string(hash)
+					// Plain hashes from older agents predate local traffic API injection.
+					// Request a fresh config when the renderer or installed kernel changes.
+					if value, ok := strings.CutPrefix(string(hash), k.hashPrefix()); ok {
+						k.state.ConfigHash = value
+					}
 				}
+				k.mu.Unlock()
 			}
 		}
 	}
 	return s
 }
-func (k *managed) config() string { return filepath.Join(k.dir, "config.json") }
+func (k *managed) config() string     { return filepath.Join(k.dir, "config.json") }
+func (k *managed) hashPrefix() string { return "metering-v3\n" + k.state.Version + "\n" }
+
+// If the Agent exited between installing the binary and installing its config,
+// reconcile the on-disk API with the actual binary before starting the kernel.
+func (k *managed) startSavedConfig() error {
+	if k.state.Version != "" {
+		candidate, err := k.stageStatsMigration(k.state.Version)
+		if err != nil {
+			return err
+		}
+		if candidate != "" {
+			defer os.Remove(candidate)
+			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+			defer cancel()
+			if err := k.driver.Validate(ctx, k.bin, candidate); err != nil {
+				return err
+			}
+			if err := os.Rename(candidate, k.config()); err != nil {
+				return err
+			}
+		}
+	}
+	return k.start()
+}
+
 func (k *managed) start() error {
+	started := time.Now()
 	cmd := exec.Command(k.bin, k.driver.RunArgs(k.config())...)
 	cmd.Dir = k.dir
 	stdout, stderr := &lineWriter{r: &k.logs}, &lineWriter{r: &k.logs}
@@ -133,10 +167,48 @@ func (k *managed) start() error {
 			}
 		}
 		close(q.done)
+		k.mu.Lock()
+		defer k.mu.Unlock()
+		if k.proc == q {
+			if time.Since(started) >= time.Minute {
+				k.failures = 0
+			}
+			k.state.LastError = fmt.Sprintf("kernel exited: %v", q.err)
+			k.scheduleRestart(q)
+		}
 	}()
 	return nil
 }
+
+// Caller holds mu. A stop, config replacement, or explicit restart invalidates
+// the process pointer before a scheduled retry can run.
+func (k *managed) scheduleRestart(q *process) {
+	if k.failures >= 5 {
+		return
+	}
+	delay := time.Second << k.failures
+	k.failures++
+	k.retry = time.AfterFunc(delay, func() {
+		k.mu.Lock()
+		defer k.mu.Unlock()
+		if k.proc != q {
+			return
+		}
+		k.retry = nil
+		if err := k.start(); err != nil {
+			k.state.LastError = err.Error()
+			k.scheduleRestart(q)
+		} else {
+			k.state.LastError = ""
+		}
+	})
+}
 func (k *managed) stop() {
+	if k.retry != nil {
+		k.retry.Stop()
+		k.retry = nil
+	}
+	k.failures = 0
 	if k.proc != nil {
 		k.proc.cmd.Process.Kill()
 		<-k.proc.done
@@ -189,6 +261,13 @@ func (s *MultiKernelSupervisor) ApplyConfig(ctx context.Context, v p.PushKernelC
 	}
 	k.mu.Lock()
 	defer k.mu.Unlock()
+	if k.proc != nil && v.ConfigHash != "" && k.state.ConfigHash == v.ConfigHash {
+		select {
+		case <-k.proc.done:
+		default:
+			return nil
+		}
+	}
 	defer func() {
 		if err != nil {
 			k.state.LastError = err.Error()
@@ -218,7 +297,7 @@ func (s *MultiKernelSupervisor) ApplyConfig(ctx context.Context, v p.PushKernelC
 		}
 	}
 	tmp := filepath.Join(stage, "config.tmp.json")
-	local, err := inject(v.KernelType, v.Config)
+	local, err := inject(v.KernelType, v.Config, k.state.Version, v.StatsUserIDs)
 	if err != nil {
 		return err
 	}
@@ -289,7 +368,7 @@ func (s *MultiKernelSupervisor) ApplyConfig(ctx context.Context, v p.PushKernelC
 		return
 	}
 	hash := filepath.Join(stage, "hash")
-	if err = os.WriteFile(hash, []byte(v.ConfigHash), 0600); err != nil {
+	if err = os.WriteFile(hash, []byte(k.hashPrefix()+v.ConfigHash), 0600); err != nil {
 		return
 	}
 	if err = os.Rename(hash, filepath.Join(k.dir, "config.hash")); err != nil {
@@ -299,15 +378,41 @@ func (s *MultiKernelSupervisor) ApplyConfig(ctx context.Context, v p.PushKernelC
 	return nil
 }
 func (s *MultiKernelSupervisor) Handle(ctx context.Context, env p.Envelope) (p.Envelope, error) {
+	if env.Type == p.HostTuning {
+		reply := handleHostTuning(ctx, env.Payload, tuningSocket)
+		return p.NewEnvelope(p.HostTuningAck, env.RequestID, reply)
+	}
+	if env.Type == p.StopNode {
+		var err error
+		for _, k := range s.kernels {
+			k.mu.Lock()
+			k.stop()
+			// No saved config means a subsequent Agent process or binary upgrade
+			// cannot resurrect the disabled node before Hub re-enables it.
+			for _, file := range []string{k.config(), filepath.Join(k.dir, "config.hash")} {
+				if e := os.Remove(file); e != nil && !errors.Is(e, os.ErrNotExist) {
+					err = errors.Join(err, e)
+				}
+			}
+			k.state.ConfigHash = ""
+			k.mu.Unlock()
+		}
+		if err != nil {
+			return p.Envelope{}, err
+		}
+		return p.NewEnvelope(p.CommandAck, env.RequestID, p.CommandAckPayload{OK: true})
+	}
 	if env.Type == p.KickUser {
 		var v p.KickUserPayload
 		if e := json.Unmarshal(env.Payload, &v); e != nil {
 			return p.Envelope{}, e
 		}
-		if k := s.kernels["singbox"]; k != nil {
-			if e := k.collector.KickUser(ctx, v); e != nil {
-				return p.Envelope{}, e
-			}
+		k := s.kernels["singbox"]
+		if k == nil {
+			return p.Envelope{}, errors.New("connection kick requires sing-box")
+		}
+		if e := k.collector.KickUser(ctx, v); e != nil {
+			return p.Envelope{}, e
 		}
 		return p.NewEnvelope(p.CommandAck, env.RequestID, p.CommandAckPayload{OK: true})
 	}

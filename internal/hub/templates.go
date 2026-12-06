@@ -1,6 +1,7 @@
 package hub
 
 import (
+	"encoding/json"
 	"github.com/go-chi/chi/v5"
 	"github.com/nodahub/nodahub/internal/model"
 	"github.com/nodahub/nodahub/internal/sub"
@@ -15,6 +16,17 @@ func (s *Server) templateRoutes(a chi.Router) {
 	a.Delete("/api/templates/{id}", s.template)
 }
 func (s *Server) template(w http.ResponseWriter, r *http.Request) {
+	epoch := r.Context().Value(restoreEpochKey{}).(uint64)
+	var input json.RawMessage
+	if r.Method != http.MethodDelete && !body(w, r, &input) {
+		return
+	}
+	s.gate.Lock()
+	defer s.gate.Unlock()
+	if epoch != s.restoreEpoch.Load() {
+		fail(w, http.StatusConflict, "database restored during template request")
+		return
+	}
 	var t model.SubTemplate
 	var e error
 	id, _ := strconv.ParseInt(chi.URLParam(r, "id"), 10, 64)
@@ -32,7 +44,8 @@ func (s *Server) template(w http.ResponseWriter, r *http.Request) {
 		code = 200
 	}
 	created := t.CreatedAt
-	if !body(w, r, &t) {
+	if err := json.Unmarshal(input, &t); err != nil {
+		fail(w, http.StatusBadRequest, "invalid template")
 		return
 	}
 	t.ID = id

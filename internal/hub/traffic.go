@@ -14,23 +14,44 @@ import (
 
 func (s *Server) traffic(id int64, raw json.RawMessage) bool {
 	var v struct {
-		p.TrafficReportPayload
 		Entries []p.TrafficReportPayload `json:"entries"`
 	}
 	if json.Unmarshal(raw, &v) != nil {
 		return false
 	}
 	if v.Entries == nil {
-		v.Entries = []p.TrafficReportPayload{v.TrafficReportPayload}
+		var entry p.TrafficReportPayload
+		if json.Unmarshal(raw, &entry) != nil {
+			return false
+		}
+		v.Entries = []p.TrafficReportPayload{entry}
 	}
 	cross, e := s.store.BookTraffic(id, v.Entries, time.Now())
 	if e != nil {
 		return false
 	}
-	if cross.Node || len(cross.Users) > 0 {
+	if cross.Node || len(cross.Users) > 0 || cross.QuotaRestored {
 		go s.enforce(id, cross)
 	}
 	return true
+}
+func (s *Server) bookBatch(id int64, q *peer, env p.Envelope) bool {
+	var batch p.TrafficBatchPayload
+	if json.Unmarshal(env.Payload, &batch) != nil {
+		return false
+	}
+	cross, err := s.store.BookBatch(id, batch, time.Now())
+	if err != nil {
+		return false
+	}
+	if cross.Node || len(cross.Users) > 0 || cross.QuotaRestored {
+		go s.enforce(id, cross)
+	}
+	ack, _ := p.NewEnvelope(p.TrafficCommitted, env.RequestID, nil)
+	q.write.Lock()
+	defer q.write.Unlock()
+	q.c.SetWriteDeadline(time.Now().Add(5 * time.Second))
+	return q.c.WriteJSON(ack) == nil
 }
 func (s *Server) enforce(id int64, c db.Crossing) {
 	ins, e := s.store.ListAllInbounds()
@@ -40,13 +61,13 @@ func (s *Server) enforce(id int64, c db.Crossing) {
 	seen := map[db.NodeKernelRef]bool{}
 	for _, i := range ins {
 		ref := db.NodeKernelRef{NodeID: i.NodeID, KernelType: i.KernelType}
-		if !i.Enabled || seen[ref] || i.NodeID != id && len(c.Users) == 0 {
+		if !i.Enabled || seen[ref] || i.NodeID != id && len(c.Users) == 0 && !c.QuotaRestored {
 			continue
 		}
 		seen[ref] = true
-		if i.KernelType == "singbox" {
+		if i.KernelType == "singbox" && (len(c.Users) > 0 || i.NodeID == id && c.Node) {
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-			s.WS.SendCommand(ctx, i.NodeID, p.KickUser, p.KickUserPayload{Identifiers: c.Users, All: i.NodeID == id && c.Node})
+			s.WS.SendCommand(ctx, i.NodeID, p.KickUser, p.KickUserPayload{UserIDs: c.UserIDs, Identifiers: c.Users, All: i.NodeID == id && c.Node})
 			cancel()
 		}
 		s.backgroundSync(i.NodeID, i.KernelType)
@@ -65,10 +86,17 @@ func (s *Server) summary(w http.ResponseWriter, r *http.Request) {
 	}
 	where := ` WHERE 1=1`
 	var args []any
+	var prevWhere string
+	var prevArgs []any
 	if span != "all" {
 		now := time.Now().UTC().Truncate(time.Hour)
+		start := now.Add(-time.Duration(hours-1) * time.Hour)
 		where = ` WHERE t.bucket_hour BETWEEN ? AND ?`
-		args = append(args, now.Add(-time.Duration(hours-1)*time.Hour).Unix(), now.Unix())
+		args = append(args, start.Unix(), now.Unix())
+		prevEnd := start.Add(-time.Hour)
+		prevStart := prevEnd.Add(-time.Duration(hours-1) * time.Hour)
+		prevWhere = ` WHERE t.bucket_hour BETWEEN ? AND ?`
+		prevArgs = append(prevArgs, prevStart.Unix(), prevEnd.Unix())
 	}
 	for _, k := range []string{"node_id", "user_id"} {
 		if raw := q.Get(k); raw != "" {
@@ -79,18 +107,30 @@ func (s *Server) summary(w http.ResponseWriter, r *http.Request) {
 			}
 			where += " AND t." + k + "=?"
 			args = append(args, id)
+			if prevWhere != "" {
+				prevWhere += " AND t." + k + "=?"
+				prevArgs = append(prevArgs, id)
+			}
 		}
 	}
-	summary, e := s.trafficSummary(r.Context(), span, where, args)
+	summary, e := s.trafficSummary(r.Context(), span, where, args, prevWhere, prevArgs)
 	result(w, summary, e)
 }
 
-func (s *Server) trafficSummary(ctx context.Context, span, where string, args []any) (map[string]any, error) {
+func (s *Server) trafficSummary(ctx context.Context, span, where string, args []any, prevWhere string, prevArgs []any) (map[string]any, error) {
 	tx, e := s.store.DB.BeginTx(ctx, nil)
 	if e != nil {
 		return nil, e
 	}
 	defer tx.Rollback()
+
+	var prevUp, prevDown int64
+	if prevWhere != "" {
+		if e = tx.QueryRowContext(ctx, `SELECT COALESCE(SUM(t.upload),0), COALESCE(SUM(t.download),0)
+			FROM traffic_hourly t JOIN nodes n ON n.id=t.node_id`+prevWhere, prevArgs...).Scan(&prevUp, &prevDown); e != nil {
+			return nil, e
+		}
+	}
 
 	bucket := "t.bucket_hour"
 	if span == "all" {
@@ -168,5 +208,5 @@ func (s *Server) trafficSummary(ctx context.Context, span, where string, args []
 	for _, rs := range [][]record{nodes, users} {
 		sort.SliceStable(rs, func(i, j int) bool { return total(rs[i]) > total(rs[j]) })
 	}
-	return record{"range": span, "series": series, "by_protocol": protocols, "by_node": nodes, "by_user": users, "total_upload": totalUp, "total_download": totalDown}, tx.Commit()
+	return record{"range": span, "series": series, "by_protocol": protocols, "by_node": nodes, "by_user": users, "total_upload": totalUp, "total_download": totalDown, "prev_upload": prevUp, "prev_download": prevDown}, tx.Commit()
 }

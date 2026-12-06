@@ -1,6 +1,7 @@
 import { useMutation } from "@tanstack/react-query";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
+import { useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
 import { type Certificate, api, client, useResource } from "../api";
 import { EmptyState, ErrorState, PageHeader } from "../components/common";
@@ -21,7 +22,12 @@ type Modal = { kind: "form" | "delete"; item?: Certificate };
 export default function CertificatesPage() {
   const { t } = useTranslation();
   const q = useResource<Certificate[]>("certificates");
-  const [search, setSearch] = useState("");
+  const [params] = useSearchParams();
+  const focused = q.data?.find(
+    (cert) => String(cert.id) === params.get("certificate"),
+  );
+  const [search, setSearch] = useState<string>();
+  const term = search ?? focused?.domain ?? "";
   const [source, setSource] = useState("");
   const [modal, setModal] = useState<Modal>();
   const [force, setForce] = useState(false);
@@ -60,9 +66,10 @@ export default function CertificatesPage() {
   });
   const items = q.data?.filter(
     (c) =>
+      (search !== undefined || !focused || c.id === focused.id) &&
       (!source || source === c.provider) &&
       [c.name, c.domain, ...(c.san_domains ?? [])].some((v) =>
-        v.toLowerCase().includes(search.trim().toLowerCase()),
+        v.toLowerCase().includes(term.trim().toLowerCase()),
       ),
   );
   const target = q.data?.find((c) => c.id === modal?.item?.id) ?? modal?.item;
@@ -78,7 +85,7 @@ export default function CertificatesPage() {
           type="search"
           aria-label={t("certSearch")}
           placeholder={t("certSearch")}
-          value={search}
+          value={term}
           onChange={(e) => setSearch(e.target.value)}
         />
         <Select

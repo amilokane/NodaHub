@@ -2,11 +2,8 @@ package xray
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
 	"github.com/nodahub/nodahub/internal/kernel/spec"
-	"net"
-	"strconv"
 	"strings"
 )
 
@@ -22,6 +19,11 @@ func (a Adapter) RenderServerConfig(ctx spec.RenderContext) ([]byte, error) {
 	sniffAll := routing.BlockBT || routing.Unlock != nil && routing.Unlock.Mode == "rules"
 	for _, i := range ctx.Inbounds {
 		if !i.Enabled || i.KernelType != a.Type() {
+			continue
+		}
+		// An empty managed SS2022 user list would enable single-password mode:
+		// clients already know the server key. Remove the listener instead.
+		if i.Protocol == "shadowsocks" && ctx.Users != nil && len(ctx.Users[i.ID]) == 0 {
 			continue
 		}
 		c, e := a.Parse(i)
@@ -93,17 +95,12 @@ func (a Adapter) RenderServerConfig(ctx spec.RenderContext) ([]byte, error) {
 	cfg := obj{"log": obj{"loglevel": "warning"}}
 	out := []obj{{"protocol": "freedom", "tag": "direct"}, {"protocol": "blackhole", "tag": "block"}}
 	rules := []obj{}
-	if ctx.XrayAPIAddr != "" {
-		host, port, e := net.SplitHostPort(ctx.XrayAPIAddr)
-		n, err := strconv.Atoi(port)
-		if e != nil || err != nil || !net.ParseIP(host).IsLoopback() || n < 1 || n > 65535 {
-			return nil, errors.New("invalid xray API address")
-		}
-		ins = append(ins, obj{"listen": host, "port": n, "tag": "api-in", "protocol": "dokodemo-door", "settings": obj{"address": host}})
-		cfg["stats"] = obj{}
-		cfg["policy"] = obj{"levels": obj{"0": obj{"statsUserUplink": true, "statsUserDownlink": true}}, "system": obj{"statsInboundUplink": true, "statsInboundDownlink": true}}
-		cfg["api"] = obj{"tag": "api", "services": []string{"StatsService"}}
-		rules = append(rules, obj{"type": "field", "inboundTag": []string{"api-in"}, "outboundTag": "api"})
+	sources, _, err := ctx.SourceRejectRule(a.Type())
+	if err != nil {
+		return nil, err
+	}
+	if len(sources) > 0 {
+		rules = append(rules, obj{"type": "field", "source": sources, "outboundTag": "block"})
 	}
 	if routing.BlockBT {
 		rules = append(rules, obj{"type": "field", "protocol": []string{"bittorrent"}, "outboundTag": "block"})
@@ -112,11 +109,11 @@ func (a Adapter) RenderServerConfig(ctx spec.RenderContext) ([]byte, error) {
 		rules = append(rules, obj{"type": "field", "ip": spec.PrivateCIDRs, "outboundTag": "block"})
 	}
 	for _, relay := range ctx.Relays {
-		if !spec.SupportsRelay(a.Type(), relay.Target.Protocol, relay.Target.Config.Transport) {
-			return nil, fmt.Errorf("unsupported Xray relay target for relay %d", relay.RelayID)
+		tag := "block"
+		if !relay.Reject && spec.SupportsRelay(a.Type(), relay.Target.Protocol, relay.Target.Config.Transport) {
+			tag = fmt.Sprintf("relay-%d", relay.RelayID)
+			out = append(out, relayOutbound(relay.Target, tag, relay.Insecure))
 		}
-		tag := fmt.Sprintf("relay-%d", relay.RelayID)
-		out = append(out, relayOutbound(relay.Target, tag, relay.Insecure))
 		rules = append(rules, obj{"type": "field", "inboundTag": []string{fmt.Sprintf("in-%d", relay.EntryInboundID)}, "outboundTag": tag})
 	}
 	if u := routing.Unlock; u != nil {

@@ -33,7 +33,7 @@ bin=${bin:-"$(dirname "$0")/nodahub-linux-$arch"}
 [[ -f $bin ]] || die "Supply a trusted Linux $arch binary via --bin"
 if [[ -n $url || -n $token || -n $data || ! -f $conf ]]; then
   data=${data:-/var/lib/nodahub-agent}
-  url_pattern='^(https?|wss?)://[][a-zA-Z0-9.:-]+(/[-a-zA-Z0-9_./]*)?$'
+  url_pattern='^(https?|wss?)://[][a-zA-Z0-9.:-]+(/[-a-zA-Z0-9_.~%/]*)?$'
   [[ $url =~ $url_pattern ]] || die 'Expected Hub base URL without credentials or query'
   [[ $token =~ ^[a-zA-Z0-9_.-]+$ ]] || die 'Invalid or missing node token'
   [[ $data =~ ^/[a-zA-Z0-9_./-]+$ && $(realpath -m -- "$data") == "$data" ]] || die 'Expected canonical absolute data directory'
@@ -67,6 +67,8 @@ Wants=network-online.target
 [Service]
 User=nodahub-agent
 Group=nodahub-agent
+AmbientCapabilities=CAP_NET_RAW
+CapabilityBoundingSet=CAP_NET_RAW
 EnvironmentFile=/etc/nodahub-agent.env
 ExecStart=/usr/local/bin/nodahub-agent agent
 Restart=on-failure

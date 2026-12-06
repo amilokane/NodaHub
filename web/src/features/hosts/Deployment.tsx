@@ -18,6 +18,8 @@ export function Deployment({ id }: { id: number }) {
       <code>{q.data.node_token}</code>
       <CopyButton value={q.data.node_token} />
       <Tabs items={tabs} value={tab} set={set} label={(k) => t(k)} />
+      {tab === "systemd_cmd" && <small>{t("systemdLocation")}</small>}
+      {tab === "docker_compose" && <small>{t("composeLocation")}</small>}
       <pre>{q.data[tab]}</pre>
       <CopyButton value={q.data[tab]} />
     </div>

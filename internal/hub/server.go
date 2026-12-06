@@ -16,6 +16,7 @@ import (
 	"io/fs"
 	"log"
 	"net/http"
+	"net/url"
 	"path"
 	"strings"
 	"sync"
@@ -25,18 +26,23 @@ import (
 
 type Server struct {
 	http.Handler
+	webMount              atomic.Pointer[url.URL]
 	cfg                   config.HubConfig
 	store                 *db.Store
 	WS                    *WSManager
 	gate                  sync.Mutex
 	restoreEpoch          atomic.Uint64 // advanced under gate after a restore commits
 	issuer                acme.Issuer
+	certificateOps        nodeProbeLock
 	certMu                sync.Mutex
 	settingsMu            sync.Mutex
 	inboundMu             sync.Mutex
 	syncLocks             [32]sync.Mutex
-	probeMu               sync.Mutex
-	probing               map[int64]chan struct{}
+	latencyProbes         nodeProbeLock
+	routeProbes           nodeProbeLock
+	classifier            *routeClassifier
+	tuningMu              sync.Mutex
+	tuningJobs            map[int64]*tuningJob
 	notificationClient    *http.Client
 	notificationsInFlight sync.Map
 	offlineGrace          time.Duration
@@ -101,20 +107,24 @@ func bearer(r *http.Request) string {
 }
 
 type adminKey struct{}
+type restoreEpochKey struct{}
 
 func (s *Server) auth(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// Authentication itself reads SQLite and may wait behind a restore.
+		epoch := s.restoreEpoch.Load()
 		c, e := crypto.ParseJWT(s.cfg.JWTSecret, bearer(r))
 		if e != nil || s.cfg.JWTSecret == "" {
 			fail(w, 401, "unauthorized")
 			return
 		}
 		a, e := s.store.AdminByID(c.AdminID)
-		if e != nil {
+		if e != nil || c.Session != crypto.PasswordSession(s.cfg.JWTSecret, a.PasswordHash) {
 			fail(w, 401, "unauthorized")
 			return
 		}
-		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), adminKey{}, a)))
+		ctx := context.WithValue(r.Context(), restoreEpochKey{}, epoch)
+		next.ServeHTTP(w, r.WithContext(context.WithValue(ctx, adminKey{}, a)))
 	})
 }
 func NewServer(cfg config.HubConfig, store *db.Store, webFS fs.FS) *Server {
@@ -124,7 +134,22 @@ func NewServer(cfg config.HubConfig, store *db.Store, webFS fs.FS) *Server {
 		log.Printf("restore node latency: %v", err)
 		latest = make(map[int64]model.NodeLatency)
 	}
-	s := &Server{Handler: r, cfg: cfg, store: store, probing: make(map[int64]chan struct{}), WS: &WSManager{peers: map[int64]*peer{}, latency: latest}}
+	routes, err := store.ListNodeRoutes()
+	if err != nil {
+		log.Printf("restore node routes: %v", err)
+		routes = make(map[int64]model.NodeRoute)
+	}
+	s := &Server{Handler: r, cfg: cfg, store: store, classifier: newRouteClassifier(nil),
+		WS: &WSManager{peers: map[int64]*peer{}, retired: map[string]*peer{}, latency: latest, routes: routes}}
+	s.tuningJobs = make(map[int64]*tuningJob)
+	if settings, err := store.GetAll(); err != nil {
+		log.Printf("load public URL: %v", err)
+	} else {
+		s.setWebMount(settings.HubPublicURL)
+	}
+	if err := store.InterruptTuning(); err != nil {
+		log.Printf("recover tuning history: %v", err)
+	}
 	s.offlineGrace = 30 * time.Second
 	s.offline = make(map[int64]*offlineAlert)
 	s.WS.onDisconnect = s.scheduleOfflineLocked
@@ -135,8 +160,8 @@ func NewServer(cfg config.HubConfig, store *db.Store, webFS fs.FS) *Server {
 				if o != "" && o == strings.TrimSpace(allow) {
 					w.Header().Add("Vary", "Origin")
 					w.Header().Set("Access-Control-Allow-Origin", o)
-					w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type")
-					w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
+					w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type, Idempotency-Key")
+					w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
 					if r.Method == "OPTIONS" {
 						w.WriteHeader(204)
 						return
@@ -156,6 +181,7 @@ func NewServer(cfg config.HubConfig, store *db.Store, webFS fs.FS) *Server {
 	r.Get("/ws/agent", s.gateway)
 	r.Post("/api/auth/login", s.login)
 	a := r.With(s.auth)
+	s.tuningRoutes(a)
 	s.kernelRoutes(a)
 	a.Put("/api/nodes/{id}/routing", s.nodeRouting)
 	a.Get("/api/external-nodes", s.externalNodes)
@@ -183,6 +209,8 @@ func NewServer(cfg config.HubConfig, store *db.Store, webFS fs.FS) *Server {
 	}
 	a.Post("/api/nodes/{id}/reset-token", s.reset)
 	a.Post("/api/nodes/{id}/probe", s.probeNow)
+	a.Get("/api/nodes/{id}/route", s.getNodeRoute)
+	a.Post("/api/nodes/{id}/route/probe", s.probeNodeRoute)
 	a.Put("/api/nodes/{id}/latency-targets", s.nodeLatencyTargets)
 	a.Get("/api/nodes/{id}/latency/history", s.latencyHistory)
 	a.Get("/api/nodes/{id}/install", s.install)
@@ -193,6 +221,18 @@ func NewServer(cfg config.HubConfig, store *db.Store, webFS fs.FS) *Server {
 	a.Get("/api/backup/export", s.exportBackup)
 	a.Post("/api/backup/restore", s.restoreBackup)
 	r.MethodNotAllowed(func(w http.ResponseWriter, r *http.Request) { fail(w, 405, "method not allowed") })
+	if webFS != nil {
+		assets := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			name := strings.TrimPrefix(r.URL.Path, "/")
+			if !fs.ValidPath(name) {
+				http.NotFound(w, r)
+				return
+			}
+			http.ServeFileFS(w, r, webFS, name)
+		})
+		r.Get("/assets/*", assets)
+		r.Head("/assets/*", assets)
+	}
 	r.NotFound(func(w http.ResponseWriter, r *http.Request) {
 		if s.dynamicSubscription(w, r, webFS) {
 			return
@@ -205,8 +245,13 @@ func NewServer(cfg config.HubConfig, store *db.Store, webFS fs.FS) *Server {
 		if st, e := fs.Stat(webFS, name); e != nil || !st.Mode().IsRegular() {
 			name = "index.html"
 		}
+		if name == "index.html" {
+			s.serveIndex(w, r, webFS)
+			return
+		}
 		http.ServeFileFS(w, r, webFS, name)
 	})
+	s.Handler = s.withWebMount(r)
 	return s
 }
 func (s *Server) login(w http.ResponseWriter, r *http.Request) {
@@ -219,7 +264,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		fail(w, 401, "invalid credentials")
 		return
 	}
-	t, e := crypto.IssueJWT(s.cfg.JWTSecret, a.ID, a.Username, 24*time.Hour)
+	t, e := crypto.IssueJWT(s.cfg.JWTSecret, a.ID, a.Username, crypto.PasswordSession(s.cfg.JWTSecret, a.PasswordHash), 24*time.Hour)
 	result(w, map[string]any{"token": t, "admin": a}, e)
 }
 func (s *Server) password(w http.ResponseWriter, r *http.Request) {
@@ -232,7 +277,7 @@ func (s *Server) password(w http.ResponseWriter, r *http.Request) {
 	}
 	a := r.Context().Value(adminKey{}).(model.Admin)
 	if !crypto.CheckPassword(a.PasswordHash, in.Current) {
-		fail(w, 401, "invalid password")
+		fail(w, 400, "current password is incorrect")
 		return
 	}
 	if len(in.New) < 8 || len(in.New) > 72 {
@@ -241,7 +286,12 @@ func (s *Server) password(w http.ResponseWriter, r *http.Request) {
 	}
 	h, e := crypto.HashPassword(in.New)
 	if e == nil {
-		e = s.store.UpdatePassword(a.ID, h)
+		e = s.store.UpdatePassword(a.ID, a.PasswordHash, h)
 	}
-	result(w, ok, e)
+	if e != nil {
+		result(w, nil, e)
+		return
+	}
+	t, e := crypto.IssueJWT(s.cfg.JWTSecret, a.ID, a.Username, crypto.PasswordSession(s.cfg.JWTSecret, h), 24*time.Hour)
+	result(w, map[string]string{"status": "ok", "token": t}, e)
 }

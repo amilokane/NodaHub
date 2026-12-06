@@ -15,6 +15,17 @@
   min-width: 0;
   gap: 6px;
 }
+.telegramToken {
+  position: relative;
+}
+.telegramForm .settingsRow > input:not(.switch),
+.telegramToken input {
+  width: 100%;
+  font-size: 13px;
+}
+.telegramToken input {
+  padding-inline-end: 37px;
+}
 .telegramToken input,
 .telegramNumber input {
   flex: 1;
@@ -22,14 +33,15 @@
   width: 100%;
 }
 .telegramToken .btn {
-  flex: none;
-  padding-inline: 9px;
+  position: absolute;
+  inset-inline-end: 3px;
+  color: var(--muted-foreground);
 }
 .telegramThresholds {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 128px), 1fr));
   gap: 14px;
-  padding-top: 16px;
+  padding-block: 16px;
   border-top: 1px solid var(--border);
 }
 .telegramThresholds label {
@@ -40,7 +52,7 @@
   position: relative;
 }
 .telegramNumber input {
-  padding-inline-end: 35px;
+  padding-inline-end: 40px;
   appearance: textfield;
   font-variant-numeric: tabular-nums;
 }
@@ -63,6 +75,8 @@
 .telegramLogScroll {
   max-height: 32rem;
   overflow: auto;
+  overscroll-behavior-x: contain;
+  border-top: 1px solid var(--border);
 }
 .telegramLogTable {
   width: 100%;
@@ -78,7 +92,7 @@
 .telegramLogTable th {
   position: sticky;
   top: 0;
-  background: var(--muted);
+  background: var(--card);
   color: var(--muted-foreground);
   font-weight: 550;
 }
@@ -117,12 +131,8 @@
   gap: 8px;
   padding: 24px 12px;
   color: var(--muted-foreground);
+  border-top: 1px solid var(--border);
 }
 .telegramLogEmpty p {
   margin: 0;
-}
-@media (max-width: 720px) {
-  .telegramThresholds {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
 }

@@ -19,6 +19,7 @@ export function InboundRow({
   item,
   host,
   kernel,
+  hostDetail = false,
   view,
   sharing,
   onEdit,
@@ -28,6 +29,7 @@ export function InboundRow({
   item: Inbound;
   host?: Node;
   kernel?: KernelCapabilities;
+  hostDetail?: boolean;
   view: ListView;
   sharing: boolean;
   onEdit: (cfg: InboundConfig) => void;
@@ -37,7 +39,7 @@ export function InboundRow({
   const { t } = useTranslation();
   const toggle = useMutation({
     mutationFn: (enabled: boolean) =>
-      api<Inbound>(`inbounds/${item.id}`, "PUT", { ...item, enabled }),
+      api<Inbound>(`inbounds/${item.id}`, "PATCH", { enabled }),
     onSuccess: (updated) => {
       for (const key of ["inbounds", `nodes/${item.node_id}/inbounds`]) {
         client.setQueryData<Inbound[]>([key], (old) =>
@@ -72,6 +74,13 @@ export function InboundRow({
     t("management.portNumber", { port: item.port }),
     hostName,
   ].join(t("management.separator"));
+  const stackTags = hostDetail && (
+    <span className="hostInboundStack">
+      {Array.from(new Set(stack)).map((part) => (
+        <span key={part}>{part}</span>
+      ))}
+    </span>
+  );
   const edit = () => cfg && onEdit(cfg);
   const pending = toggle.isPending;
   const editable = !!cfg && !!kernel && !pending;
@@ -130,19 +139,34 @@ export function InboundRow({
   return view === "cards" ? (
     <Card className="inboundCard">
       {identity}
-      <div className="fingerprint" title={fingerprint}>
-        {fingerprint}
-      </div>
+      {hostDetail ? (
+        <div className="hostInboundFingerprint">
+          {stackTags}
+          <span className="hostInboundPort" title={t("port")}>
+            {t("management.portNumber", { port: item.port })}
+          </span>
+        </div>
+      ) : (
+        <div className="fingerprint" title={fingerprint}>
+          {fingerprint}
+        </div>
+      )}
       {actions}
     </Card>
   ) : (
     <tr>
       <td>{identity}</td>
-      <td className="fingerprint">{stack.join(t("management.separator"))}</td>
-      <td className="tabular-nums">{item.port}</td>
-      <td>
-        <Link to={`/hosts/${item.node_id}`}>{hostName}</Link>
+      <td className="fingerprint">
+        {stackTags || stack.join(t("management.separator"))}
       </td>
+      <td className={hostDetail ? "hostInboundPort" : "tabular-nums"}>
+        {item.port}
+      </td>
+      {!hostDetail && (
+        <td>
+          <Link to={`/hosts/${item.node_id}`}>{hostName}</Link>
+        </td>
+      )}
       <td>{actions}</td>
     </tr>
   );

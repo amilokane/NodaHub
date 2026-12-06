@@ -1,59 +1,80 @@
 import { zodResolver } from "@hookform/resolvers/zod";
+import { useState } from "react";
 import { useForm } from "react-hook-form";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import { z } from "zod";
 import { type Node, api } from "../api";
 import { Button, Input, Label, Switch } from "./ui";
+import "../features/hosts/access.css";
+
+const roles = ["direct", "relay", "residential"] as const;
+const modes = ["direct", "byo_relay", "managed_relay_only"] as const;
 const schema = z.object({
   name: z.string().trim().min(1),
   host: z.string().trim().min(1),
+  node_role: z.enum(roles),
+  access_mode: z.enum(modes),
   tags: z.string(),
   limit: z.number().nonnegative(),
   multiplier: z.number().positive(),
-  reset_day: z.number().int().min(1).max(28),
+  reset_day: z.number().int().min(0).max(31),
   expire_at: z.string(),
   remark: z.string(),
   enabled: z.boolean(),
 });
 const gb = 1024 ** 3;
-function localTime(s?: string | null) {
+function localDate(s?: string | null) {
   if (!s) return "";
   const d = new Date(s);
   return new Date(d.getTime() - d.getTimezoneOffset() * 60000)
     .toISOString()
-    .slice(0, 16);
+    .slice(0, 10);
 }
 export function NodeForm({
   node: n,
   done,
-}: { node?: Node; done: (n: Node) => void }) {
+}: { node?: Node; done: (n: Node) => Promise<void> }) {
   const { t } = useTranslation();
+  const [initialDate] = useState(() => localDate(n?.expire_at));
   const {
     register,
     handleSubmit,
+    watch,
+    setValue,
     formState: { errors, isSubmitting },
   } = useForm({
     resolver: zodResolver(schema),
     defaultValues: {
       name: n?.name ?? "",
       host: n?.host ?? "",
+      node_role: n?.node_role || "direct",
+      access_mode: n?.access_mode || "direct",
       tags: n?.tags?.join(", ") ?? "",
       limit: (n?.traffic_limit ?? 0) / gb,
       multiplier: n?.traffic_multiplier ?? 1,
       reset_day: n?.reset_day ?? 1,
-      expire_at: localTime(n?.expire_at),
+      expire_at: initialDate,
       remark: n?.remark ?? "",
       enabled: n?.enabled ?? true,
     },
   });
+  const role = watch("node_role");
+  const mode = watch("access_mode");
   return (
     <form
       className="formGrid"
       onSubmit={handleSubmit(
         async ({ limit, multiplier, tags, expire_at, ...rest }) => {
           try {
-            done(
+            let expireAt = n?.expire_at ?? null;
+            if (expire_at !== initialDate) {
+              const [year, month, day] = expire_at.split("-").map(Number);
+              expireAt = expire_at
+                ? new Date(year, month - 1, day, 23, 59, 59).toISOString()
+                : null;
+            }
+            await done(
               await api<Node>(
                 n ? `nodes/${n.id}` : "nodes",
                 n ? "PUT" : "POST",
@@ -65,9 +86,7 @@ export function NodeForm({
                     .filter(Boolean),
                   traffic_limit: Math.round(limit * gb),
                   traffic_multiplier: multiplier,
-                  expire_at: expire_at
-                    ? new Date(expire_at).toISOString()
-                    : null,
+                  expire_at: expireAt,
                 },
               ),
             );
@@ -95,14 +114,10 @@ export function NodeForm({
             {t(k)}
             <Input
               className={k === "host" ? "font-mono" : ""}
-              type={
-                numeric
-                  ? "number"
-                  : k === "expire_at"
-                    ? "datetime-local"
-                    : "text"
-              }
-              step={numeric ? "any" : undefined}
+              type={numeric ? "number" : k === "expire_at" ? "date" : "text"}
+              min={k === "reset_day" ? 0 : undefined}
+              max={k === "reset_day" ? 31 : undefined}
+              step={k === "reset_day" ? 1 : numeric ? "any" : undefined}
               {...register(k, { valueAsNumber: numeric })}
               aria-invalid={!!errors[k]}
             />
@@ -110,6 +125,41 @@ export function NodeForm({
           </Label>
         );
       })}
+      <fieldset className="nodeAccessField">
+        <legend>{t("hostAccess.role")}</legend>
+        <div className="segmented">
+          {roles.map((value) => (
+            <button
+              type="button"
+              key={value}
+              aria-pressed={role === value}
+              onClick={() =>
+                setValue("node_role", value, { shouldDirty: true })
+              }
+            >
+              {t(`hostAccess.roles.${value}`)}
+            </button>
+          ))}
+        </div>
+      </fieldset>
+      <fieldset className="nodeAccessField">
+        <legend>{t("hostAccess.mode")}</legend>
+        <div className="segmented">
+          {modes.map((value) => (
+            <button
+              type="button"
+              key={value}
+              aria-pressed={mode === value}
+              onClick={() =>
+                setValue("access_mode", value, { shouldDirty: true })
+              }
+            >
+              {t(`hostAccess.modes.${value}`)}
+            </button>
+          ))}
+        </div>
+        <small>{t(`hostAccess.hints.${mode}`)}</small>
+      </fieldset>
       <Label className="row">
         <Switch {...register("enabled")} />
         {t("enabled")}

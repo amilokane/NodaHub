@@ -51,7 +51,7 @@ func (s *Store) UpdateInbound(i model.Inbound) error {
 	return affected(s.DB.Exec(`UPDATE inbounds SET kernel_type=?,name=?,protocol=?,listen=?,port=?,share_host=?,share_port=?,cert_id=?,config_json=?,enabled=?,sort_order=?,updated_at=? WHERE id=? AND node_id=?`, i.KernelType, i.Name, i.Protocol, i.Listen, i.Port, i.ShareHost, i.SharePort, i.CertID, i.ConfigJSON, i.Enabled, i.SortOrder, time.Now().UTC(), i.ID, i.NodeID))
 }
 func (s *Store) DeleteInbound(id int64) error {
-	return affected(s.DB.Exec(`DELETE FROM inbounds WHERE id=?`, id))
+	return s.deleteAndPruneUserPolicies("DELETE FROM inbounds WHERE id=?", id)
 }
 func (s *Store) ListCertificatesByIDs(ids []int64) ([]model.Certificate, error) {
 	out := []model.Certificate{}
@@ -70,7 +70,7 @@ func (s *Store) ListCertificatesByIDs(ids []int64) ([]model.Certificate, error) 
 	return out, nil
 }
 func (s *Store) AuthorizedUsers(n model.Node, ins []model.Inbound) (map[int64][]model.User, error) {
-	us, e := s.queryUsers(`SELECT ` + userCols + `,0,0 FROM users ORDER BY id`)
+	us, e := s.queryUsers(`SELECT ` + userCols + `,0,0,NULL FROM users ORDER BY id`)
 	if e != nil {
 		return nil, e
 	}

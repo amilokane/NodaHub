@@ -88,8 +88,13 @@ func TestAPI(t *testing.T) {
 	if strings.Contains(b, "password") || a.Username != "root" {
 		t.Fatal(b)
 	}
-	f.request("PUT", "/api/auth/password", `{"current_password":"bad","new_password":"next-password"}`, 401, nil)
-	f.request("PUT", "/api/auth/password", `{"current_password":"first-password","new_password":"next-password"}`, 200, nil)
+	f.request("PUT", "/api/auth/password", `{"current_password":"bad","new_password":"next-password"}`, 400, nil)
+	f.request("GET", "/api/auth/me", "", 200, nil)
+	var renewal struct{ Token string }
+	f.request("PUT", "/api/auth/password", `{"current_password":"first-password","new_password":"next-password"}`, 200, &renewal)
+	f.request("GET", "/api/auth/me", "", 401, nil)
+	f.token = renewal.Token
+	f.request("GET", "/api/auth/me", "", 200, nil)
 	f.login("first-password", 401)
 	f.login("next-password", 200)
 	var n model.Node
@@ -112,6 +117,11 @@ func TestAPI(t *testing.T) {
 	if i.NodeToken != n.Token || i.HubURL != f.url {
 		t.Fatal(i)
 	}
+	for _, setting := range []string{"network_mode: host", "agent-data:/agent-data", "NODAHUB_DATA_DIR: /agent-data", n.Token, f.url} {
+		if !strings.Contains(i.DockerCompose, setting) {
+			t.Fatal("missing Agent Compose setting")
+		}
+	}
 	var d model.DashboardSummary
 	f.request("GET", "/api/dashboard", "", 200, &d)
 	if d.NodesTotal != 1 || len(d.Nodes) != 1 {
@@ -125,7 +135,7 @@ func TestAPI(t *testing.T) {
 	if !reflect.DeepEqual(defaults, model.SystemSettings{Telegram: model.DefaultTelegramConfig(), SubPath: "sub", DefaultTheme: "system", TrafficRetentionDays: 365, LatencyTargets: []model.LatencyTarget{}, Version: version.Version}) {
 		t.Fatal(defaults)
 	}
-	for _, bad := range []string{`{"traffic_retention_days":-1}`, `{"traffic_retention_days":"7"}`, `{"default_theme":"auto"}`} {
+	for _, bad := range []string{`{"traffic_retention_days":null}`, `{"traffic_retention_days":-1}`, `{"traffic_retention_days":"7"}`, `{"default_theme":"auto"}`, `{"github_proxy":"http://mirror.test"}`, `{"github_proxy":"https://u:p@mirror.test"}`, `{"github_proxy":"https://mirror.test/?token=test"}`} {
 		f.request("PUT", "/api/settings", bad, 400, nil)
 	}
 	want := model.SystemSettings{Telegram: model.DefaultTelegramConfig(), SubPath: "apix/user-sub", TrafficRetentionDays: 7, DefaultTheme: "dark", LatencyTargets: []model.LatencyTarget{}, Version: version.Version, HubPublicURL: "https://example.org/hub/"}

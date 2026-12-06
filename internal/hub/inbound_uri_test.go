@@ -1,7 +1,7 @@
 package hub_test
 
 import (
-	"encoding/base64"
+	"encoding/json"
 	"fmt"
 	"net/url"
 	"strings"
@@ -10,6 +10,52 @@ import (
 
 	"github.com/nodahub/nodahub/internal/model"
 )
+
+func TestRealityKeyPairOnInboundSave(t *testing.T) {
+	f := setup(t)
+	f.login("first-password", 200)
+	var node model.Node
+	f.request("POST", "/api/nodes", `{"name":"edge","host":"edge.test"}`, 201, &node)
+	const private = "dwdtCnMYpX08FsFyUbJmRd9ML4frwJkqsXf7pR25LCo"
+	const public = "hSDwCYkwp1R0i33ctD73Wg2_Og0mOBr066SpjqqbTmo"
+	body := func(priv, pub string) string {
+		cfg := fmt.Sprintf(`{"security":"reality","reality_dest":"edge.test:443","reality_server_names":["edge.test"],"reality_private_key":%q,"reality_public_key":%q,"default_uuid":"67a38b17-b47e-4b7a-9818-aec9d85baae5","extension":{"keep":true}}`, priv, pub)
+		return fmt.Sprintf(`{"kernel_type":"singbox","protocol":"vless","port":443,"config_json":%q}`, cfg)
+	}
+	var in model.Inbound
+	f.request("POST", fmt.Sprintf("/api/nodes/%d/inbounds", node.ID), body(private+"=", ""), 201, &in)
+	path := fmt.Sprintf("/api/inbounds/%d", in.ID)
+	checkKeys := func() {
+		t.Helper()
+		stored, err := f.store.GetInbound(in.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var cfg map[string]json.RawMessage
+		if err := json.Unmarshal([]byte(stored.ConfigJSON), &cfg); err != nil {
+			t.Fatal(err)
+		}
+		if string(cfg["reality_private_key"]) != fmt.Sprintf("%q", private) || string(cfg["reality_public_key"]) != fmt.Sprintf("%q", public) || string(cfg["extension"]) != `{"keep":true}` {
+			t.Fatal("key pair or extension not retained")
+		}
+		var exported struct{ URI string }
+		f.request("GET", path+"/uri", "", 200, &exported)
+		uri, err := url.Parse(exported.URI)
+		if err != nil || uri.Query().Get("pbk") != public {
+			t.Fatal("missing derived public key", err)
+		}
+	}
+	checkKeys()
+	f.request("PUT", path, body(private, strings.ReplaceAll(public, "_", "/")+"="), 200, nil)
+	f.request("PUT", path, body(private, ""), 200, nil)
+	checkKeys()
+	if msg := f.request("PUT", path, body(private, private), 400, nil); !strings.Contains(msg, "does not match") {
+		t.Fatal(msg)
+	}
+	f.request("PUT", path, body("bad-private", ""), 400, nil)
+	f.request("PUT", path, body(private, "bad-public"), 400, nil)
+	checkKeys()
+}
 
 func TestInboundURI(t *testing.T) {
 	f := setup(t)
@@ -94,11 +140,7 @@ func TestInboundURI(t *testing.T) {
 	if u.Scheme != "vless" || u.User.Username() != first.UUID {
 		t.Fatalf("expected first authorized user's UUID, got %s", u)
 	}
-	u = getURI(ss)
-	credentials, err := base64.RawURLEncoding.DecodeString(u.User.Username())
-	if err != nil || u.Scheme != "ss" || string(credentials) != "aes-128-gcm:edge-secret" {
-		t.Fatal(u, err)
-	}
+	f.request("GET", path(ss), "", 400, nil)
 	u = getURI(ss2022)
 	if password, ok := u.User.Password(); !ok || password != serverPSK+":"+identityPSK || u.User.Username() != "2022-blake3-aes-128-gcm" || u.Scheme != "ss" {
 		t.Fatalf("expected both SS2022 keys in the share URI")

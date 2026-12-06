@@ -8,10 +8,14 @@ COPY internal ./internal
 COPY web/embed.go ./web/
 # Agent never serves the SPA; satisfy go:embed even on a clean checkout.
 RUN mkdir -p web/dist && touch web/dist/agent-only
-RUN go build -trimpath -o /out/nodahub ./cmd/nodahub
+ARG VERSION
+ARG VCS_REF
+ARG BUILD_TIME
+COPY deploy/build-binary.sh ./deploy/
+RUN sh deploy/build-binary.sh
 
 FROM alpine:3.21
-RUN apk add --no-cache ca-certificates tzdata \
+RUN apk add --no-cache ca-certificates tzdata iproute2 \
     && addgroup -S nodahub && adduser -S -G nodahub nodahub \
     && mkdir -m 0700 /agent-data && chown nodahub:nodahub /agent-data
 COPY --from=build /out/nodahub /usr/local/bin/nodahub

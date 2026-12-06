@@ -3,6 +3,7 @@ import {
   Activity,
   ChartNoAxesCombined,
   RefreshCw,
+  Route,
   Settings2,
 } from "lucide-react";
 import {
@@ -13,6 +14,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router-dom";
 import { toast } from "sonner";
@@ -25,7 +27,9 @@ import {
 } from "../../api";
 import { Button, Dialog, Skeleton } from "../../components/ui";
 import { LatencyTargetsModal } from "./LatencyTargetsModal";
+import RouteModal, { RouteTag, V6RouteTag } from "./RouteModal";
 import {
+  currentLatencyPoints,
   effectiveTargets,
   resultText,
   severity,
@@ -36,6 +40,7 @@ import { targetDisplayName } from "./presets";
 import "./latency.css";
 
 const LatencyTrendModal = lazy(() => import("./LatencyTrendModal"));
+type LatencyDialog = "trend" | "route" | "targets";
 
 export function LatencyCell({
   node,
@@ -46,12 +51,9 @@ export function LatencyCell({
   const panel = useRef<HTMLElement>(null);
   const id = useId();
   const [open, setOpen] = useState(false);
-  const [modal, setModal] = useState<"trend" | "targets" | null>(null);
+  const [modal, setModal] = useState<LatencyDialog | null>(null);
   const active = effectiveTargets(node, targets);
-  const names = new Set(active.map((p) => p.name));
-  const results = (node.latency?.points ?? []).filter((point) =>
-    names.has(point.name),
-  );
+  const results = currentLatencyPoints(node, active);
   const worst = worstPoint(results);
   const disabled = node.latency_targets?.points.length === 0;
   const emptyLabel = disabled
@@ -96,11 +98,12 @@ export function LatencyCell({
     };
   }, [open]);
 
-  function openModal(value: "trend" | "targets") {
+  function openModal(value: LatencyDialog) {
     panel.current?.hidePopover();
     trigger.current?.focus();
     setModal(value);
   }
+  const closeModal = () => setModal(null);
 
   return (
     <>
@@ -170,7 +173,14 @@ export function LatencyCell({
               const point = results.find((p) => p.name === target.name);
               return (
                 <li key={target.name}>
-                  <span>{targetDisplayName(target.name, t)}</span>
+                  <span className="latencyResultTarget">
+                    <span>{targetDisplayName(target.name, t)}</span>
+                    <RouteTag short route={point?.route} />
+                    <V6RouteTag
+                      route={point?.route}
+                      routeV6={point?.route_v6}
+                    />
+                  </span>
                   {point ? (
                     <>
                       <b data-latency={severity(point)}>
@@ -199,6 +209,7 @@ export function LatencyCell({
         )}
         <footer>
           <Button
+            className="ghost"
             onClick={() => probe.mutate()}
             disabled={probe.isPending || !node.online || !active.length}
           >
@@ -207,36 +218,57 @@ export function LatencyCell({
               aria-hidden="true"
               className={probe.isPending ? "latencySpin" : undefined}
             />
-            {t(probe.isPending ? "latencyUI.probing" : "latencyUI.probe")}
+            {t(
+              probe.isPending
+                ? "latencyUI.probing"
+                : "latencyUI.actions.retest",
+            )}
           </Button>
-          <Button onClick={() => openModal("trend")}>
+          <Button className="ghost" onClick={() => openModal("trend")}>
             <ChartNoAxesCombined size={13} aria-hidden="true" />
-            {t("latencyUI.trend")}
+            {t("latencyUI.actions.trend")}
           </Button>
-          <Button onClick={() => openModal("targets")}>
+          <Button className="ghost" onClick={() => openModal("route")}>
+            <Route size={13} aria-hidden="true" />
+            {t("latencyUI.actions.route")}
+          </Button>
+          <Button className="ghost" onClick={() => openModal("targets")}>
             <Settings2 size={13} aria-hidden="true" />
-            {t("latencyUI.configure")}
+            {t("latencyUI.actions.targets")}
           </Button>
         </footer>
       </section>
-      {modal === "targets" && (
-        <LatencyTargetsModal
-          node={node}
-          targets={targets}
-          onClose={() => setModal(null)}
-        />
-      )}
-      {modal === "trend" && (
-        <Suspense
-          fallback={
-            <Dialog title={t("latencyUI.trend")} onClose={() => setModal(null)}>
-              <Skeleton />
-            </Dialog>
-          }
-        >
-          <LatencyTrendModal node={node} onClose={() => setModal(null)} />
-        </Suspense>
-      )}
+      {modal &&
+        createPortal(
+          <>
+            {modal === "targets" && (
+              <LatencyTargetsModal
+                node={node}
+                targets={targets}
+                onClose={closeModal}
+              />
+            )}
+            {modal === "route" && (
+              <RouteModal
+                node={node}
+                hasTargets={active.length > 0}
+                onClose={closeModal}
+              />
+            )}
+            {modal === "trend" && (
+              <Suspense
+                fallback={
+                  <Dialog title={t("latencyUI.trend")} onClose={closeModal}>
+                    <Skeleton />
+                  </Dialog>
+                }
+              >
+                <LatencyTrendModal node={node} onClose={closeModal} />
+              </Suspense>
+            )}
+          </>,
+          document.body,
+        )}
     </>
   );
 }

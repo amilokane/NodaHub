@@ -1,9 +1,17 @@
 import { useMutation } from "@tanstack/react-query";
-import { ChevronRight, Eye, EyeOff } from "lucide-react";
-import { type ComponentProps, useId, useRef, useState } from "react";
+import {
+  ChevronRight,
+  ClipboardPaste,
+  Eye,
+  EyeOff,
+  Network,
+  Save,
+  ShieldCheck,
+} from "lucide-react";
+import { type ComponentProps, useEffect, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
-import { type Node, type NodeRouting, api } from "../../api";
+import { type Node, type NodeRouting, api, client } from "../../api";
 import { Button, Card, Input, Label, Switch } from "../../components/ui";
 import { updateNodeCaches } from "../latency/latencyModel";
 import {
@@ -18,17 +26,68 @@ function WireGuardPaste({
   apply,
 }: { apply: (fields: Partial<RoutingDraft>) => void }) {
   const { t } = useTranslation();
-  const details = useRef<HTMLDetailsElement>(null);
+  const id = useId();
+  const trigger = useRef<HTMLButtonElement>(null);
+  const input = useRef<HTMLTextAreaElement>(null);
+  const [expanded, setExpanded] = useState(false);
   const [text, setText] = useState("");
   const [invalid, setInvalid] = useState(false);
+  useEffect(() => {
+    if (expanded) input.current?.focus();
+  }, [expanded]);
+  function openEditor() {
+    setExpanded(true);
+    input.current?.focus();
+  }
+  function fill(config: string) {
+    const fields = parseWireGuard(config);
+    if (!fields) {
+      setInvalid(true);
+      openEditor();
+      return;
+    }
+    apply(fields);
+    setText("");
+    setInvalid(false);
+    if (expanded) trigger.current?.focus();
+    setExpanded(false);
+    toast.success(t("routingCard.filled"));
+  }
   return (
-    <details className="routingPaste" ref={details}>
-      <summary>
-        <ChevronRight size={15} aria-hidden="true" />
-        {t("routingCard.paste")}
-      </summary>
-      <div className="routingPasteBody">
+    <div className="routingPaste">
+      <div className="routingPasteBar">
+        <button
+          ref={trigger}
+          className="routingPasteTrigger"
+          type="button"
+          aria-expanded={expanded}
+          aria-controls={id}
+          onClick={() => setExpanded(!expanded)}
+        >
+          <ChevronRight size={14} aria-hidden="true" />
+          {t("routingCard.paste")}
+        </button>
+        <Button
+          className="sm subtle"
+          onClick={async (event) => {
+            const button = event.currentTarget;
+            try {
+              const config = await navigator.clipboard.readText();
+              if (button.isConnected && !button.matches(":disabled"))
+                fill(config);
+            } catch {
+              if (button.isConnected && !button.matches(":disabled"))
+                openEditor();
+            }
+          }}
+        >
+          <ClipboardPaste size={14} aria-hidden="true" />
+          {t("hostDetail.routing.pasteClipboard")}
+        </Button>
+      </div>
+      <div id={id} className="routingPasteBody" hidden={!expanded}>
         <textarea
+          ref={input}
           aria-label={t("routingCard.paste")}
           spellCheck={false}
           autoCapitalize="none"
@@ -41,26 +100,14 @@ function WireGuardPaste({
         />
         {invalid && <p role="alert">{t("routingCard.invalidINI")}</p>}
         <Button
+          className="sm"
           disabled={!text.trim()}
-          onClick={() => {
-            const fields = parseWireGuard(text);
-            if (!fields) {
-              setInvalid(true);
-              return;
-            }
-            apply(fields);
-            setText("");
-            if (details.current) {
-              details.current.open = false;
-              details.current.querySelector("summary")?.focus();
-            }
-            toast.success(t("routingCard.filled"));
-          }}
+          onClick={() => fill(text)}
         >
           {t("routingCard.fill")}
         </Button>
       </div>
-    </details>
+    </div>
   );
 }
 
@@ -77,6 +124,7 @@ function SecretInput(props: ComponentProps<"input">) {
         autoComplete="new-password"
       />
       <Button
+        className="iconBtn ghost"
         aria-label={description}
         aria-pressed={shown}
         title={description}
@@ -88,9 +136,14 @@ function SecretInput(props: ComponentProps<"input">) {
   );
 }
 
+type Protection =
+  | "block_bt"
+  | "block_private"
+  | "block_cn_inbound"
+  | "relay_whitelist_only";
 type TextField = Exclude<
   keyof RoutingDraft,
-  "block_bt" | "block_private" | "enabled" | "type" | "mode" | "rule_presets"
+  Protection | "enabled" | "type" | "mode" | "rule_presets"
 >;
 
 export function HostRoutingCard({ node }: { node: Node }) {
@@ -101,7 +154,7 @@ export function HostRoutingCard({ node }: { node: Node }) {
   const values = draft ?? routingDraft(node.routing);
   const { routing, errors } = routingPayload(values);
   const change = (patch: Partial<RoutingDraft>) =>
-    setDraft({ ...values, ...patch });
+    setDraft((current) => ({ ...(current ?? values), ...patch }));
   const save = useMutation({
     mutationFn: (body: NodeRouting) =>
       api<Node>(`nodes/${node.id}/routing`, "PUT", body),
@@ -110,6 +163,7 @@ export function HostRoutingCard({ node }: { node: Node }) {
         ...current,
         routing: updated.routing,
       }));
+      void client.invalidateQueries({ queryKey: ["dashboard"] });
       setDraft(null);
       setAttempted(false);
       toast.success(t("routingCard.saved"));
@@ -183,7 +237,9 @@ export function HostRoutingCard({ node }: { node: Node }) {
               type="button"
               key={value}
               aria-pressed={values[name] === value}
-              onClick={() => change({ [name]: value })}
+              onClick={() => {
+                if (values[name] !== value) change({ [name]: value });
+              }}
             >
               {t(`routingCard.${value}`)}
             </button>
@@ -192,12 +248,17 @@ export function HostRoutingCard({ node }: { node: Node }) {
       </div>
     );
   }
-  function toggle(name: "block_bt" | "block_private" | "enabled") {
+  function protectionToggle(name: Protection, hint: string) {
     return (
       <Label className="routingToggle">
-        <span>{t(`routingCard.${name}`)}</span>
+        <span className="routingToggleCopy">
+          <strong id={`${id}-${name}`}>{t(`routingCard.${name}`)}</strong>
+          <small id={`${id}-${name}-hint`}>{hint}</small>
+        </span>
         <Switch
           role="switch"
+          aria-labelledby={`${id}-${name}`}
+          aria-describedby={`${id}-${name}-hint`}
           checked={values[name]}
           onChange={(e) => change({ [name]: e.target.checked })}
         />
@@ -205,103 +266,192 @@ export function HostRoutingCard({ node }: { node: Node }) {
     );
   }
   return (
-    <section className="hostDetailSection" aria-labelledby={`${id}-title`}>
-      <h2 id={`${id}-title`}>{t("routingCard.title")}</h2>
-      <Card className="hostRouting">
-        <form
-          noValidate
-          onSubmit={(e) => {
-            e.preventDefault();
-            if (save.isPending) return;
-            setAttempted(true);
-            const invalid = Object.keys(errors)[0];
-            if (invalid) {
-              const input = e.currentTarget.elements.namedItem(invalid);
-              if (input instanceof HTMLElement) input.focus();
-              return;
-            }
-            save.mutate(routing);
-          }}
+    <form
+      className="hostRouting"
+      aria-label={t("routingCard.title")}
+      noValidate
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (!draft || save.isPending) return;
+        setAttempted(true);
+        const invalid = Object.keys(errors)[0];
+        if (invalid) {
+          const input = e.currentTarget.elements.namedItem(invalid);
+          if (input instanceof HTMLElement) input.focus();
+          return;
+        }
+        save.mutate(routing);
+      }}
+    >
+      <Card className="routingPanel" aria-labelledby={`${id}-protection`}>
+        <header className="routingPanelHead">
+          <span className="routingPanelIcon">
+            <ShieldCheck size={18} aria-hidden="true" />
+          </span>
+          <h2 id={`${id}-protection`}>{t("routingCard.protection")}</h2>
+        </header>
+        <fieldset
+          disabled={save.isPending}
+          className="routingGroup"
+          aria-labelledby={`${id}-protection`}
         >
-          <fieldset disabled={save.isPending} className="routingGroup">
-            <legend>{t("routingCard.protection")}</legend>
-            {toggle("block_bt")}
-            {toggle("block_private")}
-          </fieldset>
-          <fieldset
-            className="routingGroup routingUnlock"
-            disabled={save.isPending}
-          >
-            {toggle("enabled")}
-            {values.enabled && (
-              <div className="routingEditor">
-                {choices("type", ["socks5", "http", "wireguard"])}
-                {values.type === "wireguard" ? (
-                  <>
-                    <WireGuardPaste apply={change} />
-                    <div className="routingFields">
-                      {field("wg_private_key", { secret: true })}
-                      {field("wg_peer_public_key")}
-                      {field("wg_endpoint", {
-                        placeholder: t("routingCard.endpointPlaceholder"),
-                      })}
-                      {field("wg_local_addrs", {
-                        multiline: true,
-                        placeholder: t("routingCard.cidrPlaceholder"),
-                      })}
-                      {field("wg_reserved")}
-                      {field("wg_mtu", {
-                        min: 576,
-                        max: 65535,
-                        placeholder: t("routingCard.mtuPlaceholder"),
-                      })}
-                    </div>
-                  </>
-                ) : (
-                  <div className="routingFields">
-                    {field("server")}
-                    {field("port", { min: 1, max: 65535 })}
-                    {field("username")}
-                    {field("password", { secret: true })}
-                  </div>
-                )}
-                {choices("mode", ["rules", "all"])}
-                {values.mode === "rules" && (
-                  <>
-                    <fieldset className="routingPresets">
-                      <legend>{t("routingCard.presets")}</legend>
-                      {(["ai", "streaming"] as const).map((preset) => (
-                        <Label key={preset}>
-                          <input
-                            type="checkbox"
-                            checked={values.rule_presets.includes(preset)}
-                            onChange={(e) =>
-                              change({
-                                rule_presets: e.target.checked
-                                  ? [...values.rule_presets, preset]
-                                  : values.rule_presets.filter(
-                                      (v) => v !== preset,
-                                    ),
-                              })
-                            }
-                          />
-                          {t(`routingCard.${preset}`)}
-                        </Label>
-                      ))}
-                    </fieldset>
-                    {field("custom_domains", { multiline: true })}
-                  </>
-                )}
-              </div>
-            )}
-          </fieldset>
-          <footer>
-            <Button type="submit" className="primary" disabled={save.isPending}>
-              {t(save.isPending ? "loading" : "routingCard.save")}
-            </Button>
-          </footer>
-        </form>
+          {protectionToggle("block_bt", t("hostDetail.routing.blockBtHint"))}
+          {protectionToggle(
+            "block_private",
+            t("hostDetail.routing.blockPrivateHint"),
+          )}
+        </fieldset>
       </Card>
-    </section>
+      <Card className="routingPanel" aria-labelledby={`${id}-sources`}>
+        <header className="routingPanelHead">
+          <span className="routingPanelIcon">
+            <ShieldCheck size={18} aria-hidden="true" />
+          </span>
+          <h2 id={`${id}-sources`}>{t("routingCard.sources")}</h2>
+        </header>
+        <fieldset
+          disabled={save.isPending}
+          className="routingGroup"
+          aria-labelledby={`${id}-sources`}
+        >
+          {protectionToggle("block_cn_inbound", t("routingCard.blockCnHint"))}
+          {protectionToggle(
+            "relay_whitelist_only",
+            t("routingCard.whitelistHint"),
+          )}
+          {field("allowed_source_cidrs", {
+            multiline: true,
+            placeholder: t("routingCard.sourcesPlaceholder"),
+          })}
+        </fieldset>
+      </Card>
+      <Card className="routingPanel" aria-labelledby={`${id}-unlock`}>
+        <header className="routingPanelHead">
+          <span className="routingPanelIcon">
+            <Network size={18} aria-hidden="true" />
+          </span>
+          <div className="routingToggleCopy">
+            <h2 id={`${id}-unlock`}>
+              <label htmlFor={`${id}-enabled`}>
+                {t("routingCard.enabled")}
+              </label>
+            </h2>
+            <small id={`${id}-unlock-hint`}>
+              {t("hostDetail.routing.unlockHint")}
+            </small>
+          </div>
+          <Switch
+            id={`${id}-enabled`}
+            role="switch"
+            aria-describedby={`${id}-unlock-hint`}
+            disabled={save.isPending}
+            checked={values.enabled}
+            onChange={(e) => change({ enabled: e.target.checked })}
+          />
+        </header>
+        {values.enabled && (
+          <fieldset
+            className="routingEditor"
+            disabled={save.isPending}
+            aria-labelledby={`${id}-unlock`}
+          >
+            {choices("type", ["socks5", "http", "wireguard"])}
+            <section
+              className="routingEditorBlock"
+              aria-labelledby={`${id}-connection`}
+            >
+              <h3 id={`${id}-connection`}>
+                {t("hostDetail.routing.connection")}
+              </h3>
+              {values.type === "wireguard" ? (
+                <>
+                  <WireGuardPaste apply={change} />
+                  <div className="routingFields">
+                    {field("wg_private_key", { secret: true })}
+                    {field("wg_peer_public_key")}
+                    {field("wg_endpoint", {
+                      placeholder: t("routingCard.endpointPlaceholder"),
+                    })}
+                    {field("wg_local_addrs", {
+                      multiline: true,
+                      placeholder: t("routingCard.cidrPlaceholder"),
+                    })}
+                    {field("wg_reserved")}
+                    {field("wg_mtu", {
+                      min: 576,
+                      max: 65535,
+                      placeholder: t("routingCard.mtuPlaceholder"),
+                    })}
+                  </div>
+                </>
+              ) : (
+                <div className="routingFields">
+                  {field("server")}
+                  {field("port", { min: 1, max: 65535 })}
+                  {field("username")}
+                  {field("password", { secret: true })}
+                </div>
+              )}
+            </section>
+            <div className="routingEditorBlock">
+              {choices("mode", ["rules", "all"])}
+              {values.mode === "rules" && (
+                <>
+                  <fieldset className="routingPresets">
+                    <legend>{t("routingCard.presets")}</legend>
+                    {(["ai", "streaming"] as const).map((preset) => (
+                      <Label key={preset}>
+                        <input
+                          type="checkbox"
+                          checked={values.rule_presets.includes(preset)}
+                          onChange={(e) =>
+                            change({
+                              rule_presets: e.target.checked
+                                ? [...values.rule_presets, preset]
+                                : values.rule_presets.filter(
+                                    (v) => v !== preset,
+                                  ),
+                            })
+                          }
+                        />
+                        {t(`routingCard.${preset}`)}
+                      </Label>
+                    ))}
+                  </fieldset>
+                  {field("custom_domains", { multiline: true })}
+                </>
+              )}
+            </div>
+          </fieldset>
+        )}
+      </Card>
+      <footer className="routingFooter">
+        {draft && (
+          <>
+            <output className="routingDirty">
+              {t("hostDetail.routing.unsaved")}
+            </output>
+            <Button
+              className="ghost sm"
+              disabled={save.isPending}
+              onClick={() => {
+                setDraft(null);
+                setAttempted(false);
+              }}
+            >
+              {t("hostDetail.routing.discard")}
+            </Button>
+          </>
+        )}
+        <Button
+          type="submit"
+          className={draft ? "primary sm" : "subtle sm"}
+          disabled={!draft || save.isPending}
+        >
+          <Save size={14} aria-hidden="true" />
+          {t(save.isPending ? "loading" : "routingCard.save")}
+        </Button>
+      </footer>
+    </form>
   );
 }

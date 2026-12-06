@@ -20,11 +20,13 @@ func TestTrafficSummaryAll(t *testing.T) {
 		Upload, Download int64
 	}
 	type summary struct {
-		Range     string
-		Series    []bucket
-		Protocols []protocol `json:"by_protocol"`
-		Upload    int64      `json:"total_upload"`
-		Download  int64      `json:"total_download"`
+		Range        string
+		Series       []bucket
+		Protocols    []protocol `json:"by_protocol"`
+		Upload       int64      `json:"total_upload"`
+		Download     int64      `json:"total_download"`
+		PrevUpload   int64      `json:"prev_upload"`
+		PrevDownload int64      `json:"prev_download"`
 	}
 	get := func(query string) summary {
 		t.Helper()
@@ -99,5 +101,9 @@ func TestTrafficSummaryAll(t *testing.T) {
 		if v.Range != span || !slices.Equal(v.Series, []bucket{{recent, 2, 8}}) || !slices.Equal(v.Protocols, []protocol{{"vless", "singbox", 2, 8}}) {
 			t.Fatalf("range %s: %+v", span, v)
 		}
+	}
+	insert(recent-25*hour, b.ID, 2, sb, 5, 15)
+	if v := get("range=24h"); v.PrevUpload != 5 || v.PrevDownload != 15 || v.Upload != 2 || v.Download != 8 {
+		t.Fatalf("24h prev window: got %+v", v)
 	}
 }
