@@ -43,6 +43,7 @@ docker info >/dev/null 2>&1 || die 'Start the Docker daemon before running this 
 
 install_id=$(printf '%s' "$token" | sha256sum | cut -c1-12)
 install_dir="/opt/nodahub-agent-$install_id"
+project_name="nodahub-agent-$install_id"
 [[ ! -e $install_dir ]] || die "$install_dir already exists. Remove the old installation or choose another node token."
 parent=$(dirname "$install_dir")
 install -d -m 0755 "$parent"
@@ -58,16 +59,16 @@ printf 'Downloading the Agent source...\n'
 curl -fsSL --retry 3 "$archive_url" -o "$archive" ||
   die 'Could not download the requested source'
 tar -xzf "$archive" --strip-components=1 -C "$stage"
-printf 'NODAHUB_HUB_URL=%s\nNODAHUB_NODE_TOKEN=%s\nNODAHUB_INSTALL_ID=%s\n' "$hub_url" "$token" "$install_id" > "$stage/.env"
+printf 'NODAHUB_HUB_URL=%s\nNODAHUB_NODE_TOKEN=%s\n' "$hub_url" "$token" > "$stage/.env"
 chmod 0600 "$stage/.env"
 
-if ! docker compose --env-file "$stage/.env" \
+if ! docker compose --project-name "$project_name" --env-file "$stage/.env" \
     -f "$stage/deploy/docker-compose.agent.yml" config >/dev/null; then
   die 'Agent Compose configuration is invalid'
 fi
 install -d -m 0750 "$install_dir"
 cp -a "$stage/." "$install_dir/"
-docker compose --env-file "$install_dir/.env" \
+docker compose --project-name "$project_name" --env-file "$install_dir/.env" \
   -f "$install_dir/deploy/docker-compose.agent.yml" up -d --build
 
 printf 'Agent installed from source in %s. Confirm that the node is online in the Hub.\n' "$install_dir"

@@ -74,12 +74,14 @@ HTTP-01 证书验证需要 `/.well-known/acme-challenge/` 到达 Hub，DNS-01 �
 docker compose -f deploy/docker-compose.hub.yml up -d --build
 ~~~
 
-快速安装器创建的 Hub 请在 `/opt/nodahub` 更新：
+快速安装器保存的是发布源码快照，没有 Git 元数据。升级时先备份 `/opt/nodahub/.env` 和 Hub 数据卷，再到对应版本中重新下载发布包并替换源码文件。替换后重新构建和启动：
 
 ~~~bash
 cd /opt/nodahub
 docker compose --env-file .env -f deploy/docker-compose.quickstart.yml up -d --build
 ~~~
+
+仅重复执行上述 Compose 命令不会下载新版本源码，因此不能代替发布包替换。数据卷会保留，升级前仍应完成备份。
 
 请保留 `hub-data`、`agent-data`、Hub 数据目录和配置文件。**不要运行 `docker compose down -v`**，它会删除命名卷中的数据。Hub 数据含 SQLite 数据库、证书、订阅密钥和配置，应使用权限受控的备份。
 

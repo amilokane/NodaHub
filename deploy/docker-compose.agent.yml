@@ -1,4 +1,4 @@
-name: nodahub-agent-${NODAHUB_INSTALL_ID:?Set NODAHUB_INSTALL_ID in .env}
+name: nodahub-agent
 services:
   agent:
     build:
