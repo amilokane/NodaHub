@@ -1,139 +1,289 @@
+<div align="center">
+
 # NodaHub
 
-**自托管代理节点与订阅管理平台。** Hub 负责管理、配置和计量，Agent 由节点主动连接 Hub；订阅用户的数据流量不经过 Hub。
+**轻量、单二进制、控制面与数据面分离的自托管代理节点与订阅管理平台**
 
-### 功能概览
+[![Version](https://img.shields.io/badge/version-1.0.6-2563eb?style=flat-square)](internal/version/version.go)
+[![Go](https://img.shields.io/badge/Go-1.27+-00ADD8?style=flat-square&logo=go&logoColor=white)](go.mod)
+[![Frontend](https://img.shields.io/badge/React_19-TypeScript-3178C6?style=flat-square&logo=react&logoColor=white)](web/package.json)
+[![Database](https://img.shields.io/badge/SQLite-WAL-003B57?style=flat-square&logo=sqlite&logoColor=white)](internal/db)
+[![CI](https://img.shields.io/github/actions/workflow/status/amilokane/NodaHub/ci.yml?branch=main&style=flat-square&label=CI)](.github/workflows/ci.yml)
 
-- **集中管理**：节点、sing-box 与 Xray 内核、入站、证书、用户、额度和访问策略。
-- **节点监控**：在线状态、系统资源、流量、延迟、连通性检查和回程路由。
-- **订阅分发**：Mihomo、sing-box、Egern、Surge、Loon、URI 和 Base64。
-- **自动证书**：使用 ACME HTTP-01 或 DNS-01 申请和续期，并向节点分发。
-- **可靠计量**：逐用户流量采集、周期重置、重复上报去重和离线补报。
-- **反向连接**：Agent 使用 Bearer 令牌主动连接 Hub 的 WebSocket。管理面无需对节点开放入站端口。
+<p>
+  <a href="#核心能力">核心能力</a> •
+  <a href="#系统架构">系统架构</a> •
+  <a href="#协议与内核支持">协议矩阵</a> •
+  <a href="#快速部署">快速部署</a> •
+  <a href="#https反代与安全实践">安全与反代</a> •
+  <a href="#升级与备份">升级备份</a> •
+  <a href="#环境变量参考">环境变量</a> •
+  <a href="#本地开发">本地开发</a>
+</p>
 
-协议支持随内核而异。VLESS、VMess、Trojan 和 Shadowsocks 支持 sing-box 与 Xray。Hysteria2、TUIC 和 AnyTLS 支持 sing-box。XHTTP 是 Xray 专属传输，sing-box 格式会跳过这类节点。
+</div>
 
-## Linux 一键安装 Hub
+---
 
-适用于准备作为公网入口的 Linux 服务器。开始前准备一个指向服务器的域名，并确认 TCP 80、443 入站可达。服务器需安装 Docker、Docker Compose v2、curl、tar 和 openssl。安装脚本会从 GitHub 下载源码、本地构建 Hub 和控制台，并用 Caddy 自动申请 HTTPS 证书。
+**NodaHub** 采用极简的单二进制设计，将 **Hub 管理端**（内嵌 React/Vite 控制台与管理 API）与 **Node Agent** 整合在同一个可执行文件中。Hub 仅负责配置编排、状态监控、证书分发与流量计量；**所有代理数据流量直接由用户终端与代理节点通信，不经过 Hub**。
 
-将 `hub.example.com` 换成你的域名，复制运行：
+## 核心能力
 
-~~~bash
-curl -fsSL https://raw.githubusercontent.com/amilokane/NodaHub/main/deploy/install.sh | sudo bash -s -- hub.example.com
-~~~
+| 模块 | 特性说明 |
+| --- | --- |
+| **集中编排** | 统一管理多台主机、`sing-box` 与 `Xray` 双内核、入站模板、中转链路、落地解锁、用户配额与访问策略 |
+| **反向隧道** | Agent 携带节点 Bearer Token 通过 WebSocket 主动连接 Hub，**节点管理面无需暴露任何入站管理端口** |
+| **全链路观测** | 实时监控节点在线状态、CPU/内存/磁盘、实时速率、多目标 TCP 延迟与 ICMP 回程路由探测 |
+| **多端订阅** | 原生渲染 **Mihomo / sing-box / Egern / Surge / Loon / URI / Base64** 订阅，附带用户订阅门户与拉取审计 |
+| **自动证书** | 集成 ACME（HTTP-01 / DNS-01，支持 Cloudflare、AliDNS、DNSPod）自动申请、续期并加密下发到节点 |
+| **可靠计量** | 基于内核原生统计/常驻 gRPC 精准采集逐用户流量，支持月度自动重置、幂等去重与离线 SQLite 补报 |
+| **安全加固** | 登录防爆破与限流、bcrypt + 改密自动失效旧 JWT、全参数化 SQL、内核下载直连官方 SHA-256 校验与自动回滚 |
+| **告警通知** | 支持 Telegram 告警（节点离线/恢复、高延迟与丢包、流量配额预警、节点/用户/证书到期提醒）与冷却防抖 |
 
-脚本会创建 Hub、Caddy 容器和持久化数据卷，并生成初始管理员密码。保存终端打印的密码，然后访问脚本输出的 HTTPS 地址，以 `admin` 登录。安装目录默认是 `/opt/nodahub`，Hub 仅绑定本机 8080 端口。
+---
 
-脚本只在全新安装目录中安装。若该路径已存在，安装器会拒绝继续。换位置可指定安装目录：
+## 系统架构
 
-~~~bash
+```mermaid
+flowchart LR
+    Admin["管理员浏览器"] -->|HTTPS / Web Console| Proxy["Caddy / 反向代理"]
+    Client["代理客户端<br/>(Mihomo / sing-box / Surge...)"] -->|HTTPS 拉取订阅| Proxy
+    Proxy -->|HTTP / WSS| Hub["NodaHub Hub<br/>(API + SPA + SQLite + ACME)"]
+
+    Agent1["节点 A · NodaHub Agent"] -.->|"WSS 主动反向连接<br/>(配置下发 / 监控 / 流量上报)"| Proxy
+    Agent2["节点 B · NodaHub Agent"] -.->|"WSS 主动反向连接"| Proxy
+
+    Agent1 -->|进程监管 & gRPC 计量| Kernel1["sing-box / Xray"]
+    Agent2 -->|进程监管 & gRPC 计量| Kernel2["sing-box / Xray"]
+
+    Client ==>|"代理数据流量直连<br/>(不经过 Hub)"| Kernel1
+    Client ==>|"代理数据流量直连"| Kernel2
+```
+
+---
+
+## 协议与内核支持
+
+| 协议 / 传输特性 | `sing-box` | `Xray` | 说明 |
+| --- | :---: | :---: | --- |
+| **VLESS**（含 Reality / Vision） | ✅ | ✅ | 支持 TLS、Reality、TCP / WS / gRPC 等传输 |
+| **VMess** | ✅ | ✅ | 自动同步用户 UUID 与传输配置 |
+| **Trojan** | ✅ | ✅ | 支持 TLS 与标准密码认证 |
+| **Shadowsocks 2022** | ✅ | ✅ | 按用户独立密钥，支持多用户精准计量 |
+| **Hysteria2 / TUIC / AnyTLS** | ✅ | — | 由 sing-box 内核原生支持 |
+| **XHTTP** | — | ✅ | Xray 专属传输方式，导出 sing-box 订阅时自动跳过 |
+
+> [!TIP]
+> 内核版本建议：`sing-box >= 1.12`、`Xray >= v24.11`。安装或升级内核时，Agent 会自动执行预检与启动观察，异常时回滚至上一个可用版本。
+
+---
+
+## 快速部署
+
+### 1. Linux 一键安装 Hub（推荐）
+
+适用于准备作为公网入口的 Linux 服务器。开始前请准备一个已解析到本机公网 IP 的域名，并确保防火墙已放行 **TCP 80、443**（以及 **UDP 443** 用于 HTTP/3）。
+
+**前置依赖**：`Docker`、`Docker Compose v2`、`curl`、`tar`、`openssl`、`sha256sum`
+
+将下方 `hub.example.com` 替换为你的域名后运行：
+
+```bash
 curl -fsSL https://raw.githubusercontent.com/amilokane/NodaHub/main/deploy/install.sh \
-  | sudo env NODAHUB_INSTALL_DIR=/srv/nodahub bash -s -- hub.example.com
-~~~
+  | sudo bash -s -- hub.example.com
+```
 
-`.env` 和 Docker 命名卷中保存了凭据、数据库和证书。限制这些文件及备份的访问。
+安装完成后：
+- 脚本会自动创建 Hub 与 Caddy 容器、持久化数据卷，并由 Caddy 自动申请 HTTPS 证书；
+- Hub 仅监听本机 `127.0.0.1:8080`，外部流量全部经由 Caddy HTTPS 反代进入；
+- 保存终端输出的初始管理员密码，访问 `https://hub.example.com` 以 `admin` 登录并尽快修改密码。
 
-## 安装节点 Agent
+<details>
+<summary>自定义安装目录或指定版本分支 / Tag</summary>
 
-登录 Hub 控制台，创建节点并复制完整令牌。在已安装 Docker 和 Compose v2 的 Linux 节点上运行：
+安装器默认部署在 `/opt/nodahub` 且仅在全新目录执行；如需指定目录或固定版本：
 
-~~~bash
+```bash
+curl -fsSL https://raw.githubusercontent.com/amilokane/NodaHub/main/deploy/install.sh \
+  | sudo env NODAHUB_INSTALL_DIR=/srv/nodahub NODAHUB_REF=v1.0.6 bash -s -- hub.example.com
+```
+
+</details>
+
+---
+
+### 2. 安装节点 Agent
+
+登录 Hub 控制台 → **主机** → 新建节点并复制完整节点令牌。
+
+#### 方式 A：Docker 一键安装（推荐）
+
+在已安装 Docker 与 Compose v2 的 Linux 节点上运行：
+
+```bash
 curl -fsSL https://raw.githubusercontent.com/amilokane/NodaHub/main/deploy/install-agent-docker.sh \
   | sudo bash -s -- https://hub.example.com
-~~~
+```
 
-脚本会在终端隐藏提示输入令牌。Agent 安装器从源码构建容器并使用宿主网络，通常无需单独映射代理端口。创建或启动入站后，按所选协议开放节点防火墙的 TCP 或 UDP 端口。安装完成后，回到控制台确认节点在线。
+脚本会通过终端隐藏输入提示读取节点令牌（不留命令历史），使用 `network_mode: host` 并授予回程探测所需的 `NET_RAW` 能力。在控制台创建并启动入站后，按所选协议放行对应 TCP/UDP 端口即可。
 
-也可通过 Linux systemd 安装 Agent 二进制。准备 Linux amd64 或 arm64 的 `nodahub` 可执行文件后运行：
+#### 方式 B：Linux systemd 二进制安装
 
-~~~bash
+<details>
+<summary>展开查看 systemd 安装、升级与卸载步骤</summary>
+
+准备对应架构（`amd64` / `arm64`）的 `nodahub` Linux 可执行文件后运行：
+
+```bash
 sudo bash deploy/install-agent.sh \
   --bin ./nodahub \
   --hub-url https://hub.example.com \
   --node-token '粘贴完整节点令牌'
-~~~
+```
 
-Agent 以专用非 root 用户运行。systemd 仅授予 traceroute 所需的 `CAP_NET_RAW` 能力。配置保存在 `/etc/nodahub-agent.env`，数据放在 `/var/lib/nodahub-agent`。升级时向同一脚本提供新二进制并保留数据目录。卸载时运行 `sudo bash deploy/install-agent.sh --uninstall`。
+- Agent 以专用非 root 系统用户 `nodahub-agent` 运行，仅授予回程探测所需的 `CAP_NET_RAW` 能力；
+- 配置文件位于 `/etc/nodahub-agent.env`（权限 `0600`），数据目录默认位于 `/var/lib/nodahub-agent`；
+- 升级时向同一脚本传入新二进制即可保留原配置和数据；卸载运行 `sudo bash deploy/install-agent.sh --uninstall`。
 
-## HTTPS、代理和订阅路径
+</details>
 
-快速安装方式通过 Caddy 自动提供 HTTPS，要求域名解析正确且 TCP 80、443 从公网可达。
+---
 
-自行配置反向代理时，代理需要支持 WebSocket Upgrade。将 `hub_public_url` 设为外部 HTTPS 基址。控制台可部署在子路径，例如 `https://example.org/tools/hub/`。代理可保留 `/tools/hub` 前缀，也可剥离前缀再转发给 Hub。发布子路径时，要将该路径下的所有请求转发，包括 `/tools/hub/ws/agent`。
+### 3. 自建 Docker Compose 部署 Hub（配合已有反代）
 
-HTTP-01 证书验证需要 `/.well-known/acme-challenge/` 到达 Hub，DNS-01 则需要填写对应服务商的凭据。旧的共享密码 Shadowsocks 入站升级时会转换为 SS2022 并轮换服务器密钥，用户须刷新订阅并确认客户端支持该加密方式。
+<details>
+<summary>展开查看手动 Docker Compose 部署方式</summary>
 
-## 更新与备份
-
-先备份 Hub 数据，再更新 Hub，最后更新 Agent。升级现有 Shadowsocks 入站时，通知用户重新导入订阅。
-
-用 Docker Compose 部署时，在仓库目录更新源码后运行：
-
-~~~bash
-docker compose -f deploy/docker-compose.hub.yml up -d --build
-~~~
-
-快速安装器保存的是发布源码快照，没有 Git 元数据。升级时先备份 `/opt/nodahub/.env` 和 Hub 数据卷，再到对应版本中重新下载发布包并替换源码文件。替换后重新构建和启动：
-
-~~~bash
-cd /opt/nodahub
-docker compose --env-file .env -f deploy/docker-compose.quickstart.yml up -d --build
-~~~
-
-仅重复执行上述 Compose 命令不会下载新版本源码，因此不能代替发布包替换。数据卷会保留，升级前仍应完成备份。
-
-请保留 `hub-data`、`agent-data`、Hub 数据目录和配置文件。**不要运行 `docker compose down -v`**，它会删除命名卷中的数据。Hub 数据含 SQLite 数据库、证书、订阅密钥和配置，应使用权限受控的备份。
-
-自建 Docker Compose Hub 可运行：
-
-~~~bash
+```bash
 git clone https://github.com/amilokane/NodaHub.git
 cd NodaHub
-read -rsp '初始管理员密码: ' NODAHUB_ADMIN_PASS; echo
+read -rsp '初始管理员密码 (8-72字节): ' NODAHUB_ADMIN_PASS; echo
 export NODAHUB_ADMIN_PASS
 docker compose -f deploy/docker-compose.hub.yml up -d --build
-~~~
+```
 
-使用可信反向代理提供 HTTPS 并转发 WebSocket Upgrade。设置 `hub_public_url` 为公开的 Hub 基址。节点 Compose 需设置 `NODAHUB_HUB_URL` 和 `NODAHUB_NODE_TOKEN`。
+部署完成后使用 Nginx / Caddy / Traefik 提供 HTTPS，并正确转发 WebSocket Upgrade，同时在控制台设置 `hub_public_url` 为外部 HTTPS 地址。
 
-## 可选 Linux 主机调优
+</details>
 
-如需控制拥塞算法和网络队列，Agent 所在的 Linux 宿主机需安装 iproute2 并运行独立的调优服务：
+---
 
-~~~bash
+### 4. 可选：Linux 主机网络调优服务
+
+<details>
+<summary>展开查看主机拥塞控制（BBR）与队列调优安装说明</summary>
+
+如需通过控制台安全管理节点拥塞算法（如 BBR）与队列调度，请在 Linux 宿主机安装 `iproute2` 后部署独立的最小权限调优守护服务：
+
+```bash
 sudo bash deploy/install-tuning.sh
-~~~
+```
 
-该脚本默认使用 systemd Agent 安装器创建的账户组和主机二进制。Docker Agent 还需加入调优服务专用组，并只读挂载 `/run/nodahub-tuning` 套接字。变更前的主机设置会保留为恢复记录，未获得 Hub 确认的变更会自动回滚。
+- 调优服务仅持有 `CAP_NET_ADMIN` 且受 systemd `ProtectSystem=strict` 与允许列表约束；
+- Docker 版 Agent 需加入调优服务用户组，并挂载 `/run/nodahub-tuning` 套接字目录；
+- 所有变更前均会原子记录原始配置，若未收到 Hub 确认将在 90 秒内自动回滚，避免失联。
 
-## 常用环境变量
+</details>
 
-优先级为命令行参数、环境变量、数据目录下 `config.yaml`、程序默认值。
+---
+
+## HTTPS、反代与安全实践
+
+- **反向代理与子路径**：
+  - 自行配置反代时，必须转发 WebSocket Upgrade，并在控制台将 `hub_public_url` 设为完整外部 HTTPS 基址；
+  - 支持部署在子路径（如 `https://example.org/tools/hub/`），反代既可保留前缀也可剥离前缀，需确保 `/ws/agent` 同样正确转发；
+  - 开启 `NODAHUB_TRUST_PROXY=true` 时，**务必仅把 Hub 监听在 `127.0.0.1:8080` 或内网**，并建议配合 `NODAHUB_TRUSTED_PROXIES` 限定可信代理网段（如 `127.0.0.1/32,172.16.0.0/12`），避免客户端伪造 `X-Forwarded-*` 头。
+- **ACME 自动证书**：
+  - **DNS-01（推荐）**：支持通配符证书且不依赖 Hub 80 端口，适用于多节点域名签发；
+  - **HTTP-01**：要求 `/.well-known/acme-challenge/` 经由 80 端口到达 Hub（注意：一键安装自带的 Caddyfile 仅代理 Hub 自身域名，若需给其他节点域名签发证书请优先使用 DNS-01）。
+- **凭据与安全防护**：
+  - 登录接口内置按 IP 限流与连续失败指数退避锁定，公开订阅与 WS 握手同样受限流保护；
+  - `.env`、`config.yaml`、`nodahub.db` 与导出的 JSON 备份均包含私钥、令牌等敏感信息，请严格限制文件权限（`0600`）与备份存储访问范围。
+
+---
+
+## 升级与备份
+
+> [!IMPORTANT]
+> 升级顺序建议：**先备份 Hub 数据 → 更新 Hub → 最后更新 Agent**。
+> **切勿运行 `docker compose down -v`**，该命令会删除 `hub-data`、`caddy-data` 等命名卷中的数据库与证书！
+
+- **通过 Git 源码 Compose 部署升级**：
+  ```bash
+  git pull
+  docker compose -f deploy/docker-compose.hub.yml up -d --build
+  ```
+- **通过一键安装脚本部署升级**：
+  快速安装目录保存的是源码快照（无 `.git`）。升级时先备份 `/opt/nodahub/.env` 与 `hub-data` 数据卷，再下载新版本源码包替换源码文件后重建：
+  ```bash
+  cd /opt/nodahub
+  docker compose --env-file .env -f deploy/docker-compose.quickstart.yml up -d --build
+  ```
+- **升级兼容性提示**：旧的共享密码 Shadowsocks 入站升级时会自动转为 SS2022 并轮换服务器密钥，升级后请提醒用户刷新订阅。
+
+---
+
+## 环境变量参考
+
+配置加载优先级：**命令行参数 > 环境变量 > 数据目录 `config.yaml` > 程序默认值**。
 
 | 变量 | 用途 | 默认值 |
 | --- | --- | --- |
-| `NODAHUB_DATA_DIR` | Hub 或 Agent 数据目录 | Hub 为 `./data`，Agent 为 `./agent-data` |
-| `NODAHUB_HOST`、`NODAHUB_PORT` | Hub 监听地址与端口 | `0.0.0.0:8080` |
-| `NODAHUB_ADMIN_USER`、`NODAHUB_ADMIN_PASS` | 首次初始化管理员 | `admin`、随机密码 |
-| `NODAHUB_JWT_SECRET` | JWT 签名密钥 | 自动生成并保存 |
+| `NODAHUB_DATA_DIR` | Hub 或 Agent 数据目录 | Hub `./data`，Agent `./agent-data` |
+| `NODAHUB_HOST` / `NODAHUB_PORT` | Hub 监听地址与端口 | `0.0.0.0` / `8080` |
+| `NODAHUB_ADMIN_USER` / `NODAHUB_ADMIN_PASS` | 首次初始化管理员账号与密码（8–72 字节） | `admin` / 随机 128-bit 密码 |
+| `NODAHUB_JWT_SECRET` | JWT 签名密钥（手动配置需至少 32 字符） | 首次自动生成并写入 `config.yaml` |
 | `NODAHUB_TRUST_PROXY` | 是否信任反向代理转发头 | `false` |
-| `NODAHUB_HUB_URL`、`NODAHUB_NODE_TOKEN` | Agent 的 Hub 基址和令牌 | 必填 |
-| `NODAHUB_HEARTBEAT_INTERVAL` | Agent 心跳间隔 | `10s` |
+| `NODAHUB_TRUSTED_PROXIES` | 可信代理 IP/CIDR 白名单（逗号分隔） | 空（`TRUST_PROXY=true` 时信任直连反代） |
+| `NODAHUB_CORS_ORIGINS` | 允许跨域的 Origin 白名单（逗号分隔） | 空（同源） |
+| `NODAHUB_HUB_URL` / `NODAHUB_NODE_TOKEN` | Agent 连接的 Hub 基址与节点令牌 | Agent 必填 |
+| `NODAHUB_HEARTBEAT_INTERVAL` | Agent 心跳上报间隔 | `10s` |
 | `NODAHUB_TRAFFIC_INTERVAL` | Agent 流量上报间隔 | `10s` |
 
-月度重置按 UTC 日历周期计算。重置日为 `0` 时关闭；设为 29、30 或 31 时，短月份按月底处理。
+> 月度流量重置按 UTC 日历计算。重置日为 `0` 表示关闭；设为 `29`、`30` 或 `31` 时，短月份自动按当月最后一天处理。
+
+---
 
 ## 本地开发
 
-需要 Go 1.27、Node.js 24 和 pnpm。Hub 使用 `go:embed` 内嵌 `web/dist`，全新检出时先构建前端资源：
+**环境要求**：`Go 1.27+`、`Node.js 24+`、`pnpm`
 
-~~~bash
+Hub 通过 `go:embed` 将 `web/dist` 内嵌进二进制，首次检出请先构建前端：
+
+```bash
 pnpm --dir web install --frozen-lockfile
 pnpm --dir web build
 go build -o bin/nodahub ./cmd/nodahub
-go vet ./...
-go test ./...
-~~~
+```
 
-开发前端可运行 `pnpm --dir web dev`，Vite 将 API 和 WebSocket 请求代理到 `127.0.0.1:8080`。已有 `web/dist` 且只修改后端时，可跳过前端安装和构建。
+前端开发热更新（Vite 自动将 API 与 WebSocket 代理到 `127.0.0.1:8080`）：
+
+```bash
+pnpm --dir web dev
+```
+
+<details>
+<summary>代码检查与测试命令（Linux / macOS & Windows PowerShell）</summary>
+
+**Linux / macOS**：
+
+```bash
+pnpm --dir web check
+pnpm --dir web check:locales
+CGO_ENABLED=0 GOTOOLCHAIN=local gofmt -l cmd internal
+CGO_ENABLED=0 GOTOOLCHAIN=local go vet ./...
+CGO_ENABLED=0 GOTOOLCHAIN=local go test -v ./...
+```
+
+**Windows (PowerShell)**：
+
+```powershell
+$env:CGO_ENABLED = '0'
+$env:GOTOOLCHAIN = 'local'
+gofmt -l cmd internal
+go vet ./...
+go test -v ./...
+go build -o bin/nodahub.exe ./cmd/nodahub
+```
+
+</details>

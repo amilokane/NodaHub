@@ -134,6 +134,16 @@ func (b Base) Parse(i model.Inbound) (InboundConfig, error) {
 				if err != nil || pe != nil || host == "" || pn <= 0 || pn > 65535 || c.RealityPrivateKey == "" || len(c.RealityServerNames) == 0 {
 					return c, errors.New("incomplete reality settings")
 				}
+				for _, sid := range c.RealityShortIDs {
+					if len(sid) > 16 || len(sid)%2 != 0 {
+						return c, errors.New("invalid reality_short_ids entry")
+					}
+					for _, ch := range sid {
+						if !((ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f') || (ch >= 'A' && ch <= 'F')) {
+							return c, errors.New("invalid reality_short_ids entry")
+						}
+					}
+				}
 				if err := c.normalizeRealityKeys(); err != nil {
 					return c, err
 				}
@@ -143,7 +153,11 @@ func (b Base) Parse(i model.Inbound) (InboundConfig, error) {
 				if err := json.Unmarshal(c.ExtraJSON, &extra); err != nil || extra == nil {
 					return c, errors.New("extra_json must be an object")
 				}
-				for _, k := range []string{"listen", "port", "listen_port", "protocol", "type", "tag", "network", "settings", "users", "streamSettings"} {
+				for _, k := range []string{
+					"listen", "port", "listen_port", "protocol", "type", "tag", "network",
+					"settings", "users", "streamSettings",
+					"tls", "transport", "method", "password", "obfs", "padding_scheme", "congestion_control",
+				} {
 					if _, ok := extra[k]; ok {
 						return c, fmt.Errorf("reserved extra_json field %s", k)
 					}

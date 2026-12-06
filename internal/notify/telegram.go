@@ -7,13 +7,88 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/nodahub/nodahub/internal/model"
 )
+
+var cgnatPrefix = netip.MustParsePrefix("100.64.0.0/10")
+
+// IsBlockedOutboundAddr reports whether addr targets a local, private, link-local,
+// CGNAT, multicast, or unspecified destination unsuitable for outbound webhooks.
+func IsBlockedOutboundAddr(addr netip.Addr) bool {
+	addr = addr.Unmap()
+	return !addr.IsValid() ||
+		addr.IsLoopback() ||
+		addr.IsPrivate() ||
+		addr.IsLinkLocalUnicast() ||
+		addr.IsLinkLocalMulticast() ||
+		addr.IsMulticast() ||
+		addr.IsUnspecified() ||
+		addr.IsInterfaceLocalMulticast() ||
+		cgnatPrefix.Contains(addr)
+}
+
+// ValidatePublicAPIBase enforces HTTPS and rejects localhost or non-public IP literals
+// for custom Telegram API base URLs in production.
+func ValidatePublicAPIBase(raw string) error {
+	if raw == "" {
+		return nil
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil {
+		return errors.New("Telegram API base URL must use https:// with a public host")
+	}
+	host := strings.ToLower(strings.TrimSuffix(u.Hostname(), "."))
+	if host == "localhost" || strings.HasSuffix(host, ".localhost") || strings.HasSuffix(host, ".local") || strings.HasSuffix(host, ".internal") {
+		return errors.New("Telegram API base URL must not target a local host")
+	}
+	if addr, err := netip.ParseAddr(host); err == nil && IsBlockedOutboundAddr(addr) {
+		return errors.New("Telegram API base URL must target a public address")
+	}
+	return nil
+}
+
+// SafeHTTPClient returns an HTTP client whose dialer blocks connections to non-public IPs
+// (mitigating SSRF and DNS rebinding) and disables redirects.
+func SafeHTTPClient() *http.Client {
+	dialer := &net.Dialer{
+		Timeout:   5 * time.Second,
+		KeepAlive: 30 * time.Second,
+		Control: func(network, address string, c syscall.RawConn) error {
+			host, _, err := net.SplitHostPort(address)
+			if err != nil {
+				return err
+			}
+			addr, err := netip.ParseAddr(host)
+			if err != nil || IsBlockedOutboundAddr(addr) {
+				return errors.New("blocked non-public destination address")
+			}
+			return nil
+		},
+	}
+	return &http.Client{
+		Timeout: 10 * time.Second,
+		Transport: &http.Transport{
+			Proxy:                 http.ProxyFromEnvironment,
+			DialContext:           dialer.DialContext,
+			ForceAttemptHTTP2:     true,
+			MaxIdleConns:          10,
+			IdleConnTimeout:       60 * time.Second,
+			TLSHandshakeTimeout:   5 * time.Second,
+			ExpectContinueTimeout: 1 * time.Second,
+		},
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
+}
+
+var defaultSafeClient = SafeHTTPClient()
 
 // SendTelegram never returns a transport or parsing error containing the request URL.
 func SendTelegram(ctx context.Context, client *http.Client, c model.TelegramConfig, text string) error {
@@ -33,7 +108,7 @@ func SendTelegram(ctx context.Context, client *http.Client, c model.TelegramConf
 	}
 	req.Header.Set("Content-Type", "application/json")
 	if client == nil {
-		client = http.DefaultClient
+		client = defaultSafeClient
 	}
 	// The token is part of the URL. Do not follow redirects or forward a Referer.
 	sender := *client

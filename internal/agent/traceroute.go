@@ -91,7 +91,7 @@ func traceAddress(addrs []netip.Addr, family int, canRoute func(netip.Addr) bool
 	// Only probe the validated IP, even if a subsequent DNS answer changes.
 	for _, ip := range addrs {
 		addr := ip.Unmap()
-		if !addr.IsValid() || ip.Zone() != "" || addr.IsLoopback() || addr.IsUnspecified() {
+		if !addr.IsValid() || ip.Zone() != "" || model.IsBlockedPublicAddr(addr) {
 			return netip.Addr{}, errors.New("target resolves to a local or invalid address")
 		}
 	}

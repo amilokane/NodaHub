@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"github.com/go-chi/chi/v5"
+	"github.com/go-chi/chi/v5/middleware"
 	"github.com/nodahub/nodahub/internal/acme"
 	"github.com/nodahub/nodahub/internal/config"
 	"github.com/nodahub/nodahub/internal/crypto"
@@ -16,6 +17,7 @@ import (
 	"io/fs"
 	"log"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"path"
 	"strings"
@@ -27,7 +29,9 @@ import (
 type Server struct {
 	http.Handler
 	webMount              atomic.Pointer[url.URL]
+	subPath               atomic.Pointer[string]
 	cfg                   config.HubConfig
+	trustedProxies        []netip.Prefix
 	store                 *db.Store
 	WS                    *WSManager
 	gate                  sync.Mutex
@@ -47,6 +51,81 @@ type Server struct {
 	notificationsInFlight sync.Map
 	offlineGrace          time.Duration
 	offline               map[int64]*offlineAlert // protected by WS.mu
+	loginLimiter          *loginGuard
+	subLimiter            *ipLimiter
+	wsLimiter             *ipLimiter
+	bgWG                  sync.WaitGroup
+}
+
+func (s *Server) SetNotificationClient(c *http.Client) {
+	s.notificationClient = c
+}
+
+func (s *Server) goBackground(fn func()) {
+	s.bgWG.Add(1)
+	go func() {
+		defer s.bgWG.Done()
+		defer func() {
+			if rec := recover(); rec != nil {
+				log.Printf("background task panic: %v", rec)
+			}
+		}()
+		fn()
+	}()
+}
+
+// Close stops background timers and WebSocket sessions, then waits briefly for
+// handler-spawned background goroutines before the database closes.
+func (s *Server) Close() {
+	s.resetOfflineAlerts()
+	s.WS.Close()
+	done := make(chan struct{})
+	go func() {
+		s.bgWG.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+	}
+}
+
+func (s *Server) setSubPath(raw string) {
+	v := strings.Trim(raw, "/")
+	if v == "" {
+		v = "sub"
+	}
+	s.subPath.Store(&v)
+}
+
+func (s *Server) currentSubPath() string {
+	if p := s.subPath.Load(); p != nil {
+		return *p
+	}
+	return "sub"
+}
+
+func parseTrustedProxies(raw []string) []netip.Prefix {
+	var out []netip.Prefix
+	for _, item := range raw {
+		item = strings.TrimSpace(item)
+		if item == "" {
+			continue
+		}
+		if p, err := netip.ParsePrefix(item); err == nil {
+			out = append(out, p)
+			continue
+		}
+		if a, err := netip.ParseAddr(item); err == nil {
+			a = a.Unmap()
+			bits := 128
+			if a.Is4() {
+				bits = 32
+			}
+			out = append(out, netip.PrefixFrom(a, bits))
+		}
+	}
+	return out
 }
 
 func BootstrapAdmin(cfg config.HubConfig, s *db.Store) (generated bool, err error) {
@@ -57,7 +136,9 @@ func BootstrapAdmin(cfg config.HubConfig, s *db.Store) (generated bool, err erro
 	p := cfg.AdminPass
 	if p == "" {
 		generated = true
-		p = crypto.RandomHex(8)
+		p = crypto.RandomHex(16)
+	} else if len(p) < 8 || len(p) > 72 {
+		return false, errors.New("admin password must be 8 to 72 bytes")
 	}
 	h, e := crypto.HashPassword(p)
 	if e != nil {
@@ -119,7 +200,7 @@ func (s *Server) auth(next http.Handler) http.Handler {
 			return
 		}
 		a, e := s.store.AdminByID(c.AdminID)
-		if e != nil || c.Session != crypto.PasswordSession(s.cfg.JWTSecret, a.PasswordHash) {
+		if e != nil || !crypto.EqualConstantTime(c.Session, crypto.PasswordSession(s.cfg.JWTSecret, a.PasswordHash)) {
 			fail(w, 401, "unauthorized")
 			return
 		}
@@ -139,13 +220,18 @@ func NewServer(cfg config.HubConfig, store *db.Store, webFS fs.FS) *Server {
 		log.Printf("restore node routes: %v", err)
 		routes = make(map[int64]model.NodeRoute)
 	}
-	s := &Server{Handler: r, cfg: cfg, store: store, classifier: newRouteClassifier(nil),
-		WS: &WSManager{peers: map[int64]*peer{}, retired: map[string]*peer{}, latency: latest, routes: routes}}
+	s := &Server{Handler: r, cfg: cfg, trustedProxies: parseTrustedProxies(cfg.TrustedProxies), store: store, classifier: newRouteClassifier(nil),
+		WS:           &WSManager{peers: map[int64]*peer{}, retired: map[string]*peer{}, latency: latest, routes: routes},
+		loginLimiter: newLoginGuard(),
+		subLimiter:   newIPLimiter(2, 30),
+		wsLimiter:    newIPLimiter(2, 30)}
 	s.tuningJobs = make(map[int64]*tuningJob)
+	s.setSubPath("sub")
 	if settings, err := store.GetAll(); err != nil {
 		log.Printf("load public URL: %v", err)
 	} else {
 		s.setWebMount(settings.HubPublicURL)
+		s.setSubPath(settings.SubPath)
 	}
 	if err := store.InterruptTuning(); err != nil {
 		log.Printf("recover tuning history: %v", err)
@@ -153,6 +239,21 @@ func NewServer(cfg config.HubConfig, store *db.Store, webFS fs.FS) *Server {
 	s.offlineGrace = 30 * time.Second
 	s.offline = make(map[int64]*offlineAlert)
 	s.WS.onDisconnect = s.scheduleOfflineLocked
+	r.Use(middleware.Recoverer)
+	r.Use(func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			h := w.Header()
+			h.Set("X-Content-Type-Options", "nosniff")
+			h.Set("X-Frame-Options", "DENY")
+			h.Set("Referrer-Policy", "no-referrer")
+			h.Set("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
+			h.Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'")
+			if r.TLS != nil || (s.isTrustedProxyPeer(r) && strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")) {
+				h.Set("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
+			}
+			next.ServeHTTP(w, r)
+		})
+	})
 	r.Use(func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			o := r.Header.Get("Origin")
@@ -175,7 +276,7 @@ func NewServer(cfg config.HubConfig, store *db.Store, webFS fs.FS) *Server {
 	r.Get("/healthz", func(w http.ResponseWriter, r *http.Request) {
 		reply(w, 200, map[string]string{"status": "ok", "version": version.Version})
 	})
-	issuer := new(acme.LegoIssuer)
+	issuer := acme.NewLegoIssuer(cfg.DataDir)
 	s.issuer = issuer
 	r.Get("/.well-known/acme-challenge/{token}", issuer.ServeHTTP)
 	r.Get("/ws/agent", s.gateway)
@@ -255,14 +356,42 @@ func NewServer(cfg config.HubConfig, store *db.Store, webFS fs.FS) *Server {
 	return s
 }
 func (s *Server) login(w http.ResponseWriter, r *http.Request) {
+	ip := s.subscriptionClientIP(r)
+	now := time.Now()
+	if s.loginLimiter != nil {
+		if ok, retry := s.loginLimiter.allowIP(ip, now); !ok {
+			writeRateLimited(w, retry)
+			return
+		}
+	}
 	var in struct{ Username, Password string }
 	if !body(w, r, &in) {
 		return
 	}
+	if s.loginLimiter != nil {
+		if locked, retry := s.loginLimiter.checkLockout(ip, in.Username, now); locked {
+			writeRateLimited(w, retry)
+			return
+		}
+	}
 	a, e := s.store.AdminByUsername(in.Username)
-	if e != nil || !crypto.CheckPassword(a.PasswordHash, in.Password) {
+	if e != nil {
+		crypto.DummyCheckPassword(in.Password)
+		if s.loginLimiter != nil {
+			s.loginLimiter.recordFailure(ip, in.Username, now)
+		}
 		fail(w, 401, "invalid credentials")
 		return
+	}
+	if !crypto.CheckPassword(a.PasswordHash, in.Password) {
+		if s.loginLimiter != nil {
+			s.loginLimiter.recordFailure(ip, in.Username, now)
+		}
+		fail(w, 401, "invalid credentials")
+		return
+	}
+	if s.loginLimiter != nil {
+		s.loginLimiter.recordSuccess(ip, in.Username)
 	}
 	t, e := crypto.IssueJWT(s.cfg.JWTSecret, a.ID, a.Username, crypto.PasswordSession(s.cfg.JWTSecret, a.PasswordHash), 24*time.Hour)
 	result(w, map[string]any{"token": t, "admin": a}, e)

@@ -37,7 +37,8 @@ func notificationServer(t *testing.T, handler http.HandlerFunc) *Server {
 		t.Fatal(err)
 	}
 	s := NewServer(config.HubConfig{}, store, nil)
-	t.Cleanup(func() { s.WS.Close(); s.resetOfflineAlerts() })
+	s.SetNotificationClient(mock.Client())
+	t.Cleanup(func() { s.Close() })
 	return s
 }
 

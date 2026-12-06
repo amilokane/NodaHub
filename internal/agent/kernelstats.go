@@ -8,6 +8,7 @@ import (
 	"errors"
 	"net"
 	"os"
+	"os/exec"
 	"regexp"
 	"slices"
 	"strconv"
@@ -243,6 +244,30 @@ func (c *TrafficCollector) singStats(ctx context.Context, cfg statConfig) {
 			return counters, nil
 		})
 	}
+}
+
+func (c *TrafficCollector) xrayStats(ctx context.Context, addr, bin string) {
+	conn, err := grpc.NewClient("passthrough:///"+addr, grpc.WithTransportCredentials(insecure.NewCredentials()))
+	if err == nil {
+		defer conn.Close()
+	}
+	c.pollStats(ctx, func(job context.Context) (map[key]count, error) {
+		if conn != nil {
+			var response wire.Stats
+			if err := conn.Invoke(job, "/xray.app.stats.command.StatsService/QueryStats", &emptypb.Empty{}, &response); err == nil {
+				counters := make(map[key]count)
+				for _, s := range response.Stat {
+					recordStat(counters, s.Name, s.Value)
+				}
+				return counters, nil
+			}
+		}
+		raw, err := exec.CommandContext(job, bin, "api", "statsquery", "--server="+addr).Output()
+		if err != nil {
+			return nil, err
+		}
+		return parseXray(raw)
+	})
 }
 
 type trackedConnection struct {

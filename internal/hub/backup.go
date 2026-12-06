@@ -143,6 +143,7 @@ func (s *Server) installBackup(ctx context.Context, b *db.Backup) error {
 	}
 	s.restoreEpoch.Add(1)
 	s.setWebMount(b.Data.Settings["hub_public_url"])
+	s.setSubPath(b.Data.Settings["sub_path"])
 	restored := make(map[string]bool, len(b.Data.Nodes))
 	for _, row := range b.Data.Nodes {
 		restored[row["token"].(string)] = true

@@ -81,6 +81,7 @@ export interface TelegramEvents {
 export interface TelegramConfig {
   enabled: boolean;
   bot_token: string;
+  bot_token_configured?: boolean;
   chat_id: string;
   api_base: string;
   cooldown_minutes: number;

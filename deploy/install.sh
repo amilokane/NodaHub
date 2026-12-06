@@ -22,15 +22,16 @@ if [[ ! $ref =~ ^[A-Za-z0-9._/-]+$ || $ref == *..* ]]; then
   die 'NODAHUB_REF must name a branch, tag, or commit'
 fi
 case "$ref" in
-  main|master|refs/heads/*) archive_url="https://codeload.github.com/$repo/tar.gz/refs/heads/${ref#refs/heads/}" ;;
+  refs/heads/*) archive_url="https://codeload.github.com/$repo/tar.gz/refs/heads/${ref#refs/heads/}" ;;
   refs/tags/*) archive_url="https://codeload.github.com/$repo/tar.gz/refs/tags/${ref#refs/tags/}" ;;
   v*) archive_url="https://codeload.github.com/$repo/tar.gz/refs/tags/$ref" ;;
-  *) archive_url="https://codeload.github.com/$repo/tar.gz/$ref" ;;
+  [0-9a-fA-F][0-9a-fA-F][0-9a-fA-F]*) archive_url="https://codeload.github.com/$repo/tar.gz/$ref" ;;
+  *) archive_url="https://codeload.github.com/$repo/tar.gz/refs/heads/$ref" ;;
 esac
 if [[ ! $install_dir =~ ^/[A-Za-z0-9_./-]+$ || $(realpath -m -- "$install_dir") != "$install_dir" ]]; then
   die 'NODAHUB_INSTALL_DIR must be a canonical absolute path'
 fi
-for tool in curl tar openssl docker realpath; do
+for tool in curl tar openssl docker realpath sha256sum; do
   command -v "$tool" >/dev/null || die "Install $tool before running this installer"
 done
 docker compose version >/dev/null 2>&1 || die 'Install Docker Compose v2 before running this installer'

@@ -40,7 +40,7 @@ func TestProbeLatencyTCP(t *testing.T) {
 		accepted <- nil
 	}()
 	start := time.Now()
-	ack := probeLatency(t.Context(), p.ProbeLatencyPayload{Targets: []p.ProbeTarget{open, closed}, TimeoutMs: 500})
+	ack := probeLatency(t.Context(), p.ProbeLatencyPayload{Targets: []p.ProbeTarget{open, closed}, TimeoutMs: 500}, true)
 	if !ack.OK || len(ack.Points) != 2 || ack.UpdatedAt < start.Unix() {
 		t.Fatalf("unexpected ack %+v", ack)
 	}
@@ -63,16 +63,19 @@ func TestProbeLatencyTCP(t *testing.T) {
 func TestProbeCancellation(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	got := probeLatency(ctx, p.ProbeLatencyPayload{Targets: []p.ProbeTarget{{Name: "unused"}}})
+	got := probeLatency(ctx, p.ProbeLatencyPayload{Targets: []p.ProbeTarget{{Name: "unused"}}}, false)
 	if got.OK || got.Error == "" || len(got.Points) != 0 {
 		t.Fatalf("canceled probe %+v", got)
 	}
 }
 
 func TestProbeHostnameAddress(t *testing.T) {
-	for _, addr := range []string{"127.0.0.3:443", "[::ffff:127.0.0.2]:443", "[::]:443", "[::1]:443"} {
+	for _, addr := range []string{
+		"127.0.0.3:443", "[::ffff:127.0.0.2]:443", "[::]:443", "[::1]:443",
+		"169.254.169.254:80", "10.0.0.1:443", "192.168.1.1:443", "172.16.0.5:443", "100.64.0.1:443", "[fe80::1]:443",
+	} {
 		if err := checkProbeAddress("tcp", addr, nil); err == nil {
-			t.Errorf("accepted local address %q after DNS resolution", addr)
+			t.Errorf("accepted local/private address %q", addr)
 		}
 	}
 	if err := checkProbeAddress("tcp", "192.0.2.3:443", nil); err != nil {

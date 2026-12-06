@@ -158,7 +158,10 @@ export function TelegramSettingsTab({ settings }: { settings: Settings }) {
     resetOptions: { keepDirtyValues: true },
   });
   const enabled = watch("enabled");
-  const canTest = !!watch("bot_token")?.trim() && !!watch("chat_id")?.trim();
+  const tokenConfigured = !!settings.telegram.bot_token_configured;
+  const canTest =
+    (!!watch("bot_token")?.trim() || tokenConfigured) &&
+    !!watch("chat_id")?.trim();
 
   async function test() {
     const { bot_token, chat_id, api_base } = getValues();
@@ -219,7 +222,12 @@ export function TelegramSettingsTab({ settings }: { settings: Settings }) {
                 autoComplete="off"
                 autoCapitalize="none"
                 spellCheck={false}
-                required={enabled}
+                placeholder={
+                  tokenConfigured
+                    ? t("telegramSettings.tokenConfiguredPlaceholder")
+                    : undefined
+                }
+                required={enabled && !tokenConfigured}
                 disabled={isSubmitting}
                 type={visible ? "text" : "password"}
                 {...register("bot_token")}

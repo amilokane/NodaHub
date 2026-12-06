@@ -12,13 +12,16 @@ import (
 	"github.com/nodahub/nodahub/internal/model"
 	p "github.com/nodahub/nodahub/internal/protocol"
 	"io"
+	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"os"
 	"path"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -97,11 +100,53 @@ func extractBinary(archive string, zipped bool, name string, w io.Writer) error 
 	}
 	return nil
 }
+
+var safeDownloadClient = newSafeDownloadClient()
+
+func newSafeDownloadClient() *http.Client {
+	dialer := &net.Dialer{
+		Timeout:   15 * time.Second,
+		KeepAlive: 30 * time.Second,
+		Control: func(network, address string, c syscall.RawConn) error {
+			host, _, err := net.SplitHostPort(address)
+			if err != nil {
+				return err
+			}
+			addr, err := netip.ParseAddr(host)
+			if err != nil || model.IsBlockedPublicAddr(addr) {
+				return errors.New("blocked non-public download destination")
+			}
+			return nil
+		},
+	}
+	return &http.Client{
+		Transport: &http.Transport{
+			Proxy:                 http.ProxyFromEnvironment,
+			DialContext:           dialer.DialContext,
+			ForceAttemptHTTP2:     true,
+			MaxIdleConns:          8,
+			IdleConnTimeout:       60 * time.Second,
+			TLSHandshakeTimeout:   10 * time.Second,
+			ExpectContinueTimeout: 1 * time.Second,
+		},
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			if len(via) >= 10 {
+				return errors.New("stopped after 10 redirects")
+			}
+			if req.URL.Scheme != "https" {
+				return errors.New("refused non-HTTPS download redirect")
+			}
+			return nil
+		},
+	}
+}
+
 func download(ctx context.Context, client *http.Client, address string) (io.ReadCloser, error) {
 	req, e := http.NewRequestWithContext(ctx, "GET", address, nil)
 	if e != nil {
 		return nil, e
 	}
+	req.Header.Set("User-Agent", "NodaHub-Agent")
 	resp, e := client.Do(req)
 	if e != nil {
 		return nil, e
@@ -133,7 +178,7 @@ func fetchRelease(ctx context.Context, client *http.Client, address string) (git
 }
 
 func (s *MultiKernelSupervisor) InstallKernel(parent context.Context, v p.InstallKernelPayload) error {
-	return s.installKernel(parent, v, http.DefaultClient)
+	return s.installKernel(parent, v, safeDownloadClient)
 }
 
 func (s *MultiKernelSupervisor) installKernel(parent context.Context, v p.InstallKernelPayload, client *http.Client) error {

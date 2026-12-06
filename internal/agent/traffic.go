@@ -10,7 +10,6 @@ import (
 	"net"
 	"net/http"
 	"net/url"
-	"os/exec"
 	"slices"
 	"strconv"
 	"sync"
@@ -277,13 +276,7 @@ func (c *TrafficCollector) run(ctx context.Context, kind, bin string, raw []byte
 		c.clash(ctx, addr, secret)
 		<-done
 	} else if kind == "xray" {
-		c.pollStats(ctx, func(job context.Context) (map[key]count, error) {
-			raw, err := exec.CommandContext(job, bin, "api", "statsquery", "--server="+addr).Output()
-			if err != nil {
-				return nil, err
-			}
-			return parseXray(raw)
-		})
+		c.xrayStats(ctx, addr, bin)
 	}
 }
 func (s *MultiKernelSupervisor) trafficMetrics() (h p.HeartbeatPayload) {

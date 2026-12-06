@@ -1,0 +1,75 @@
+package hub_test
+
+import (
+	"net/http"
+	"strings"
+	"testing"
+
+	"github.com/nodahub/nodahub/internal/config"
+	"github.com/nodahub/nodahub/internal/db"
+	"github.com/nodahub/nodahub/internal/hub"
+	"path/filepath"
+)
+
+func TestSecurityHeadersAndLoginBruteForceLockout(t *testing.T) {
+	f := setup(t)
+	resp, err := f.client.Get(f.url + "/healthz")
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	for k, want := range map[string]string{
+		"X-Content-Type-Options": "nosniff",
+		"X-Frame-Options":        "DENY",
+		"Referrer-Policy":        "no-referrer",
+	} {
+		if got := resp.Header.Get(k); got != want {
+			t.Fatalf("header %s = %q, want %q", k, got, want)
+		}
+	}
+	if csp := resp.Header.Get("Content-Security-Policy"); !strings.Contains(csp, "frame-ancestors 'none'") {
+		t.Fatalf("unexpected CSP: %q", csp)
+	}
+	// Five consecutive bad passwords trigger exponential lockout with 429 + Retry-After.
+	for range 5 {
+		f.login("wrong-pass", http.StatusUnauthorized)
+	}
+	req, _ := http.NewRequest("POST", f.url+"/api/auth/login", strings.NewReader(`{"username":"root","password":"first-password"}`))
+	resp, err = f.client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusTooManyRequests || resp.Header.Get("Retry-After") == "" {
+		t.Fatalf("expected 429 with Retry-After, got status=%d retry=%q", resp.StatusCode, resp.Header.Get("Retry-After"))
+	}
+}
+
+func TestBootstrapAndConfigHardening(t *testing.T) {
+	dir := t.TempDir()
+	d, err := db.Open(filepath.Join(dir, "hub.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	if _, err := hub.BootstrapAdmin(config.HubConfig{AdminUser: "admin", AdminPass: "short"}, d); err == nil {
+		t.Fatal("expected BootstrapAdmin to reject short password")
+	}
+	if _, err := config.LoadHub([]string{"-data-dir", dir, "-jwt-secret", "too-short"}); err == nil {
+		t.Fatal("expected LoadHub to reject short jwt_secret")
+	}
+}
+
+func TestDashboardStripsSecrets(t *testing.T) {
+	f := setup(t)
+	f.login("first-password", 200)
+	f.request("POST", "/api/nodes", `{"name":"edge"}`, 201, nil)
+	f.request("POST", "/api/users", `{"username":"alice","enabled":true}`, 201, nil)
+	raw := f.request("GET", "/api/dashboard", "", 200, nil)
+	if strings.Contains(raw, `"token":"`) && !strings.Contains(raw, `"token":""`) {
+		t.Fatalf("dashboard leaked node token: %s", raw)
+	}
+	if strings.Contains(raw, `"sub_token":"`) && !strings.Contains(raw, `"sub_token":""`) {
+		t.Fatalf("dashboard leaked user sub_token: %s", raw)
+	}
+}

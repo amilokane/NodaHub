@@ -33,7 +33,7 @@ func (s *Server) testNotification(w http.ResponseWriter, r *http.Request) {
 			fail(w, 400, "invalid JSON")
 			return
 		}
-		if draft.BotToken != nil {
+		if draft.BotToken != nil && strings.TrimSpace(*draft.BotToken) != "" {
 			cfg.BotToken = *draft.BotToken
 		}
 		if draft.ChatID != nil {
@@ -47,6 +47,12 @@ func (s *Server) testNotification(w http.ResponseWriter, r *http.Request) {
 	if err := cfg.Validate(); err != nil {
 		fail(w, 400, err.Error())
 		return
+	}
+	if s.notificationClient == nil {
+		if err := notify.ValidatePublicAPIBase(cfg.APIBase); err != nil {
+			fail(w, 400, err.Error())
+			return
+		}
 	}
 	sendErr, dbErr := s.sendNotification(r.Context(), cfg, model.NotificationLog{
 		EventType: "test", TargetKey: "test", Title: "NodaHub test notification", Message: "Telegram notifications are connected.",
@@ -114,7 +120,7 @@ func (s *Server) notifyEvent(eventType, targetKey, title, message string, cooldo
 		close(done)
 		return done
 	}
-	go func() {
+	s.goBackground(func() {
 		var sent bool
 		defer func() {
 			s.notificationsInFlight.Delete(key)
@@ -141,7 +147,7 @@ func (s *Server) notifyEvent(eventType, targetKey, title, message string, cooldo
 			log.Printf("record notification: %v", dbErr)
 		}
 		sent = sendErr == nil
-	}()
+	})
 	return done
 }
 

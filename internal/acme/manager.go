@@ -7,12 +7,17 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/hex"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"net/http"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -53,9 +58,15 @@ type Issuer interface {
 }
 type LegoIssuer struct {
 	HTTP01ChallengeHandler
+	dataDir  string
 	mu       sync.Mutex
 	accounts map[string]*ecdsa.PrivateKey
 }
+
+func NewLegoIssuer(dataDir string) *LegoIssuer {
+	return &LegoIssuer{dataDir: dataDir}
+}
+
 type account struct {
 	email string
 	key   crypto.PrivateKey
@@ -71,9 +82,43 @@ func (i *LegoIssuer) accountKey(email string) (*ecdsa.PrivateKey, error) {
 	if key := i.accounts[email]; key != nil {
 		return key, nil
 	}
+	var keyPath string
+	if i.dataDir != "" {
+		sum := sha256.Sum256([]byte(strings.ToLower(strings.TrimSpace(email))))
+		keyPath = filepath.Join(i.dataDir, "acme-accounts", hex.EncodeToString(sum[:16])+".key")
+		if raw, err := os.ReadFile(keyPath); err == nil {
+			if blk, _ := pem.Decode(raw); blk != nil {
+				if parsed, err := x509.ParseECPrivateKey(blk.Bytes); err == nil {
+					if i.accounts == nil {
+						i.accounts = make(map[string]*ecdsa.PrivateKey)
+					}
+					i.accounts[email] = parsed
+					return parsed, nil
+				}
+			}
+		}
+	}
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		return nil, err
+	}
+	if keyPath != "" {
+		if der, err := x509.MarshalECPrivateKey(key); err == nil {
+			dir := filepath.Dir(keyPath)
+			if err := os.MkdirAll(dir, 0700); err == nil {
+				if tmp, err := os.CreateTemp(dir, "acct-*.tmp"); err == nil {
+					_ = tmp.Chmod(0600)
+					pemBytes := pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: der})
+					_, werr := tmp.Write(pemBytes)
+					cerr := tmp.Close()
+					if werr == nil && cerr == nil {
+						_ = os.Rename(tmp.Name(), keyPath)
+					} else {
+						_ = os.Remove(tmp.Name())
+					}
+				}
+			}
+		}
 	}
 	if i.accounts == nil {
 		i.accounts = make(map[string]*ecdsa.PrivateKey)

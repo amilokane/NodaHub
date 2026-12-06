@@ -13,14 +13,15 @@ import (
 )
 
 type HubConfig struct {
-	Host        string   `yaml:"host"`
-	Port        int      `yaml:"port"`
-	DataDir     string   `yaml:"data_dir"`
-	AdminUser   string   `yaml:"admin_user"`
-	AdminPass   string   `yaml:"admin_pass,omitempty"`
-	JWTSecret   string   `yaml:"jwt_secret"`
-	TrustProxy  bool     `yaml:"trust_proxy"`
-	CORSOrigins []string `yaml:"cors_origins"`
+	Host           string   `yaml:"host"`
+	Port           int      `yaml:"port"`
+	DataDir        string   `yaml:"data_dir"`
+	AdminUser      string   `yaml:"admin_user"`
+	AdminPass      string   `yaml:"admin_pass,omitempty"`
+	JWTSecret      string   `yaml:"jwt_secret"`
+	TrustProxy     bool     `yaml:"trust_proxy"`
+	TrustedProxies []string `yaml:"trusted_proxies"`
+	CORSOrigins    []string `yaml:"cors_origins"`
 }
 type AgentConfig struct {
 	HubURL            string        `yaml:"hub_url"`
@@ -81,7 +82,7 @@ func layers(args []string, defaults map[string]string) (map[string]string, map[s
 	return defaults, raw, nil
 }
 func LoadHub(args []string) (HubConfig, error) {
-	m, raw, e := layers(args, map[string]string{"host": "0.0.0.0", "port": "8080", "data_dir": "./data", "admin_user": "admin", "admin_pass": "", "jwt_secret": "", "trust_proxy": "false", "cors_origins": ""})
+	m, raw, e := layers(args, map[string]string{"host": "0.0.0.0", "port": "8080", "data_dir": "./data", "admin_user": "admin", "admin_pass": "", "jwt_secret": "", "trust_proxy": "false", "trusted_proxies": "", "cors_origins": ""})
 	var c HubConfig
 	if e != nil {
 		return c, e
@@ -99,12 +100,20 @@ func LoadHub(args []string) (HubConfig, error) {
 	if e != nil {
 		return c, e
 	}
+	if m["trusted_proxies"] != "" {
+		for _, part := range strings.Split(m["trusted_proxies"], ",") {
+			if p := strings.TrimSpace(part); p != "" {
+				c.TrustedProxies = append(c.TrustedProxies, p)
+			}
+		}
+	}
 	if m["cors_origins"] != "" {
 		c.CORSOrigins = strings.Split(m["cors_origins"], ",")
 	}
 	if c.JWTSecret == "" {
 		c.JWTSecret = crypto.RandomHex(32)
 		raw["jwt_secret"] = c.JWTSecret
+		delete(raw, "admin_pass")
 		b, e := yaml.Marshal(raw)
 		if e != nil {
 			return c, e
@@ -117,6 +126,7 @@ func LoadHub(args []string) (HubConfig, error) {
 			return c, e
 		}
 		defer os.Remove(f.Name())
+		_ = f.Chmod(0600)
 		_, e = f.Write(b)
 		ce := f.Close()
 		if e != nil {
@@ -127,6 +137,9 @@ func LoadHub(args []string) (HubConfig, error) {
 		}
 		e = os.Rename(f.Name(), filepath.Join(c.DataDir, "config.yaml"))
 		return c, e
+	}
+	if len(c.JWTSecret) < 32 {
+		return c, fmt.Errorf("jwt_secret must be at least 32 characters")
 	}
 	return c, nil
 }

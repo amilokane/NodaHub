@@ -252,11 +252,19 @@
     "tagHint": "Separate multiple tags with commas",
     "changeError": "Could not update the relay route. {{reason}}"
   },
+  "errorBoundary": {
+    "title": "Something went wrong",
+    "desc": "Reload the page to recover the console.",
+    "chunkTitle": "Console updated",
+    "chunkDesc": "The server was upgraded to a newer version. Reload the page to load the latest assets.",
+    "reload": "Reload page"
+  },
   "telegramSettings": {
     "bot": "Telegram bot",
     "botHint": "Enter your bot credentials and destination chat to send a test message before saving.",
     "enable": "Enable Telegram alerts",
     "token": "Bot Token",
+    "tokenConfiguredPlaceholder": "Configured (leave blank to keep unchanged)",
     "show": "Show bot token",
     "hide": "Hide bot token",
     "chat": "Chat ID",

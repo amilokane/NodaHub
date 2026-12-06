@@ -6,6 +6,7 @@ import (
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
+	"crypto/subtle"
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/base64"
@@ -25,8 +26,19 @@ func HashPassword(pass string) (string, error) {
 	b, e := bcrypt.GenerateFromPassword([]byte(pass), bcrypt.DefaultCost)
 	return string(b), e
 }
+
+// dummyBcryptHash is a valid bcrypt hash (cost 10) used to equalize login
+// response timing when an admin username does not exist.
+const dummyBcryptHash = "$2a$10$N9qo8uLOickgx2ZMRZoMyeIjZAgcfl7p92ldGxad68LJZdL17lhWy"
+
 func CheckPassword(hash, pass string) bool {
 	return bcrypt.CompareHashAndPassword([]byte(hash), []byte(pass)) == nil
+}
+func DummyCheckPassword(pass string) {
+	_ = bcrypt.CompareHashAndPassword([]byte(dummyBcryptHash), []byte(pass))
+}
+func EqualConstantTime(a, b string) bool {
+	return subtle.ConstantTimeCompare([]byte(a), []byte(b)) == 1
 }
 
 type Claims struct {
@@ -44,8 +56,13 @@ func PasswordSession(secret, hash string) string {
 }
 
 func IssueJWT(secret string, id int64, user, session string, ttl time.Duration) (string, error) {
+	now := time.Now()
 	return jwt.NewWithClaims(jwt.SigningMethodHS256, Claims{AdminID: id, Username: user, Session: session,
-		RegisteredClaims: jwt.RegisteredClaims{ExpiresAt: jwt.NewNumericDate(time.Now().Add(ttl))}}).SignedString([]byte(secret))
+		RegisteredClaims: jwt.RegisteredClaims{
+			IssuedAt:  jwt.NewNumericDate(now),
+			NotBefore: jwt.NewNumericDate(now.Add(-time.Minute)),
+			ExpiresAt: jwt.NewNumericDate(now.Add(ttl)),
+		}}).SignedString([]byte(secret))
 }
 func ParseJWT(secret, token string) (*Claims, error) {
 	c := new(Claims)

@@ -63,7 +63,7 @@ func TestSubscriptionPullAudit(t *testing.T) {
 	}
 	subPath := "/sub/" + u.SubToken
 	pull(f.url, subPath, "Stash", "198.51.100.10", "198.51.100.11")
-	pull(proxy.URL, subPath, "Hiddify/"+strings.Repeat("a", 247)+"中", " , 2001:db8::1, 192.0.2.3", "198.51.100.11")
+	pull(proxy.URL, subPath, "Hiddify/"+strings.Repeat("a", 247)+"中", " , 192.0.2.3, 2001:db8::1", "198.51.100.11")
 	pull(proxy.URL, subPath+"?format=uri", "Stash", " , 2001:db8::1", "")
 	pull(proxy.URL, "/api/public/sub/"+u.SubToken, "Browser", "", "203.0.113.3")
 	f.request("GET", "/sub/unknown", "", 404, nil)

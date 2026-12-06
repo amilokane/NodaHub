@@ -10,6 +10,7 @@ import (
 	"github.com/nodahub/nodahub/internal/model"
 	"maps"
 	"net/http"
+	"net/netip"
 	"regexp"
 	"slices"
 	"strconv"
@@ -216,6 +217,16 @@ func (s *Server) certificate(w http.ResponseWriter, r *http.Request) {
 		fail(w, 400, "name and domain required")
 		return
 	}
+	if !validCertHost(c.Domain, c.Provider != "acme") {
+		fail(w, 400, "invalid certificate domain")
+		return
+	}
+	for _, san := range c.SANDomains {
+		if !validCertHost(san, c.Provider != "acme") {
+			fail(w, 400, "invalid certificate SAN domain")
+			return
+		}
+	}
 	if in.DNSProvider != nil {
 		if in.Challenge != nil && *in.Challenge != "dns-01" && *in.Challenge != *in.DNSProvider {
 			fail(w, 400, "dns_provider conflicts with acme_challenge")
@@ -270,7 +281,7 @@ func (s *Server) certificate(w http.ResponseWriter, r *http.Request) {
 			var refs []db.NodeKernelRef
 			refs, e = s.store.ListNodesUsingCertificate(c.ID)
 			if e == nil {
-				go s.pushRefs(refs)
+				s.goBackground(func() { s.pushRefs(refs) })
 			}
 		}
 		if e == nil {
@@ -278,4 +289,18 @@ func (s *Server) certificate(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	result(w, c, e)
+}
+
+func validCertHost(host string, allowIP bool) bool {
+	if host == "" || len(host) > 253 {
+		return false
+	}
+	if addr, err := netip.ParseAddr(host); err == nil {
+		return allowIP && addr.Zone() == ""
+	}
+	if strings.HasPrefix(host, "*.") {
+		rest := strings.TrimPrefix(host, "*.")
+		return strings.Contains(rest, ".") && model.ValidDomainSuffix(rest)
+	}
+	return model.ValidDomainSuffix(host)
 }

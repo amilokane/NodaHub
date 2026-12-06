@@ -254,17 +254,30 @@ func (m *WSManager) merge(n *model.Node) {
 	}
 }
 func (s *Server) gateway(w http.ResponseWriter, r *http.Request) {
-	// Authenticate, upgrade and register in the same restore generation. This
-	// also covers peers that finish the handshake just before a restore.
-	token := bearer(r)
-	s.gate.Lock()
-	n, e := s.store.GetByToken(token)
-	retired := false
-	if errors.Is(e, sql.ErrNoRows) && token != "" {
-		retired, e = s.store.IsPendingStopToken(token)
+	if s.wsLimiter != nil {
+		if ok, retry := s.wsLimiter.allow(s.subscriptionClientIP(r), time.Now()); !ok {
+			writeRateLimited(w, retry)
+			return
+		}
 	}
-	if e != nil || (!retired && !canConnect(n)) {
-		s.gate.Unlock()
+	// Pre-authenticate under gate, release gate during the network Upgrade I/O,
+	// then re-verify credentials and register under gate in the same restore generation.
+	token := bearer(r)
+	authenticate := func() (model.Node, bool, bool) {
+		n, e := s.store.GetByToken(token)
+		retired := false
+		if errors.Is(e, sql.ErrNoRows) && token != "" {
+			retired, e = s.store.IsPendingStopToken(token)
+		}
+		if e != nil || (!retired && !canConnect(n)) {
+			return model.Node{}, false, false
+		}
+		return n, retired, true
+	}
+	s.gate.Lock()
+	_, _, valid := authenticate()
+	s.gate.Unlock()
+	if !valid {
 		fail(w, 401, "invalid node credentials")
 		return
 	}
@@ -273,7 +286,13 @@ func (s *Server) gateway(w http.ResponseWriter, r *http.Request) {
 	}}
 	c, e := up.Upgrade(w, r, nil)
 	if e != nil {
+		return
+	}
+	s.gate.Lock()
+	n, retired, valid := authenticate()
+	if !valid {
 		s.gate.Unlock()
+		c.Close()
 		return
 	}
 	q := &peer{token: token, c: c, done: make(chan struct{}), pending: map[string]chan p.Envelope{}}

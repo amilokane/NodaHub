@@ -17,17 +17,17 @@ import (
 	p "github.com/nodahub/nodahub/internal/protocol"
 )
 
-func handleProbe(ctx context.Context, raw json.RawMessage) p.ProbeLatencyAckPayload {
+func handleProbe(ctx context.Context, raw json.RawMessage, allowLocal bool) p.ProbeLatencyAckPayload {
 	var req p.ProbeLatencyPayload
 	if err := json.Unmarshal(raw, &req); err != nil {
 		return p.ProbeLatencyAckPayload{CommandAckPayload: p.CommandAckPayload{Error: "invalid probe payload"}}
 	}
-	return probeLatency(ctx, req)
+	return probeLatency(ctx, req, allowLocal)
 }
 
-func probeLatency(ctx context.Context, req p.ProbeLatencyPayload) p.ProbeLatencyAckPayload {
+func probeLatency(ctx context.Context, req p.ProbeLatencyPayload, allowLocal bool) p.ProbeLatencyAckPayload {
 	ack := p.ProbeLatencyAckPayload{}
-	if len(req.Targets) > 30 || req.Count < 0 || req.TimeoutMs < 0 || req.TimeoutMs > 25000 {
+	if len(req.Targets) > 30 || req.Count < 0 || req.Count > 20 || req.TimeoutMs < 0 || req.TimeoutMs > 25000 {
 		ack.Error = "invalid probe parameters"
 		return ack
 	}
@@ -55,7 +55,7 @@ func probeLatency(ctx context.Context, req p.ProbeLatencyPayload) p.ProbeLatency
 				if ctx.Err() != nil {
 					return
 				}
-				points[i] = probePoint(ctx, req.Targets[i], req.Count, timeout)
+				points[i] = probePoint(ctx, req.Targets[i], req.Count, timeout, allowLocal)
 			}
 		}()
 	}
@@ -71,24 +71,23 @@ func probeLatency(ctx context.Context, req p.ProbeLatencyPayload) p.ProbeLatency
 }
 
 // DNS is resolved on the agent. Check the actual address selected for each
-// hostname before connect, including fallback addresses from the same lookup.
+// target before connect, including IP literals and fallback DNS answers.
 func checkProbeAddress(_, address string, _ syscall.RawConn) error {
 	peer, err := netip.ParseAddrPort(address)
 	if err != nil {
 		return err
 	}
-	ip := peer.Addr().Unmap()
-	if ip.IsLoopback() || ip.IsUnspecified() {
-		return errors.New("target resolves to a local address")
+	if model.IsBlockedPublicAddr(peer.Addr()) {
+		return errors.New("target resolves to a local or private address")
 	}
 	return nil
 }
 
-func probePoint(ctx context.Context, target p.ProbeTarget, count int, timeout time.Duration) model.LatencyPointResult {
+func probePoint(ctx context.Context, target p.ProbeTarget, count int, timeout time.Duration, allowLocal bool) model.LatencyPointResult {
 	result := model.LatencyPointResult{Name: target.Name}
 	addr := net.JoinHostPort(target.Host, strconv.Itoa(target.Port))
 	dialer := net.Dialer{Timeout: timeout}
-	if _, err := netip.ParseAddr(target.Host); err != nil {
+	if !allowLocal {
 		dialer.Control = checkProbeAddress
 	}
 	var elapsed time.Duration

@@ -2,6 +2,7 @@ package xray
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"github.com/nodahub/nodahub/internal/kernel/spec"
 	"strings"
@@ -126,6 +127,9 @@ func (a Adapter) RenderServerConfig(ctx spec.RenderContext) ([]byte, error) {
 		switch u.Mode {
 		case "rules":
 			domains := spec.ResolveUnlockDomains(u)
+			if len(domains) == 0 {
+				return nil, errors.New("unlock rules mode requires at least one domain")
+			}
 			for i := range domains {
 				domains[i] = "domain:" + domains[i]
 			}

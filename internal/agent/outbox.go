@@ -109,6 +109,11 @@ func (box *trafficOutbox) store(c *TrafficCollector) error {
 	if err = flush(); err != nil {
 		return err
 	}
+	// Bound offline outbox size so an extended Hub outage cannot exhaust disk space.
+	const maxOutboxBatches = 20000
+	if _, err = tx.Exec("DELETE FROM batches WHERE sequence NOT IN (SELECT sequence FROM batches ORDER BY sequence DESC LIMIT ?)", maxOutboxBatches); err != nil {
+		return err
+	}
 	if err = tx.Commit(); err != nil {
 		return err
 	}

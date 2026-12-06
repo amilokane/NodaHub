@@ -146,6 +146,7 @@ func (k *managed) start() error {
 	started := time.Now()
 	cmd := exec.Command(k.bin, k.driver.RunArgs(k.config())...)
 	cmd.Dir = k.dir
+	setChildProcAttr(cmd)
 	stdout, stderr := &lineWriter{r: &k.logs}, &lineWriter{r: &k.logs}
 	cmd.Stdout = stdout
 	cmd.Stderr = stderr
@@ -210,8 +211,7 @@ func (k *managed) stop() {
 	}
 	k.failures = 0
 	if k.proc != nil {
-		k.proc.cmd.Process.Kill()
-		<-k.proc.done
+		stopProcess(k.proc.cmd.Process, k.proc.done)
 		k.proc = nil
 	}
 }

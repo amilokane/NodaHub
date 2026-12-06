@@ -7,6 +7,7 @@ import (
 	"github.com/nodahub/nodahub/internal/config"
 	p "github.com/nodahub/nodahub/internal/protocol"
 	"github.com/nodahub/nodahub/internal/version"
+	"log"
 	"math/rand/v2"
 	"net/http"
 	"net/url"
@@ -18,10 +19,11 @@ import (
 
 type CommandHandler func(context.Context, p.Envelope) (p.Envelope, error)
 type Client struct {
-	Config        config.AgentConfig
-	Supervisor    *MultiKernelSupervisor
-	Handler       CommandHandler
-	RuntimeStatus func() map[string]p.KernelRuntimeInfo
+	Config          config.AgentConfig
+	Supervisor      *MultiKernelSupervisor
+	Handler         CommandHandler
+	RuntimeStatus   func() map[string]p.KernelRuntimeInfo
+	AllowLocalProbe bool
 }
 
 func (c *Client) Run(ctx context.Context) error {
@@ -64,13 +66,25 @@ func (c *Client) Run(ctx context.Context) error {
 	for ctx.Err() == nil {
 		conn, resp, e := websocket.DefaultDialer.DialContext(ctx, u.String(), http.Header{"Authorization": []string{"Bearer " + c.Config.NodeToken}})
 		if e == nil {
+			log.Printf("agent connected to %s", u.Redacted())
 			connected := time.Now()
 			c.session(ctx, conn, start, outbox)
 			if time.Since(connected) > time.Minute {
 				delay = time.Second
 			}
-		} else if resp != nil {
-			resp.Body.Close()
+		} else {
+			status := 0
+			if resp != nil {
+				status = resp.StatusCode
+				resp.Body.Close()
+			}
+			if ctx.Err() == nil {
+				if status != 0 {
+					log.Printf("agent dial %s failed (HTTP %d): %v", u.Redacted(), status, e)
+				} else {
+					log.Printf("agent dial %s failed: %v", u.Redacted(), e)
+				}
+			}
 		}
 		select {
 		case <-ctx.Done():
@@ -85,7 +99,13 @@ func (c *Client) session(parent context.Context, conn *websocket.Conn, start tim
 	ctx, cancel := context.WithCancel(parent)
 	var wg sync.WaitGroup
 	defer func() { cancel(); conn.Close(); wg.Wait() }()
+	const wsReadTimeout = 45 * time.Second
 	conn.SetReadLimit(1 << 20)
+	_ = conn.SetReadDeadline(time.Now().Add(wsReadTimeout))
+	conn.SetPingHandler(func(appData string) error {
+		_ = conn.SetReadDeadline(time.Now().Add(wsReadTimeout))
+		return conn.WriteControl(websocket.PongMessage, []byte(appData), time.Now().Add(5*time.Second))
+	})
 	var writeMu sync.Mutex
 	send := func(env p.Envelope) error {
 		writeMu.Lock()
@@ -99,32 +119,79 @@ func (c *Client) session(parent context.Context, conn *websocket.Conn, start tim
 		status = func() map[string]p.KernelRuntimeInfo { return map[string]p.KernelRuntimeInfo{} }
 	}
 	hello, _ := p.NewEnvelope(p.Hello, "", p.HelloPayload{SupportsTrace: true, SupportsStop: c.Supervisor != nil, SupportsTuning: c.Supervisor != nil, AgentVersion: version.Version, OS: runtime.GOOS, Arch: runtime.GOARCH, Hostname: host, Kernels: status()})
-	if send(hello) != nil {
+	if err := send(hello); err != nil {
+		log.Printf("agent hello failed: %v", err)
 		return
 	}
-	messages := make(chan p.Envelope)
+	// Buffered command queue keeps the WS reader free to handle Ping control
+	// frames and fast commands (ping/trace/probe) even during a long kernel install.
+	commands := make(chan p.Envelope, 16)
 	committed := make(chan string, 1)
+	probes := make(chan p.Envelope, 1)
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
 		defer cancel()
 		for {
+			_ = conn.SetReadDeadline(time.Now().Add(wsReadTimeout))
 			var m p.Envelope
-			if conn.ReadJSON(&m) != nil {
+			if err := conn.ReadJSON(&m); err != nil {
+				if ctx.Err() == nil {
+					log.Printf("agent session closed: %v", err)
+				}
 				return
 			}
-			if m.Type == p.TrafficCommitted {
+			switch m.Type {
+			case p.TrafficCommitted:
 				select {
 				case committed <- m.RequestID:
 				case <-ctx.Done():
 					return
 				}
-				continue
-			}
-			select {
-			case messages <- m:
-			case <-ctx.Done():
-				return
+			case p.Ping:
+				env, e := p.NewEnvelope(p.Pong, m.RequestID, p.PongPayload{})
+				if e == nil {
+					env.RequestID = m.RequestID
+					if send(env) != nil {
+						return
+					}
+				}
+			case p.TraceRoute:
+				select {
+				case traceSlots <- struct{}{}:
+					wg.Add(1)
+					go func(m p.Envelope) {
+						defer wg.Done()
+						defer func() { <-traceSlots }()
+						ack := handleTrace(ctx, m.Payload)
+						env, err := p.NewEnvelope(p.TraceRouteAck, m.RequestID, ack)
+						if err != nil || send(env) != nil {
+							cancel()
+						}
+					}(m)
+				default:
+					busy := p.TraceRouteAckPayload{CommandAckPayload: p.CommandAckPayload{Error: "trace busy (limit is 4 concurrent traces)"}}
+					if env, err := p.NewEnvelope(p.TraceRouteAck, m.RequestID, busy); err == nil && send(env) != nil {
+						return
+					}
+				}
+			case p.ProbeLatency:
+				select {
+				case probes <- m:
+				default:
+					busy := p.ProbeLatencyAckPayload{CommandAckPayload: p.CommandAckPayload{Error: "probe busy"}}
+					if env, err := p.NewEnvelope(p.ProbeLatencyAck, m.RequestID, busy); err == nil && send(env) != nil {
+						return
+					}
+				}
+			default:
+				select {
+				case commands <- m:
+				default:
+					if env, err := p.NewEnvelope(p.CommandAck, m.RequestID, p.CommandAckPayload{Error: "agent command queue full"}); err == nil && send(env) != nil {
+						return
+					}
+				}
 			}
 		}
 	}()
@@ -140,7 +207,6 @@ func (c *Client) session(parent context.Context, conn *websocket.Conn, start tim
 	s.cpu()
 	// Keep kernel commands and ping responsive during a multi-target probe.
 	// One worker per session also bounds concurrency across overlapping requests.
-	probes := make(chan p.Envelope, 1)
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
@@ -149,7 +215,7 @@ func (c *Client) session(parent context.Context, conn *websocket.Conn, start tim
 			case <-ctx.Done():
 				return
 			case m := <-probes:
-				ack := handleProbe(ctx, m.Payload)
+				ack := handleProbe(ctx, m.Payload, c.AllowLocalProbe)
 				env, err := p.NewEnvelope(p.ProbeLatencyAck, m.RequestID, ack)
 				if err != nil || send(env) != nil {
 					cancel()
@@ -165,38 +231,10 @@ func (c *Client) session(parent context.Context, conn *websocket.Conn, start tim
 			select {
 			case <-ctx.Done():
 				return
-			case m := <-messages:
+			case m := <-commands:
 				var env p.Envelope
 				var e error
-				if m.Type == p.TraceRoute {
-					select {
-					case traceSlots <- struct{}{}:
-						wg.Add(1)
-						go func(m p.Envelope) {
-							defer wg.Done()
-							ack := handleTrace(ctx, m.Payload)
-							<-traceSlots
-							env, err := p.NewEnvelope(p.TraceRouteAck, m.RequestID, ack)
-							if err != nil || send(env) != nil {
-								cancel()
-							}
-						}(m)
-						continue
-					default:
-						busy := p.TraceRouteAckPayload{CommandAckPayload: p.CommandAckPayload{Error: "trace busy (limit is 4 concurrent traces)"}}
-						env, e = p.NewEnvelope(p.TraceRouteAck, m.RequestID, busy)
-					}
-				} else if m.Type == p.ProbeLatency {
-					select {
-					case probes <- m:
-						continue
-					default:
-						busy := p.ProbeLatencyAckPayload{CommandAckPayload: p.CommandAckPayload{Error: "probe busy"}}
-						env, e = p.NewEnvelope(p.ProbeLatencyAck, m.RequestID, busy)
-					}
-				} else if m.Type == p.Ping {
-					env, e = p.NewEnvelope(p.Pong, m.RequestID, p.PongPayload{})
-				} else if c.Handler != nil {
+				if c.Handler != nil {
 					env, e = c.Handler(ctx, m)
 				} else {
 					e = errors.New("unsupported command")

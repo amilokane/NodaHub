@@ -2,6 +2,7 @@ package singbox
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"github.com/nodahub/nodahub/internal/kernel/spec"
 	"net"
@@ -106,7 +107,11 @@ func (a Adapter) RenderServerConfig(ctx spec.RenderContext) ([]byte, error) {
 					return nil, e
 				}
 				tls["server_name"] = c.RealityServerNames[0]
-				tls["reality"] = obj{"enabled": true, "private_key": c.RealityPrivateKey, "short_id": c.RealityShortIDs, "handshake": obj{"server": host, "server_port": n}}
+				shortIDs := c.RealityShortIDs
+				if shortIDs == nil {
+					shortIDs = []string{}
+				}
+				tls["reality"] = obj{"enabled": true, "private_key": c.RealityPrivateKey, "short_id": shortIDs, "handshake": obj{"server": host, "server_port": n}}
 			} else {
 				if i.CertID == nil {
 					return nil, fmt.Errorf("inbound %d: TLS requires cert_id", i.ID)
@@ -175,7 +180,11 @@ func (a Adapter) RenderServerConfig(ctx spec.RenderContext) ([]byte, error) {
 		}
 		switch u.Mode {
 		case "rules":
-			rules = append(rules, obj{"domain_suffix": spec.ResolveUnlockDomains(u), "outbound": "unlock"})
+			domains := spec.ResolveUnlockDomains(u)
+			if len(domains) == 0 {
+				return nil, errors.New("unlock rules mode requires at least one domain")
+			}
+			rules = append(rules, obj{"domain_suffix": domains, "outbound": "unlock"})
 		case "all":
 			route["final"] = "unlock"
 		default:

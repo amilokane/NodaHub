@@ -12,6 +12,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/nodahub/nodahub/internal/model"
+	"github.com/nodahub/nodahub/internal/notify"
 )
 
 // Decode only administrator-editable fields. Runtime state and credentials are server-owned.
@@ -291,6 +292,8 @@ func (s *Server) install(w http.ResponseWriter, r *http.Request) {
     command: ["agent"]
     restart: unless-stopped
     network_mode: host
+    cap_add:
+      - NET_RAW
     environment:
       NODAHUB_HUB_URL: %q
       NODAHUB_NODE_TOKEN: %q
@@ -320,9 +323,18 @@ func validateSubPath(path string) error {
 	return nil
 }
 
+func sanitizeSettings(m model.SystemSettings) model.SystemSettings {
+	m.Telegram.BotTokenConfigured = strings.TrimSpace(m.Telegram.BotToken) != ""
+	m.Telegram.BotToken = ""
+	return m
+}
+
 func (s *Server) settings(w http.ResponseWriter, r *http.Request) {
 	if r.Method == "GET" {
 		m, e := s.store.GetAll()
+		if e == nil {
+			m = sanitizeSettings(m)
+		}
 		result(w, m, e)
 		return
 	}
@@ -386,13 +398,24 @@ func (s *Server) settings(w http.ResponseWriter, r *http.Request) {
 	changed := make(map[int64]model.NodeLatency)
 	var toProbe []int64
 	if in.Telegram != nil {
+		existingToken := m.Telegram.BotToken
 		if string(in.Telegram) == "null" || json.Unmarshal(in.Telegram, &m.Telegram) != nil {
 			fail(w, 400, "invalid telegram configuration")
 			return
 		}
+		if strings.TrimSpace(m.Telegram.BotToken) == "" {
+			m.Telegram.BotToken = existingToken
+		}
+		m.Telegram.BotTokenConfigured = false
 		if err := m.Telegram.Validate(); err != nil {
 			fail(w, 400, err.Error())
 			return
+		}
+		if s.notificationClient == nil {
+			if err := notify.ValidatePublicAPIBase(m.Telegram.APIBase); err != nil {
+				fail(w, 400, err.Error())
+				return
+			}
 		}
 	}
 	if in.LatencyTargets != nil {
@@ -433,15 +456,20 @@ func (s *Server) settings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.setWebMount(m.HubPublicURL)
+	s.setSubPath(m.SubPath)
 	for id, latest := range changed {
 		s.WS.setRoute(id, model.NodeRoute{})
 		s.WS.setLatency(id, latest)
 	}
 	m, e = s.store.GetAll()
+	if e == nil {
+		m = sanitizeSettings(m)
+	}
 	result(w, m, e)
 	for _, id := range toProbe {
-		go s.probeInBackground(id)
-		go s.routeInBackground(id)
+		nodeID := id
+		s.goBackground(func() { s.probeInBackground(nodeID) })
+		s.goBackground(func() { s.routeInBackground(nodeID) })
 	}
 }
 func (s *Server) dashboard(w http.ResponseWriter, r *http.Request) {
@@ -473,6 +501,17 @@ func (s *Server) dashboard(w http.ResponseWriter, r *http.Request) {
 		d.TotalDownRate += n.DownRate
 		d.ActiveConnections += n.ActiveConnections
 		d.ConnectionsUnavailable = d.ConnectionsUnavailable || n.Online && n.ConnectionsUnavailable
+		// Strip secrets that are not used by the dashboard view.
+		n.Token = ""
+		if n.Routing != nil && n.Routing.Unlock != nil {
+			n.Routing.Unlock.Password = ""
+			n.Routing.Unlock.WGPrivateKey = ""
+		}
+	}
+	for i := range d.TopUsers {
+		d.TopUsers[i].SubToken = ""
+		d.TopUsers[i].Password = ""
+		d.TopUsers[i].UUID = ""
 	}
 	d.RelaysTotal = len(d.Relays)
 	for i := range d.Relays {
@@ -520,7 +559,7 @@ func (s *Server) publicURL(w http.ResponseWriter, r *http.Request, settings mode
 		if r.TLS != nil {
 			scheme = "https"
 		}
-		if s.cfg.TrustProxy {
+		if s.isTrustedProxyPeer(r) {
 			if p := r.Header.Get("X-Forwarded-Proto"); p == "https" || p == "http" {
 				scheme = p
 			}

@@ -48,9 +48,25 @@ func (i *LegoIssuer) obtain(ctx context.Context, c *model.Certificate) (string, 
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Minute)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, path, "acme-issue")
+	cmd.Env = acmeWorkerEnv()
 	req := issueRequest{Email: c.ACMEEmail, Challenge: c.ACMEChallenge, DNSConfig: c.DNSConfigJSON,
 		AccountKey: der, Domains: append([]string{c.Domain}, c.SANDomains...)}
 	return i.runWorker(ctx, cmd, req)
+}
+
+func acmeWorkerEnv() []string {
+	allow := []string{
+		"PATH", "HOME", "USERPROFILE", "TMPDIR", "TMP", "TEMP", "SYSTEMROOT", "TZ",
+		"HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "no_proxy",
+		"SSL_CERT_FILE", "SSL_CERT_DIR",
+	}
+	env := make([]string, 0, len(allow))
+	for _, k := range allow {
+		if v, ok := os.LookupEnv(k); ok {
+			env = append(env, k+"="+v)
+		}
+	}
+	return env
 }
 
 func (i *LegoIssuer) runWorker(ctx context.Context, cmd *exec.Cmd, req issueRequest) (string, string, error) {

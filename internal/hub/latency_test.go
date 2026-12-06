@@ -209,9 +209,12 @@ func TestLatencyProbeThroughAgent(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
-	client := agent.Client{Config: config.AgentConfig{
-		HubURL: f.url, NodeToken: n.Token, DataDir: t.TempDir(), HeartbeatInterval: 40 * time.Millisecond,
-	}}
+	client := agent.Client{
+		Config: config.AgentConfig{
+			HubURL: f.url, NodeToken: n.Token, DataDir: t.TempDir(), HeartbeatInterval: 40 * time.Millisecond,
+		},
+		AllowLocalProbe: true,
+	}
 	go func() { done <- client.Run(ctx) }()
 	t.Cleanup(func() {
 		cancel()

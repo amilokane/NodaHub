@@ -29,9 +29,8 @@ func ValidLatencyHost(host string) bool {
 		if ip.Zone() != "" {
 			return false
 		}
-		ip = ip.Unmap()
-		return !ip.IsLoopback() && !ip.IsUnspecified()
+		return !IsBlockedPublicAddr(ip)
 	}
 	lower := strings.ToLower(strings.TrimSuffix(host, "."))
-	return lower != "localhost" && !strings.HasSuffix(lower, ".localhost") && ValidDomainSuffix(host)
+	return lower != "localhost" && !strings.HasSuffix(lower, ".localhost") && !strings.HasSuffix(lower, ".local") && !strings.HasSuffix(lower, ".internal") && ValidDomainSuffix(host)
 }

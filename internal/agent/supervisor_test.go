@@ -145,7 +145,10 @@ func TestInstallUpgrade(t *testing.T) {
 		if badHash {
 			hash = "bad"
 		}
-		return s.InstallKernel(t.Context(), p.InstallKernelPayload{KernelType: "xray", Version: ver, SHA256: hash})
+		return s.installKernel(t.Context(), p.InstallKernelPayload{KernelType: "xray", Version: ver, SHA256: hash}, server.Client())
+	}
+	if e := s.InstallKernel(t.Context(), p.InstallKernelPayload{KernelType: "xray", Version: "v1", SHA256: fmt.Sprintf("%x", sha256.Sum256([]byte("x")))}); e == nil {
+		t.Fatal("default download client accepted loopback release URL")
 	}
 	if e := install("v1", false); e != nil {
 		t.Fatal(e)

@@ -3,11 +3,29 @@ package model
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"net/netip"
 	"net/url"
 	"strconv"
 	"strings"
 	"unicode"
 )
+
+var cgnatProxyPrefix = netip.MustParsePrefix("100.64.0.0/10")
+
+// IsBlockedPublicAddr reports whether addr is non-public (local, private, link-local,
+// CGNAT, multicast, or unspecified).
+func IsBlockedPublicAddr(addr netip.Addr) bool {
+	addr = addr.Unmap()
+	return !addr.IsValid() ||
+		addr.IsLoopback() ||
+		addr.IsPrivate() ||
+		addr.IsLinkLocalUnicast() ||
+		addr.IsLinkLocalMulticast() ||
+		addr.IsMulticast() ||
+		addr.IsUnspecified() ||
+		addr.IsInterfaceLocalMulticast() ||
+		cgnatProxyPrefix.Contains(addr)
+}
 
 // ValidGitHubProxy accepts an empty value for direct downloads.
 func ValidGitHubProxy(raw string) bool {
@@ -17,6 +35,13 @@ func ValidGitHubProxy(raw string) bool {
 	u, err := url.Parse(raw)
 	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil ||
 		strings.ContainsAny(raw, "\\?#") || strings.IndexFunc(raw, unicode.IsSpace) >= 0 || strings.HasSuffix(u.Host, ":") {
+		return false
+	}
+	host := strings.ToLower(strings.TrimSuffix(u.Hostname(), "."))
+	if host == "localhost" || strings.HasSuffix(host, ".localhost") || strings.HasSuffix(host, ".local") || strings.HasSuffix(host, ".internal") {
+		return false
+	}
+	if addr, err := netip.ParseAddr(host); err == nil && IsBlockedPublicAddr(addr) {
 		return false
 	}
 	if port := u.Port(); port != "" {

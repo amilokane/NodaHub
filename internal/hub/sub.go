@@ -8,6 +8,7 @@ import (
 	"mime"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"regexp"
 	"strconv"
@@ -54,12 +55,22 @@ func (s *Server) dynamicSubscription(w http.ResponseWriter, r *http.Request, web
 		return false
 	}
 	dir, token := path[:last], path[last+1:]
+	if dir != s.currentSubPath() {
+		return false
+	}
+	if s.subLimiter != nil {
+		if ok, retry := s.subLimiter.allow(s.subscriptionClientIP(r), time.Now()); !ok {
+			writeRateLimited(w, retry)
+			return true
+		}
+	}
 	settings, e := s.store.GetAll()
 	if e != nil {
 		result(w, nil, e)
 		return true
 	}
 	if dir != settings.SubPath {
+		s.setSubPath(settings.SubPath)
 		return false
 	}
 	q := r.URL.Query()
@@ -77,6 +88,12 @@ func (s *Server) dynamicSubscription(w http.ResponseWriter, r *http.Request, web
 	return true
 }
 func (s *Server) publicSubscription(w http.ResponseWriter, r *http.Request) {
+	if s.subLimiter != nil {
+		if ok, retry := s.subLimiter.allow(s.subscriptionClientIP(r), time.Now()); !ok {
+			writeRateLimited(w, retry)
+			return
+		}
+	}
 	settings, e := s.store.GetAll()
 	if e != nil {
 		result(w, nil, e)
@@ -112,23 +129,67 @@ func (s *Server) endpoints(u model.User, now time.Time) ([]sub.Endpoint, error) 
 
 var unsafeFilename = regexp.MustCompile(`[^A-Za-z0-9_-]+`)
 
+func parseRemoteAddr(remote string) (netip.Addr, string) {
+	host := remote
+	if h, _, err := net.SplitHostPort(remote); err == nil {
+		host = h
+	}
+	addr, err := netip.ParseAddr(strings.TrimSpace(host))
+	if err != nil {
+		return netip.Addr{}, host
+	}
+	addr = addr.Unmap()
+	return addr, addr.String()
+}
+
+func (s *Server) isTrustedProxyAddr(addr netip.Addr) bool {
+	if !addr.IsValid() {
+		return false
+	}
+	for _, p := range s.trustedProxies {
+		if p.Contains(addr) {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *Server) isTrustedProxyPeer(r *http.Request) bool {
+	if !s.cfg.TrustProxy {
+		return false
+	}
+	if len(s.trustedProxies) == 0 {
+		return true
+	}
+	addr, _ := parseRemoteAddr(r.RemoteAddr)
+	return s.isTrustedProxyAddr(addr)
+}
+
 func (s *Server) subscriptionClientIP(r *http.Request) string {
-	if s.cfg.TrustProxy {
+	if s.isTrustedProxyPeer(r) {
+		var forwarded []netip.Addr
 		for _, line := range r.Header.Values("X-Forwarded-For") {
 			for _, part := range strings.Split(line, ",") {
-				if ip := net.ParseIP(strings.TrimSpace(part)); ip != nil {
-					return ip.String()
+				if addr, err := netip.ParseAddr(strings.TrimSpace(part)); err == nil {
+					forwarded = append(forwarded, addr.Unmap())
 				}
 			}
 		}
-		if ip := net.ParseIP(strings.TrimSpace(r.Header.Get("X-Real-IP"))); ip != nil {
-			return ip.String()
+		// Walk right-to-left: proxies append peer IPs to the right, whereas clients
+		// can spoof arbitrary entries on the left.
+		for i := len(forwarded) - 1; i >= 0; i-- {
+			addr := forwarded[i]
+			if len(s.trustedProxies) > 0 && s.isTrustedProxyAddr(addr) {
+				continue
+			}
+			return addr.String()
+		}
+		if addr, err := netip.ParseAddr(strings.TrimSpace(r.Header.Get("X-Real-IP"))); err == nil {
+			return addr.Unmap().String()
 		}
 	}
-	if host, _, err := net.SplitHostPort(r.RemoteAddr); err == nil {
-		return host
-	}
-	return r.RemoteAddr
+	_, host := parseRemoteAddr(r.RemoteAddr)
+	return host
 }
 
 func (s *Server) recordSubPull(r *http.Request, u model.User, format string, count int) error {

@@ -32,6 +32,10 @@ func run() error {
 	if len(os.Args) < 2 {
 		return errors.New("usage: nodahub hub|agent|version|tuning-helper")
 	}
+	if os.Args[1] == "-h" || os.Args[1] == "--help" || os.Args[1] == "help" {
+		fmt.Println("usage: nodahub hub|agent|version|tuning-helper")
+		return nil
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	args := os.Args[2:]
@@ -74,18 +78,24 @@ func run() error {
 		h := hub.NewServer(cfg, s, files)
 		stopScheduler := h.StartScheduler(ctx)
 		defer stopScheduler()
-		srv := http.Server{Addr: net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.Port)), Handler: h, BaseContext: func(net.Listener) context.Context { return ctx }, ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 30 * time.Second, IdleTimeout: 90 * time.Second}
+		reqCtx, cancelReqs := context.WithCancel(context.Background())
+		defer cancelReqs()
+		srv := http.Server{Addr: net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.Port)), Handler: h, BaseContext: func(net.Listener) context.Context { return reqCtx }, ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 30 * time.Second, IdleTimeout: 90 * time.Second}
 		done := make(chan error, 1)
 		go func() { done <- srv.ListenAndServe() }()
 		select {
 		case e := <-done:
+			cancelReqs()
+			h.Close()
 			return e
 		case <-ctx.Done():
 		}
 		shutdown, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		e = srv.Shutdown(shutdown)
-		h.WS.Close()
+		cancelReqs()
+		stopScheduler()
+		h.Close()
 		return e
 	default:
 		return errors.New("unknown subcommand")

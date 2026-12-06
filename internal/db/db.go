@@ -5,7 +5,9 @@ import (
 	_ "embed"
 	"encoding/json"
 	"errors"
+	"os"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/nodahub/nodahub/internal/crypto"
@@ -25,6 +27,12 @@ const SchemaVersion = 7
 type Store struct{ DB *sql.DB }
 
 func Open(path string) (*Store, error) {
+	if path != "" && path != ":memory:" && !strings.HasPrefix(path, "file:") && !strings.Contains(path, "?") {
+		if f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE, 0600); err == nil {
+			_ = f.Chmod(0600)
+			_ = f.Close()
+		}
+	}
 	d, e := sql.Open("sqlite", path)
 	if e != nil {
 		return nil, e
@@ -146,10 +154,10 @@ func scanAdmin(r *sql.Row) (a model.Admin, e error) {
 	return
 }
 func (s *Store) AdminByUsername(u string) (model.Admin, error) {
-	return scanAdmin(s.DB.QueryRow(`SELECT * FROM admins WHERE username=?`, u))
+	return scanAdmin(s.DB.QueryRow(`SELECT id,username,password_hash,created_at FROM admins WHERE username=?`, u))
 }
 func (s *Store) AdminByID(id int64) (model.Admin, error) {
-	return scanAdmin(s.DB.QueryRow(`SELECT * FROM admins WHERE id=?`, id))
+	return scanAdmin(s.DB.QueryRow(`SELECT id,username,password_hash,created_at FROM admins WHERE id=?`, id))
 }
 func affected(r sql.Result, e error) error {
 	if e != nil {

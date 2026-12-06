@@ -6,6 +6,8 @@ services:
       dockerfile: deploy/Dockerfile.agent
     restart: unless-stopped
     network_mode: host
+    cap_add:
+      - NET_RAW
     environment:
       NODAHUB_HUB_URL: ${NODAHUB_HUB_URL:?set public Hub URL}
       NODAHUB_NODE_TOKEN: ${NODAHUB_NODE_TOKEN:?set node token}

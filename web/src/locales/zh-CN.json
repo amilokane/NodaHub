@@ -252,11 +252,19 @@
     "tagHint": "多个标签用逗号分隔",
     "changeError": "中转链路更新失败。{{reason}}"
   },
+  "errorBoundary": {
+    "title": "页面渲染出现异常",
+    "desc": "请重新加载页面以恢复控制台。",
+    "chunkTitle": "控制台已更新",
+    "chunkDesc": "检测到服务端已升级到新版本，请重新加载页面以获取最新资源。",
+    "reload": "重新加载页面"
+  },
   "telegramSettings": {
     "bot": "Telegram Bot 配置",
     "botHint": "填写机器人凭据与接收会话，可在保存前发送测试消息。",
     "enable": "启用 Telegram 告警",
     "token": "Bot Token",
+    "tokenConfiguredPlaceholder": "已配置，留空保持不变",
     "show": "显示 Bot Token",
     "hide": "隐藏 Bot Token",
     "chat": "Chat ID",

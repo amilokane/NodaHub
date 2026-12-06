@@ -13,8 +13,9 @@ import {
   useParams,
 } from "react-router-dom";
 import { Toaster } from "sonner";
-import { client } from "./api";
-import { appBase } from "./appPath";
+import { client, logout } from "./api";
+import { appBase, appPath } from "./appPath";
+import { ErrorBoundary } from "./components/ErrorBoundary";
 import { Skeleton } from "./components/ui";
 const Login = lazy(() => import("./pages/LoginPage"));
 const Shell = lazy(() => import("./AppShell"));
@@ -37,29 +38,42 @@ const Certificates = lazy(() => import("./pages/CertificatesPage"));
 const Users = lazy(() => import("./pages/UsersPage"));
 const Templates = lazy(() => import("./pages/TemplatesPage"));
 const Portal = lazy(() => import("./pages/SubPortalPage"));
+
+window.addEventListener("storage", (event) => {
+  if (
+    event.key === "token" &&
+    event.newValue === null &&
+    location.pathname !== appPath("/login")
+  ) {
+    logout();
+  }
+});
+
 const root = document.getElementById("root");
 if (root)
   createRoot(root).render(
     <QueryClientProvider client={client}>
       <BrowserRouter basename={appBase || "/"}>
-        <Suspense fallback={<Skeleton />}>
-          <Routes>
-            <Route path="/login" element={<Login />} />
-            <Route element={<Shell />}>
-              <Route index element={<Dashboard />} />
-              <Route path="nodes" element={<LegacyHost />} />
-              <Route path="nodes/:id" element={<LegacyHost />} />
-              <Route path="inbounds" element={<Inbounds />} />
-              <Route path="hosts" element={<Nodes />} />
-              <Route path="hosts/:id" element={<NodeDetail />} />
-              <Route path="settings" element={<Settings />} />
-              <Route path="certificates" element={<Certificates />} />
-              <Route path="users" element={<Users />} />
-              <Route path="templates" element={<Templates />} />
-            </Route>
-            <Route path="*" element={<Portal />} />
-          </Routes>
-        </Suspense>
+        <ErrorBoundary>
+          <Suspense fallback={<Skeleton />}>
+            <Routes>
+              <Route path="/login" element={<Login />} />
+              <Route element={<Shell />}>
+                <Route index element={<Dashboard />} />
+                <Route path="nodes" element={<LegacyHost />} />
+                <Route path="nodes/:id" element={<LegacyHost />} />
+                <Route path="inbounds" element={<Inbounds />} />
+                <Route path="hosts" element={<Nodes />} />
+                <Route path="hosts/:id" element={<NodeDetail />} />
+                <Route path="settings" element={<Settings />} />
+                <Route path="certificates" element={<Certificates />} />
+                <Route path="users" element={<Users />} />
+                <Route path="templates" element={<Templates />} />
+              </Route>
+              <Route path="*" element={<Portal />} />
+            </Routes>
+          </Suspense>
+        </ErrorBoundary>
       </BrowserRouter>
       <Toaster />
     </QueryClientProvider>,

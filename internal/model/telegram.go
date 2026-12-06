@@ -17,6 +17,7 @@ type TelegramEvents struct {
 type TelegramConfig struct {
 	Enabled            bool           `json:"enabled"`
 	BotToken           string         `json:"bot_token"`
+	BotTokenConfigured bool           `json:"bot_token_configured,omitempty"`
 	ChatID             string         `json:"chat_id"`
 	APIBase            string         `json:"api_base"`
 	CooldownMinutes    int            `json:"cooldown_minutes"`
@@ -34,7 +35,7 @@ func DefaultTelegramConfig() TelegramConfig {
 func (c TelegramConfig) Validate() error {
 	if c.APIBase != "" {
 		u, err := url.Parse(c.APIBase)
-		if err != nil || u.Hostname() == "" || (u.Scheme != "http" && u.Scheme != "https") || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" ||
+		if err != nil || u.Hostname() == "" || u.User != nil || (u.Scheme != "http" && u.Scheme != "https") || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" ||
 			strings.IndexFunc(c.APIBase, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) >= 0 {
 			return errors.New("invalid Telegram API base URL")
 		}
