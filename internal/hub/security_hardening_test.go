@@ -73,3 +73,15 @@ func TestDashboardStripsSecrets(t *testing.T) {
 		t.Fatalf("dashboard leaked user sub_token: %s", raw)
 	}
 }
+
+func TestEmbeddedInstallScriptsServed(t *testing.T) {
+	f := setup(t)
+	agentSh := f.request("GET", "/install/agent.sh", "", 200, nil)
+	if !strings.Contains(agentSh, "CAP_NET_BIND_SERVICE") || !strings.Contains(agentSh, "nodahub-agent.service") {
+		t.Fatalf("unexpected /install/agent.sh response: %q", agentSh[:min(len(agentSh), 120)])
+	}
+	tuningSh := f.request("GET", "/install/tuning.sh", "", 200, nil)
+	if !strings.Contains(tuningSh, "nodahub-tuning.service") {
+		t.Fatalf("unexpected /install/tuning.sh response")
+	}
+}

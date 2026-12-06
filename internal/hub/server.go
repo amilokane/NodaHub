@@ -7,6 +7,7 @@ import (
 	"errors"
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
+	"github.com/nodahub/nodahub/deploy"
 	"github.com/nodahub/nodahub/internal/acme"
 	"github.com/nodahub/nodahub/internal/config"
 	"github.com/nodahub/nodahub/internal/crypto"
@@ -276,6 +277,15 @@ func NewServer(cfg config.HubConfig, store *db.Store, webFS fs.FS) *Server {
 	r.Get("/healthz", func(w http.ResponseWriter, r *http.Request) {
 		reply(w, 200, map[string]string{"status": "ok", "version": version.Version})
 	})
+	serveScript := func(script string) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "text/x-shellscript; charset=utf-8")
+			w.Header().Set("Cache-Control", "no-cache")
+			_, _ = io.WriteString(w, script)
+		}
+	}
+	r.Get("/install/agent.sh", serveScript(deploy.AgentInstallScript))
+	r.Get("/install/tuning.sh", serveScript(deploy.TuningInstallScript))
 	issuer := acme.NewLegoIssuer(cfg.DataDir)
 	s.issuer = issuer
 	r.Get("/.well-known/acme-challenge/{token}", issuer.ServeHTTP)

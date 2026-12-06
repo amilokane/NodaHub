@@ -39,7 +39,7 @@ jobs:
           CGO_ENABLED: "0"
           GOTOOLCHAIN: local
         run: |
-          test -z "$(gofmt -l cmd internal)"
+          test -z "$(gofmt -l cmd internal deploy)"
           go vet ./...
           go test -v ./...
 
@@ -49,6 +49,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      packages: write
     steps:
       - uses: actions/checkout@v4
 
@@ -77,6 +78,8 @@ jobs:
           VERSION="${GITHUB_REF_NAME#v}"
           COMMIT="${GITHUB_SHA}"
           BUILD_TIME="$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
+          echo "VERSION=${VERSION}" >> "$GITHUB_ENV"
+          echo "BUILD_TIME=${BUILD_TIME}" >> "$GITHUB_ENV"
           PKG="github.com/nodahub/nodahub/internal/version"
           LDFLAGS="-s -w -X ${PKG}.Version=${VERSION} -X ${PKG}.Commit=${COMMIT} -X ${PKG}.BuildTime=${BUILD_TIME}"
           for ARCH in amd64 arm64; do
@@ -91,3 +94,56 @@ jobs:
             dist/nodahub-linux-*
             dist/SHA256SUMS.txt
           generate_release_notes: true
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@v3
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push Hub image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: deploy/Dockerfile.hub
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: |
+            ghcr.io/amilokane/nodahub:latest
+            ghcr.io/amilokane/nodahub:${{ github.ref_name }}
+          build-args: |
+            VERSION=${{ env.VERSION }}
+            VCS_REF=${{ github.sha }}
+            BUILD_TIME=${{ env.BUILD_TIME }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/amilokane/NodaHub
+            org.opencontainers.image.version=${{ env.VERSION }}
+          cache-from: type=gha,scope=hub
+          cache-to: type=gha,mode=max,scope=hub
+
+      - name: Build and push Agent image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: deploy/Dockerfile.agent
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: |
+            ghcr.io/amilokane/nodahub-agent:latest
+            ghcr.io/amilokane/nodahub-agent:${{ github.ref_name }}
+          build-args: |
+            VERSION=${{ env.VERSION }}
+            VCS_REF=${{ github.sha }}
+            BUILD_TIME=${{ env.BUILD_TIME }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/amilokane/NodaHub
+            org.opencontainers.image.version=${{ env.VERSION }}
+          cache-from: type=gha,scope=agent
+          cache-to: type=gha,mode=max,scope=agent

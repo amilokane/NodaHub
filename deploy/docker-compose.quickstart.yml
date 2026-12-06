@@ -2,10 +2,7 @@ name: nodahub-${NODAHUB_INSTALL_ID:?Set NODAHUB_INSTALL_ID in .env}
 
 services:
   hub:
-    image: nodahub-hub:${NODAHUB_INSTALL_ID:?Set NODAHUB_INSTALL_ID in .env}
-    build:
-      context: ..
-      dockerfile: deploy/Dockerfile.hub
+    image: ${NODAHUB_IMAGE:-ghcr.io/amilokane/nodahub:latest}
     restart: unless-stopped
     ports:
       - "127.0.0.1:8080:8080"
@@ -29,10 +26,11 @@ services:
         condition: service_healthy
     environment:
       NODAHUB_DOMAIN: ${NODAHUB_DOMAIN:?Set NODAHUB_DOMAIN in .env}
+      NODAHUB_HTTPS_PORT: ${NODAHUB_HTTPS_PORT:-443}
     ports:
       - "80:80"
-      - "443:443"
-      - "443:443/udp"
+      - "${NODAHUB_HTTPS_PORT:-443}:${NODAHUB_HTTPS_PORT:-443}"
+      - "${NODAHUB_HTTPS_PORT:-443}:${NODAHUB_HTTPS_PORT:-443}/udp"
     volumes:
       - ${NODAHUB_INSTALL_DIR:?Set NODAHUB_INSTALL_DIR in .env}/deploy/Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy-data:/data

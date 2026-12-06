@@ -18,6 +18,7 @@ import {
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { type Node, api, bytes, client } from "../../api";
+import { appPath } from "../../appPath";
 import { CopyButton } from "../../components/common";
 import { Badge, Button, Card, Dialog, Skeleton } from "../../components/ui";
 import type { Key } from "../../i18n";
@@ -76,8 +77,7 @@ export function hostTuningStatusOptions(node: Node) {
   });
 }
 
-const installCommand =
-  "curl -fsSL https://raw.githubusercontent.com/amilokane/NodaHub/main/deploy/install-tuning.sh | sudo bash";
+const installCommand = `curl -fsSL ${location.origin}${appPath("/install/tuning.sh")} | sudo bash`;
 
 const stateTone: Record<JobState, string> = {
   queued: "info",

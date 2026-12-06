@@ -286,14 +286,12 @@ func (s *Server) install(w http.ResponseWriter, r *http.Request) {
 	args := "agent --hub-url " + url + " --node-token " + n.Token
 	compose := fmt.Sprintf(`services:
   agent:
-    build:
-      context: .
-      dockerfile: deploy/Dockerfile.agent
-    command: ["agent"]
+    image: ghcr.io/amilokane/nodahub-agent:latest
     restart: unless-stopped
     network_mode: host
     cap_add:
       - NET_RAW
+      - NET_BIND_SERVICE
     environment:
       NODAHUB_HUB_URL: %q
       NODAHUB_NODE_TOKEN: %q
@@ -303,8 +301,15 @@ func (s *Server) install(w http.ResponseWriter, r *http.Request) {
 volumes:
   agent-data:
 `, url, n.Token)
-	systemdCmd := "curl -fsSL https://raw.githubusercontent.com/amilokane/NodaHub/main/deploy/install-agent.sh | sudo bash -s -- --hub-url " + url + " --node-token " + n.Token
-	reply(w, 200, model.InstallInfo{HubURL: url, NodeToken: n.Token, BinaryCmd: "nodahub " + args, SystemdCmd: systemdCmd, DockerCompose: compose})
+	systemdCmd := "curl -fsSL " + url + "/install/agent.sh | sudo bash -s -- --hub-url " + url + " --node-token " + n.Token
+	if settings.GitHubProxy != "" {
+		systemdCmd += " --github-proxy " + settings.GitHubProxy
+	}
+	dockerRunCmd := fmt.Sprintf(
+		"docker run -d --name nodahub-agent --restart unless-stopped --network host --cap-add NET_RAW --cap-add NET_BIND_SERVICE -e NODAHUB_HUB_URL=%s -e NODAHUB_NODE_TOKEN=%s -v nodahub-agent-data:/agent-data ghcr.io/amilokane/nodahub-agent:latest",
+		url, n.Token,
+	)
+	reply(w, 200, model.InstallInfo{HubURL: url, NodeToken: n.Token, BinaryCmd: "nodahub " + args, SystemdCmd: systemdCmd, DockerRunCmd: dockerRunCmd, DockerCompose: compose})
 }
 
 var publicURLPattern = regexp.MustCompile(`^https?://[a-zA-Z0-9.\[\]:-]+(/[a-zA-Z0-9._~%/-]*)?$`)

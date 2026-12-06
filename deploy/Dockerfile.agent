@@ -11,16 +11,17 @@ RUN mkdir -p web/dist && touch web/dist/agent-only
 ARG VERSION
 ARG VCS_REF
 ARG BUILD_TIME
-COPY deploy/build-binary.sh ./deploy/
+COPY deploy ./deploy
 RUN sh deploy/build-binary.sh
 
 FROM alpine:3.21
-RUN apk add --no-cache ca-certificates tzdata iproute2 \
+RUN apk add --no-cache ca-certificates tzdata iproute2 setpriv \
     && addgroup -S nodahub && adduser -S -G nodahub nodahub \
     && mkdir -m 0700 /agent-data && chown nodahub:nodahub /agent-data
 COPY --from=build /out/nodahub /usr/local/bin/nodahub
+COPY deploy/agent-entrypoint.sh /usr/local/bin/agent-entrypoint.sh
+RUN chmod 0755 /usr/local/bin/agent-entrypoint.sh
 ENV NODAHUB_DATA_DIR=/agent-data
-USER nodahub
 VOLUME ["/agent-data"]
-ENTRYPOINT ["/usr/local/bin/nodahub"]
+ENTRYPOINT ["/usr/local/bin/agent-entrypoint.sh"]
 CMD ["agent"]

@@ -374,6 +374,7 @@ type InstallInfo struct {
 	NodeToken     string `json:"node_token"`
 	BinaryCmd     string `json:"binary_cmd"`
 	SystemdCmd    string `json:"systemd_cmd"`
+	DockerRunCmd  string `json:"docker_run_cmd"`
 	DockerCompose string `json:"docker_compose"`
 }
 type SystemSettings struct {

@@ -4,7 +4,7 @@
 
 **轻量、单二进制、控制面与数据面分离的自托管代理节点与订阅管理平台**
 
-[![Version](https://img.shields.io/badge/version-1.0.7-2563eb?style=flat-square)](internal/version/version.go)
+[![Version](https://img.shields.io/badge/version-1.0.8-2563eb?style=flat-square)](internal/version/version.go)
 [![Go](https://img.shields.io/badge/Go-1.27+-00ADD8?style=flat-square&logo=go&logoColor=white)](go.mod)
 [![Frontend](https://img.shields.io/badge/React_19-TypeScript-3178C6?style=flat-square&logo=react&logoColor=white)](web/package.json)
 [![Database](https://img.shields.io/badge/SQLite-WAL-003B57?style=flat-square&logo=sqlite&logoColor=white)](internal/db)
@@ -80,73 +80,74 @@ flowchart LR
 
 ## 快速部署
 
-### 1. Linux 一键安装 Hub（推荐）
+### 1. Linux 一键安装 Hub（免编译，5 秒装完）
 
-适用于准备作为公网入口的 Linux 服务器。开始前请准备一个已解析到本机公网 IP 的域名，并确保防火墙已放行 **TCP 80、443**（以及 **UDP 443** 用于 HTTP/3）。
+支持 **零 Docker 裸机（systemd + Caddy）** 与 **Docker 预构建镜像（GHCR）** 双模式，**无需在服务器上编译源码**，512 MB 小内存 VPS 也可秒装。
 
-**前置依赖**：`Docker`、`Docker Compose v2`、`curl`、`tar`、`openssl`、`sha256sum`
-
-将下方 `hub.example.com` 替换为你的域名后运行：
+将 `hub.example.com` 替换为已解析到本机的域名后运行：
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/amilokane/NodaHub/main/deploy/install.sh \
   | sudo bash -s -- hub.example.com
 ```
 
-安装完成后：
-- 脚本会自动创建 Hub 与 Caddy 容器、持久化数据卷，并由 Caddy 自动申请 HTTPS 证书；
-- Hub 仅监听本机 `127.0.0.1:8080`，外部流量全部经由 Caddy HTTPS 反代进入；
-- 保存终端输出的初始管理员密码，访问 `https://hub.example.com` 以 `admin` 登录并尽快修改密码。
+- 服务器未装 Docker 时自动使用 **零 Docker 裸机模式**（直接下载官方 Release 二进制并校验 SHA-256）；已装 Docker 时默认拉取预构建镜像 `ghcr.io/amilokane/nodahub:latest`；
+- 如需单机既跑 Hub 又把 **443 端口留给本机代理节点**，只需指定自定义 HTTPS 端口（例如 `8443`）：
+  ```bash
+  curl -fsSL https://raw.githubusercontent.com/amilokane/NodaHub/main/deploy/install.sh \
+    | sudo bash -s -- --mode systemd --https-port 8443 hub.example.com
+  ```
+- 完成后保存终端打印的初始管理员密码，登录控制台并在「设置 → 通用」填写 `hub_public_url`。
 
 <details>
-<summary>自定义安装目录或指定版本分支 / Tag</summary>
-
-安装器默认部署在 `/opt/nodahub` 且仅在全新目录执行；如需指定目录或固定版本：
+<summary>一键升级、卸载或使用 GitHub 加速代理</summary>
 
 ```bash
+# 5 秒原地升级（自动保留数据库、证书与配置）
 curl -fsSL https://raw.githubusercontent.com/amilokane/NodaHub/main/deploy/install.sh \
-  | sudo env NODAHUB_INSTALL_DIR=/srv/nodahub NODAHUB_REF=v1.0.7 bash -s -- hub.example.com
+  | sudo bash -s -- --upgrade
+
+# 卸载服务（保留数据目录/数据卷）
+curl -fsSL https://raw.githubusercontent.com/amilokane/NodaHub/main/deploy/install.sh \
+  | sudo bash -s -- --uninstall
+
+# 指定版本或使用国内镜像加速
+curl -fsSL https://raw.githubusercontent.com/amilokane/NodaHub/main/deploy/install.sh \
+  | sudo bash -s -- --mode systemd --version v1.0.8 --github-proxy https://ghproxy.example hub.example.com
 ```
 
 </details>
 
 ---
 
-### 2. 安装节点 Agent
+### 2. 安装节点 Agent（控制台一键复制，3 秒上线）
 
-登录 Hub 控制台 → **主机** → 新建节点并复制完整节点令牌。
+登录 Hub 控制台 → **主机** → 新建节点 → 点开「部署命令」，直接复制任一模式到目标 Linux 节点执行即可（两种模式均已授予 `CAP_NET_RAW` 与 `CAP_NET_BIND_SERVICE`，支持回程探测与监听 `443` 端口）：
 
-#### 方式 A：Docker 一键安装（推荐）
+#### 方式 A：Linux systemd 一键安装（零 Docker，最省内存，推荐）
 
-在已安装 Docker 与 Compose v2 的 Linux 节点上运行：
-
-```bash
-curl -fsSL https://raw.githubusercontent.com/amilokane/NodaHub/main/deploy/install-agent-docker.sh \
-  | sudo bash -s -- https://hub.example.com
-```
-
-脚本会通过终端隐藏输入提示读取节点令牌（不留命令历史），使用 `network_mode: host` 并授予回程探测所需的 `NET_RAW` 能力。在控制台创建并启动入站后，按所选协议放行对应 TCP/UDP 端口即可。
-
-#### 方式 B：Linux systemd 一键安装（零 Docker，最省内存）
-
-<details>
-<summary>展开查看 systemd 一键安装、离线安装、升级与卸载步骤</summary>
-
-在任意 Linux `amd64` / `arm64` 节点上直接运行，脚本会自动从 GitHub Releases 下载对应架构二进制并校验 `SHA256SUMS.txt`：
+直接从你的 Hub 拉取脚本（若控制台配置了 `github_proxy` 会自动附加）：
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/amilokane/NodaHub/main/deploy/install-agent.sh \
+curl -fsSL https://hub.example.com/install/agent.sh \
   | sudo bash -s -- \
     --hub-url https://hub.example.com \
     --node-token '粘贴完整节点令牌'
 ```
 
-- 离线安装或指定本地二进制可附加 `--bin ./nodahub`，指定版本可附加 `--version v1.0.7`；
-- Agent 以专用非 root 系统用户 `nodahub-agent` 运行，仅授予回程探测所需的 `CAP_NET_RAW` 能力；
-- 配置文件位于 `/etc/nodahub-agent.env`（权限 `0600`），数据目录默认位于 `/var/lib/nodahub-agent`；
-- 升级时重新运行脚本即可保留原配置和数据；卸载运行 `curl -fsSL https://raw.githubusercontent.com/amilokane/NodaHub/main/deploy/install-agent.sh | sudo bash -s -- --uninstall`。
+- 升级只需重新执行 `curl -fsSL https://hub.example.com/install/agent.sh | sudo bash`（自动保留原令牌与数据）；
+- 卸载：`curl -fsSL https://hub.example.com/install/agent.sh | sudo bash -s -- --uninstall`。
 
-</details>
+#### 方式 B：Docker 一行命令（拉取预构建镜像，免编译）
+
+```bash
+docker run -d --name nodahub-agent --restart unless-stopped \
+  --network host --cap-add NET_RAW --cap-add NET_BIND_SERVICE \
+  -e NODAHUB_HUB_URL=https://hub.example.com \
+  -e NODAHUB_NODE_TOKEN='粘贴完整节点令牌' \
+  -v nodahub-agent-data:/agent-data \
+  ghcr.io/amilokane/nodahub-agent:latest
+```
 
 ---
 
@@ -209,16 +210,15 @@ sudo bash deploy/install-tuning.sh
 > 升级顺序建议：**先备份 Hub 数据 → 更新 Hub → 最后更新 Agent**。
 > **切勿运行 `docker compose down -v`**，该命令会删除 `hub-data`、`caddy-data` 等命名卷中的数据库与证书！
 
+- **一键安装器升级（裸机 systemd / Docker 预构建镜像通用）**：
+  ```bash
+  curl -fsSL https://raw.githubusercontent.com/amilokane/NodaHub/main/deploy/install.sh \
+    | sudo bash -s -- --upgrade
+  ```
 - **通过 Git 源码 Compose 部署升级**：
   ```bash
   git pull
   docker compose -f deploy/docker-compose.hub.yml up -d --build
-  ```
-- **通过一键安装脚本部署升级**：
-  快速安装目录保存的是源码快照（无 `.git`）。升级时先备份 `/opt/nodahub/.env` 与 `hub-data` 数据卷，再下载新版本源码包替换源码文件后重建：
-  ```bash
-  cd /opt/nodahub
-  docker compose --env-file .env -f deploy/docker-compose.quickstart.yml up -d --build
   ```
 - **升级兼容性提示**：旧的共享密码 Shadowsocks 入站升级时会自动转为 SS2022 并轮换服务器密钥，升级后请提醒用户刷新订阅。
 

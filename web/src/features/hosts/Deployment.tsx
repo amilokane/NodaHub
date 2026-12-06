@@ -6,7 +6,12 @@ import { Skeleton, Tabs } from "../../components/ui";
 export function Deployment({ id }: { id: number }) {
   const { t } = useTranslation();
   const q = useResource<Install>(`nodes/${id}/install`);
-  const tabs = ["systemd_cmd", "binary_cmd", "docker_compose"] as const;
+  const tabs = [
+    "systemd_cmd",
+    "docker_run_cmd",
+    "docker_compose",
+    "binary_cmd",
+  ] as const;
   const [tab, set] = useState<(typeof tabs)[number]>("systemd_cmd");
   return q.error ? (
     <ErrorState error={q.error} retry={q.refetch} />
@@ -19,6 +24,7 @@ export function Deployment({ id }: { id: number }) {
       <CopyButton value={q.data.node_token} />
       <Tabs items={tabs} value={tab} set={set} label={(k) => t(k)} />
       {tab === "systemd_cmd" && <small>{t("systemdLocation")}</small>}
+      {tab === "docker_run_cmd" && <small>{t("dockerRunLocation")}</small>}
       {tab === "docker_compose" && <small>{t("composeLocation")}</small>}
       <pre>{q.data[tab]}</pre>
       <CopyButton value={q.data[tab]} />

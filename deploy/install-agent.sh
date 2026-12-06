@@ -3,20 +3,21 @@ set -euo pipefail
 umask 077
 
 die() { echo "$*" >&2; exit 1; }
-usage() { echo 'install-agent.sh [--bin FILE | --version VER] [--hub-url URL --node-token TOKEN [--data-dir DIR]] | --uninstall'; }
+usage() { echo 'install-agent.sh [--bin FILE | --version VER] [--github-proxy URL] [--hub-url URL --node-token TOKEN [--data-dir DIR]] | --uninstall'; }
 repo="amilokane/NodaHub"
 unit=/etc/systemd/system/nodahub-agent.service
 conf=/etc/nodahub-agent.env
 target=/usr/local/bin/nodahub-agent
-bin= version=latest url= token= data= uninstall=false
+bin= version=latest gh_proxy= url= token= data= uninstall=false
 while (($#)); do
   case "$1" in
     --help|-h) usage; exit 0 ;;
     --uninstall) uninstall=true; shift ;;
-    --bin|--version|--hub-url|--node-token|--data-dir)
+    --bin|--version|--github-proxy|--hub-url|--node-token|--data-dir)
       [[ $# -ge 2 && -n $2 && $2 != --* ]] || die "Missing value for $1"
       case "$1" in
-        --bin) bin=$2 ;; --version) version=$2 ;; --hub-url) url=$2 ;; --node-token) token=$2 ;; --data-dir) data=$2 ;;
+        --bin) bin=$2 ;; --version) version=$2 ;; --github-proxy) gh_proxy=$2 ;;
+        --hub-url) url=$2 ;; --node-token) token=$2 ;; --data-dir) data=$2 ;;
       esac
       shift 2 ;;
     *) usage >&2; exit 2 ;;
@@ -37,6 +38,10 @@ if [[ -n $url || -n $token || -n $data || ! -f $conf ]]; then
   [[ $token =~ ^[a-zA-Z0-9_.-]+$ ]] || die 'Invalid or missing node token'
   [[ $data =~ ^/[a-zA-Z0-9_./-]+$ && $(realpath -m -- "$data") == "$data" ]] || die 'Expected canonical absolute data directory'
 fi
+if [[ -n $gh_proxy ]]; then
+  [[ $gh_proxy =~ ^https://[a-zA-Z0-9.:-]+(/[a-zA-Z0-9._~%/-]*)?$ ]] || die 'Invalid --github-proxy URL (must be https:// without credentials or query)'
+  gh_proxy="${gh_proxy%/}/"
+fi
 dl_dir=
 stage=
 envtmp=
@@ -54,7 +59,7 @@ if [[ -z $bin ]]; then
       command -v "$tool" >/dev/null || die "Install $tool or supply a local Linux $arch binary via --bin"
     done
     if [[ $version != latest && ! $version =~ ^v[0-9A-Za-z._-]+$ ]]; then
-      die 'Version must be "latest" or a release tag like v1.0.7'
+      die 'Version must be "latest" or a release tag like v1.0.8'
     fi
     asset="nodahub-linux-$arch"
     if [[ $version == latest ]]; then
@@ -63,11 +68,11 @@ if [[ -z $bin ]]; then
       base="https://github.com/$repo/releases/download/$version"
     fi
     dl_dir=$(mktemp -d /tmp/nodahub-agent-dl.XXXXXX)
-    echo "Downloading $asset ($version) from GitHub Releases..."
-    curl -fsSL --retry 3 "$base/$asset" -o "$dl_dir/$asset" ||
-      die "Failed to download $asset from $base. Publish a GitHub Release or pass a local binary via --bin."
-    curl -fsSL --retry 3 "$base/SHA256SUMS.txt" -o "$dl_dir/SHA256SUMS.txt" ||
-      die "Failed to download SHA256SUMS.txt from $base."
+    echo "Downloading $asset ($version)..."
+    curl -fsSL --retry 3 "${gh_proxy}${base}/${asset}" -o "$dl_dir/$asset" ||
+      die "Failed to download $asset from ${gh_proxy}${base}. Publish a GitHub Release or pass --bin."
+    curl -fsSL --retry 3 "${gh_proxy}${base}/SHA256SUMS.txt" -o "$dl_dir/SHA256SUMS.txt" ||
+      die "Failed to download SHA256SUMS.txt."
     expected=$(awk -v f="$asset" '$2 == f || $2 == ("*" f) { print $1; exit }' "$dl_dir/SHA256SUMS.txt")
     [[ $expected =~ ^[0-9a-fA-F]{64}$ ]] || die "No valid SHA256 entry found for $asset in SHA256SUMS.txt"
     actual=$(sha256sum "$dl_dir/$asset" | awk '{print $1}')
@@ -104,8 +109,8 @@ Wants=network-online.target
 [Service]
 User=nodahub-agent
 Group=nodahub-agent
-AmbientCapabilities=CAP_NET_RAW
-CapabilityBoundingSet=CAP_NET_RAW
+AmbientCapabilities=CAP_NET_RAW CAP_NET_BIND_SERVICE
+CapabilityBoundingSet=CAP_NET_RAW CAP_NET_BIND_SERVICE
 EnvironmentFile=/etc/nodahub-agent.env
 ExecStart=/usr/local/bin/nodahub-agent agent
 Restart=on-failure

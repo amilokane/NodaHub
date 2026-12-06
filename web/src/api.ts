@@ -329,6 +329,7 @@ export interface Install {
   hub_url: string;
   node_token: string;
   systemd_cmd: string;
+  docker_run_cmd: string;
   binary_cmd: string;
   docker_compose: string;
 }

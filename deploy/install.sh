@@ -3,91 +3,336 @@ set -euo pipefail
 umask 077
 
 repo="amilokane/NodaHub"
-ref="${NODAHUB_REF:-main}"
-domain="${1:-}"
+image="${NODAHUB_IMAGE:-ghcr.io/amilokane/nodahub:latest}"
 install_dir="${NODAHUB_INSTALL_DIR:-/opt/nodahub}"
+mode="${NODAHUB_MODE:-auto}"
+https_port="${NODAHUB_HTTPS_PORT:-443}"
+version="${NODAHUB_VERSION:-latest}"
+gh_proxy="${NODAHUB_GITHUB_PROXY:-}"
+action="install"
+domain=""
 
 die() {
   printf 'Error: %s\n' "$*" >&2
   exit 1
 }
 
-if [[ $EUID -ne 0 ]]; then
-  die 'Run with sudo, for example: curl -fsSL https://raw.githubusercontent.com/amilokane/NodaHub/main/deploy/install.sh | sudo bash -s -- hub.example.com'
-fi
-if [[ ! $domain =~ ^([A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z]{2,63}$ ]]; then
-  die 'Pass a public domain name pointing to this server, for example hub.example.com'
-fi
-if [[ ! $ref =~ ^[A-Za-z0-9._/-]+$ || $ref == *..* ]]; then
-  die 'NODAHUB_REF must name a branch, tag, or commit'
-fi
-case "$ref" in
-  refs/heads/*) archive_url="https://codeload.github.com/$repo/tar.gz/refs/heads/${ref#refs/heads/}" ;;
-  refs/tags/*) archive_url="https://codeload.github.com/$repo/tar.gz/refs/tags/${ref#refs/tags/}" ;;
-  v*) archive_url="https://codeload.github.com/$repo/tar.gz/refs/tags/$ref" ;;
-  [0-9a-fA-F][0-9a-fA-F][0-9a-fA-F]*) archive_url="https://codeload.github.com/$repo/tar.gz/$ref" ;;
-  *) archive_url="https://codeload.github.com/$repo/tar.gz/refs/heads/$ref" ;;
-esac
-if [[ ! $install_dir =~ ^/[A-Za-z0-9_./-]+$ || $(realpath -m -- "$install_dir") != "$install_dir" ]]; then
-  die 'NODAHUB_INSTALL_DIR must be a canonical absolute path'
-fi
-for tool in curl tar openssl docker realpath sha256sum; do
-  command -v "$tool" >/dev/null || die "Install $tool before running this installer"
-done
-docker compose version >/dev/null 2>&1 || die 'Install Docker Compose v2 before running this installer'
-docker info >/dev/null 2>&1 || die 'Start the Docker daemon before running this installer'
-[[ ! -e $install_dir ]] || die "$install_dir already exists. Choose a new NODAHUB_INSTALL_DIR or update the existing installation manually."
+usage() {
+  cat <<'EOF'
+Usage:
+  install.sh [OPTIONS] <domain>
+  install.sh --upgrade [--mode systemd|docker] [--version VER] [--github-proxy URL]
+  install.sh --uninstall [--mode systemd|docker]
 
-parent=$(dirname "$install_dir")
-install -d -m 0755 "$parent"
-stage=$(mktemp -d "$parent/.nodahub-install.XXXXXX")
-archive=$(mktemp "$parent/.nodahub-source.XXXXXX.tar.gz")
-cleanup() {
-  rm -rf -- "$stage"
-  rm -f -- "$archive"
+Options:
+  --mode systemd|docker   Deployment mode (default: auto; uses docker if available, otherwise zero-Docker systemd)
+  --https-port PORT       Public HTTPS port for Caddy (default: 443; e.g. 8443 to leave 443 free for a local proxy node)
+  --version VER           Release tag like v1.0.8 or "latest" (default: latest)
+  --github-proxy URL      Optional HTTPS mirror prefix for GitHub Release downloads
+  --install-dir DIR       Docker install directory (default: /opt/nodahub)
+  --upgrade               Upgrade an existing installation in place (preserves data)
+  --uninstall             Stop and remove services (preserves data)
+  -h, --help              Show this help
+EOF
 }
-trap cleanup EXIT
 
-printf 'Downloading NodaHub (%s)...\n' "$ref"
-curl -fsSL --retry 3 \
-  "$archive_url" -o "$archive" ||
-  die 'Could not download the requested source. Set NODAHUB_REF to an existing branch, tag, or commit.'
-tar -xzf "$archive" --strip-components=1 -C "$stage"
+while (($#)); do
+  case "$1" in
+    -h|--help) usage; exit 0 ;;
+    --upgrade) action="upgrade"; shift ;;
+    --uninstall) action="uninstall"; shift ;;
+    --mode|--https-port|--version|--github-proxy|--install-dir)
+      [[ $# -ge 2 && -n $2 && $2 != --* ]] || die "Missing value for $1"
+      case "$1" in
+        --mode) mode=$2 ;;
+        --https-port) https_port=$2 ;;
+        --version) version=$2 ;;
+        --github-proxy) gh_proxy=$2 ;;
+        --install-dir) install_dir=$2 ;;
+      esac
+      shift 2 ;;
+    --*) die "Unknown option: $1" ;;
+    *)
+      [[ -z $domain ]] || die "Unexpected extra argument: $1"
+      domain=$1
+      shift ;;
+  esac
+done
+
+[[ $(uname -s) == Linux && $EUID -eq 0 ]] || die 'Run as root (with sudo) on Linux.'
+[[ $mode == auto || $mode == systemd || $mode == docker ]] || die 'Mode must be auto, systemd, or docker.'
+if [[ $https_port =~ ^[0-9]+$ ]] && (( https_port >= 1 && https_port <= 65535 )); then
+  :
+else
+  die 'HTTPS port must be between 1 and 65535.'
+fi
+if [[ $version != latest && ! $version =~ ^v[0-9A-Za-z._-]+$ ]]; then
+  die 'Version must be "latest" or a tag like v1.0.8.'
+fi
+if [[ -n $gh_proxy ]]; then
+  [[ $gh_proxy =~ ^https://[a-zA-Z0-9.:-]+(/[a-zA-Z0-9._~%/-]*)?$ ]] || die 'Invalid --github-proxy URL (must be https://).'
+  gh_proxy="${gh_proxy%/}/"
+fi
+if [[ ! $install_dir =~ ^/[A-Za-z0-9_./-]+$ || $(realpath -m -- "$install_dir") != "$install_dir" ]]; then
+  die 'NODAHUB_INSTALL_DIR must be a canonical absolute path.'
+fi
+
+# Resolve auto mode cleanly for upgrade/uninstall vs fresh install.
+if [[ $mode == auto ]]; then
+  if [[ $action != install ]]; then
+    if [[ -f /etc/systemd/system/nodahub-hub.service ]]; then
+      mode="systemd"
+    elif [[ -f $install_dir/.env ]]; then
+      mode="docker"
+    else
+      die 'No existing NodaHub installation detected. Pass --mode systemd or --mode docker.'
+    fi
+  elif command -v docker >/dev/null 2>&1 && docker compose version >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
+    mode="docker"
+  else
+    mode="systemd"
+  fi
+fi
+
+download_binary() {
+  local dest="$1"
+  local arch asset base dl_dir expected actual
+  case "$(uname -m)" in x86_64) arch=amd64 ;; aarch64|arm64) arch=arm64 ;; *) die 'Unsupported architecture' ;; esac
+  for tool in curl sha256sum; do
+    command -v "$tool" >/dev/null || die "Install $tool before running this installer."
+  done
+  asset="nodahub-linux-$arch"
+  if [[ $version == latest ]]; then
+    base="https://github.com/$repo/releases/latest/download"
+  else
+    base="https://github.com/$repo/releases/download/$version"
+  fi
+  dl_dir=$(mktemp -d /tmp/nodahub-hub-dl.XXXXXX)
+  trap 'rm -rf -- "'"$dl_dir"'"' RETURN
+  printf 'Downloading %s (%s)...\n' "$asset" "$version"
+  curl -fsSL --retry 3 "${gh_proxy}${base}/${asset}" -o "$dl_dir/$asset" ||
+    die "Failed to download $asset from ${gh_proxy}${base}."
+  curl -fsSL --retry 3 "${gh_proxy}${base}/SHA256SUMS.txt" -o "$dl_dir/SHA256SUMS.txt" ||
+    die 'Failed to download SHA256SUMS.txt.'
+  expected=$(awk -v f="$asset" '$2 == f || $2 == ("*" f) { print $1; exit }' "$dl_dir/SHA256SUMS.txt")
+  [[ $expected =~ ^[0-9a-fA-F]{64}$ ]] || die "No valid SHA256 entry for $asset in SHA256SUMS.txt."
+  actual=$(sha256sum "$dl_dir/$asset" | awk '{print $1}')
+  [[ ${actual,,} == "${expected,,}" ]] || die "SHA256 mismatch for $asset."
+  local stage
+  stage=$(mktemp "${dest}.XXXXXX")
+  install -m 0755 "$dl_dir/$asset" "$stage"
+  mv -f -- "$stage" "$dest"
+}
+
+if [[ $action == upgrade ]]; then
+  if [[ $mode == systemd ]]; then
+    download_binary /usr/local/bin/nodahub
+    systemctl restart nodahub-hub.service
+    sleep 1
+    curl -fsS http://127.0.0.1:8080/healthz && echo
+    printf 'NodaHub (systemd) upgraded successfully.\n'
+  else
+    [[ -f $install_dir/.env && -f $install_dir/deploy/docker-compose.quickstart.yml ]] ||
+      die "No Docker quickstart installation found in $install_dir."
+    if [[ $version != latest ]]; then
+      export NODAHUB_IMAGE="ghcr.io/amilokane/nodahub:${version}"
+    fi
+    docker compose --env-file "$install_dir/.env" \
+      -f "$install_dir/deploy/docker-compose.quickstart.yml" pull
+    docker compose --env-file "$install_dir/.env" \
+      -f "$install_dir/deploy/docker-compose.quickstart.yml" up -d
+    printf 'NodaHub (Docker) upgraded successfully.\n'
+  fi
+  exit 0
+fi
+
+if [[ $action == uninstall ]]; then
+  if [[ $mode == systemd ]]; then
+    if [[ -f /etc/systemd/system/nodahub-hub.service ]]; then
+      systemctl disable --now nodahub-hub.service || true
+    fi
+    rm -f /etc/systemd/system/nodahub-hub.service /usr/local/bin/nodahub
+    systemctl daemon-reload
+    printf 'NodaHub (systemd) removed. Data (/var/lib/nodahub) and /etc/nodahub-hub.env were retained.\n'
+  else
+    if [[ -f $install_dir/.env && -f $install_dir/deploy/docker-compose.quickstart.yml ]]; then
+      docker compose --env-file "$install_dir/.env" \
+        -f "$install_dir/deploy/docker-compose.quickstart.yml" down
+    fi
+    printf 'NodaHub (Docker) containers stopped. Named data volumes and %s were retained.\n' "$install_dir"
+  fi
+  exit 0
+fi
+
+# Fresh install
+if [[ ! $domain =~ ^([A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z]{2,63}$ ]]; then
+  die 'Pass a public domain name pointing to this server, for example: hub.example.com'
+fi
+for tool in curl openssl sha256sum realpath; do
+  command -v "$tool" >/dev/null || die "Install $tool before running this installer."
+done
 
 admin_password=$(openssl rand -hex 24)
-install_id=$(printf '%s' "$install_dir" | sha256sum | cut -c1-12)
-printf 'NODAHUB_DOMAIN=%s\nNODAHUB_ADMIN_PASS=%s\nNODAHUB_INSTALL_DIR=%s\nNODAHUB_INSTALL_ID=%s\n' \
-  "$domain" "$admin_password" "$install_dir" "$install_id" > "$stage/.env"
-chmod 0600 "$stage/.env"
-touch "$stage/.nodahub-managed"
+public_url="https://${domain}"
+if [[ $https_port != 443 ]]; then
+  public_url="https://${domain}:${https_port}"
+fi
 
-printf 'Building NodaHub and starting the HTTPS reverse proxy...\n'
-docker compose --env-file "$stage/.env" \
-  -f "$stage/deploy/docker-compose.quickstart.yml" config -q
-docker compose --env-file "$stage/.env" \
-  -f "$stage/deploy/docker-compose.quickstart.yml" build
-install -d -m 0750 "$install_dir"
-cp -a "$stage/." "$install_dir/"
+if [[ $mode == systemd ]]; then
+  [[ ! -f /etc/systemd/system/nodahub-hub.service ]] ||
+    die 'nodahub-hub.service already exists. Use --upgrade to update.'
+  download_binary /usr/local/bin/nodahub
+  if ! id nodahub >/dev/null 2>&1; then
+    useradd --system --user-group --no-create-home --shell /usr/sbin/nologin nodahub
+  fi
+  install -d -m 0700 -o nodahub -g nodahub /var/lib/nodahub
+  cat > /etc/nodahub-hub.env <<EOF
+NODAHUB_HOST=127.0.0.1
+NODAHUB_PORT=8080
+NODAHUB_DATA_DIR=/var/lib/nodahub
+NODAHUB_ADMIN_USER=admin
+NODAHUB_ADMIN_PASS=$admin_password
+NODAHUB_TRUST_PROXY=true
+NODAHUB_TRUSTED_PROXIES=127.0.0.1/32,::1/128
+EOF
+  chmod 0600 /etc/nodahub-hub.env
+  chown nodahub:nodahub /etc/nodahub-hub.env
+  cat > /etc/systemd/system/nodahub-hub.service <<'UNIT'
+[Unit]
+Description=NodaHub Hub
+After=network-online.target
+Wants=network-online.target
 
-docker compose --env-file "$install_dir/.env" \
-  -f "$install_dir/deploy/docker-compose.quickstart.yml" up -d
+[Service]
+User=nodahub
+Group=nodahub
+EnvironmentFile=/etc/nodahub-hub.env
+ExecStart=/usr/local/bin/nodahub hub
+Restart=on-failure
+RestartSec=5s
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+  chmod 0644 /etc/systemd/system/nodahub-hub.service
+  systemctl daemon-reload
+  systemctl enable --now nodahub-hub.service
+
+  if ! command -v caddy >/dev/null 2>&1; then
+    if command -v apt-get >/dev/null 2>&1; then
+      printf 'Installing Caddy for automatic HTTPS...\n'
+      DEBIAN_FRONTEND=noninteractive apt-get update -qq
+      DEBIAN_FRONTEND=noninteractive apt-get install -y -qq caddy
+    else
+      die 'Install caddy (or configure your reverse proxy manually to 127.0.0.1:8080).'
+    fi
+  fi
+  install -d /etc/caddy
+  cat > /etc/caddy/Caddyfile <<EOF
+${domain}:${https_port} {
+	encode zstd gzip
+	reverse_proxy 127.0.0.1:8080
+}
+EOF
+  systemctl enable --now caddy.service
+  systemctl reload caddy.service || systemctl restart caddy.service
+else
+  command -v docker >/dev/null || die 'Install docker before running in docker mode (or pass --mode systemd).'
+  docker compose version >/dev/null 2>&1 || die 'Install Docker Compose v2.'
+  docker info >/dev/null 2>&1 || die 'Start the Docker daemon.'
+  [[ ! -e $install_dir ]] || die "$install_dir already exists. Use --upgrade or choose another --install-dir."
+
+  if [[ $version != latest ]]; then
+    image="ghcr.io/amilokane/nodahub:${version}"
+  fi
+  install_id=$(printf '%s' "$install_dir" | sha256sum | cut -c1-12)
+  install -d -m 0750 "$install_dir/deploy"
+  cat > "$install_dir/.env" <<EOF
+NODAHUB_DOMAIN=$domain
+NODAHUB_HTTPS_PORT=$https_port
+NODAHUB_ADMIN_PASS=$admin_password
+NODAHUB_INSTALL_DIR=$install_dir
+NODAHUB_INSTALL_ID=$install_id
+NODAHUB_IMAGE=$image
+EOF
+  chmod 0600 "$install_dir/.env"
+  cat > "$install_dir/deploy/Caddyfile" <<'EOF'
+{$NODAHUB_DOMAIN}:{$NODAHUB_HTTPS_PORT:443} {
+	encode zstd gzip
+	reverse_proxy hub:8080
+}
+EOF
+  cat > "$install_dir/deploy/docker-compose.quickstart.yml" <<'EOF'
+name: nodahub-${NODAHUB_INSTALL_ID:?Set NODAHUB_INSTALL_ID in .env}
+
+services:
+  hub:
+    image: ${NODAHUB_IMAGE:-ghcr.io/amilokane/nodahub:latest}
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8080:8080"
+    environment:
+      NODAHUB_ADMIN_PASS: ${NODAHUB_ADMIN_PASS:?Set NODAHUB_ADMIN_PASS in .env}
+      NODAHUB_TRUST_PROXY: "true"
+    volumes:
+      - hub-data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/healthz >/dev/null 2>&1 || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on:
+      hub:
+        condition: service_healthy
+    environment:
+      NODAHUB_DOMAIN: ${NODAHUB_DOMAIN:?Set NODAHUB_DOMAIN in .env}
+      NODAHUB_HTTPS_PORT: ${NODAHUB_HTTPS_PORT:-443}
+    ports:
+      - "80:80"
+      - "${NODAHUB_HTTPS_PORT:-443}:${NODAHUB_HTTPS_PORT:-443}"
+      - "${NODAHUB_HTTPS_PORT:-443}:${NODAHUB_HTTPS_PORT:-443}/udp"
+    volumes:
+      - ${NODAHUB_INSTALL_DIR:?Set NODAHUB_INSTALL_DIR in .env}/deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+
+volumes:
+  hub-data:
+  caddy-data:
+  caddy-config:
+EOF
+  printf 'Pulling prebuilt NodaHub image (%s) and starting HTTPS reverse proxy...\n' "$image"
+  docker compose --env-file "$install_dir/.env" \
+    -f "$install_dir/deploy/docker-compose.quickstart.yml" pull
+  docker compose --env-file "$install_dir/.env" \
+    -f "$install_dir/deploy/docker-compose.quickstart.yml" up -d
+fi
 
 ready=false
-for _ in {1..60}; do
-  if curl -fsS --connect-timeout 5 --max-time 10 "https://$domain/healthz" >/dev/null; then
+for _ in {1..30}; do
+  if curl -fsS --connect-timeout 5 --max-time 10 "${public_url}/healthz" >/dev/null; then
     ready=true
     break
   fi
-  sleep 5
+  sleep 3
 done
 if [[ $ready != true ]]; then
-  printf 'Hub and reverse proxy are running, but HTTPS is not ready. Check DNS and inbound ports 80/443.\n' >&2
-  printf 'Inspect logs with: docker compose --env-file %q -f %q logs caddy\n' "$install_dir/.env" "$install_dir/deploy/docker-compose.quickstart.yml" >&2
+  printf 'Hub and Caddy are running, but HTTPS health check did not pass yet. Check DNS and inbound ports 80/%s.\n' "$https_port" >&2
   printf 'The initial admin password is: %s\n' "$admin_password" >&2
   exit 1
 fi
 
-printf 'NodaHub is ready. The admin username is admin.\n'
+printf 'NodaHub is ready (%s mode). The admin username is admin.\n' "$mode"
 printf 'Save this initial admin password now: %s\n' "$admin_password"
-printf 'Installer directory: %s\n' "$install_dir"
-printf 'HTTPS health check passed. Sign in at https://%s\n' "$domain"
+printf 'HTTPS health check passed. Sign in at %s\n' "$public_url"
+if [[ $https_port != 443 ]]; then
+  printf 'Port 443 is free for a co-located proxy node. Set hub_public_url to %s in Settings.\n' "$public_url"
+fi
