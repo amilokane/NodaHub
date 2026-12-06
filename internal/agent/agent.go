@@ -2,10 +2,12 @@ package agent
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"github.com/gorilla/websocket"
 	"github.com/nodahub/nodahub/internal/config"
 	p "github.com/nodahub/nodahub/internal/protocol"
+	"github.com/nodahub/nodahub/internal/updater"
 	"github.com/nodahub/nodahub/internal/version"
 	"log"
 	"math/rand/v2"
@@ -24,6 +26,7 @@ type Client struct {
 	Handler         CommandHandler
 	RuntimeStatus   func() map[string]p.KernelRuntimeInfo
 	AllowLocalProbe bool
+	OnRestart       func()
 }
 
 func (c *Client) Run(ctx context.Context) error {
@@ -118,7 +121,8 @@ func (c *Client) session(parent context.Context, conn *websocket.Conn, start tim
 	if status == nil {
 		status = func() map[string]p.KernelRuntimeInfo { return map[string]p.KernelRuntimeInfo{} }
 	}
-	hello, _ := p.NewEnvelope(p.Hello, "", p.HelloPayload{SupportsTrace: true, SupportsStop: c.Supervisor != nil, SupportsTuning: c.Supervisor != nil, AgentVersion: version.Version, OS: runtime.GOOS, Arch: runtime.GOARCH, Hostname: host, Kernels: status()})
+	canUpgrade, _ := updater.CanSelfUpgrade()
+	hello, _ := p.NewEnvelope(p.Hello, "", p.HelloPayload{SupportsTrace: true, SupportsStop: c.Supervisor != nil, SupportsTuning: c.Supervisor != nil, SupportsUpgrade: canUpgrade, AgentVersion: version.Version, OS: runtime.GOOS, Arch: runtime.GOARCH, Hostname: host, Kernels: status()})
 	if err := send(hello); err != nil {
 		log.Printf("agent hello failed: %v", err)
 		return
@@ -234,7 +238,9 @@ func (c *Client) session(parent context.Context, conn *websocket.Conn, start tim
 			case m := <-commands:
 				var env p.Envelope
 				var e error
-				if c.Handler != nil {
+				if m.Type == p.UpgradeAgent {
+					env, e = c.handleUpgradeAgent(ctx, m)
+				} else if c.Handler != nil {
 					env, e = c.Handler(ctx, m)
 				} else {
 					e = errors.New("unsupported command")
@@ -245,6 +251,13 @@ func (c *Client) session(parent context.Context, conn *websocket.Conn, start tim
 				env.RequestID = m.RequestID
 				if send(env) != nil {
 					cancel()
+					return
+				}
+				if m.Type == p.UpgradeAgent && e == nil {
+					updater.RequestRestart()
+					if c.OnRestart != nil {
+						time.AfterFunc(400*time.Millisecond, c.OnRestart)
+					}
 					return
 				}
 			}
@@ -304,7 +317,25 @@ func (c *Client) session(parent context.Context, conn *websocket.Conn, start tim
 			if send(env) != nil {
 				return
 			}
-
 		}
 	}
+}
+
+func (c *Client) handleUpgradeAgent(ctx context.Context, m p.Envelope) (p.Envelope, error) {
+	var req p.UpgradeAgentPayload
+	if err := json.Unmarshal(m.Payload, &req); err != nil {
+		return p.Envelope{}, errors.New("invalid upgrade payload")
+	}
+	can, mode := updater.CanSelfUpgrade()
+	if !can {
+		return p.Envelope{}, errors.New("agent self-upgrade is unavailable in " + mode + " mode")
+	}
+	jobCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer cancel()
+	target, err := updater.DownloadAndReplaceSelf(jobCtx, nil, req.Version, req.GitHubProxy)
+	if err != nil {
+		return p.Envelope{}, err
+	}
+	log.Printf("agent upgraded binary to %s; scheduling restart", target)
+	return p.NewEnvelope(p.CommandAck, m.RequestID, p.CommandAckPayload{OK: true})
 }

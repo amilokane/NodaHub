@@ -56,6 +56,7 @@ type Server struct {
 	subLimiter            *ipLimiter
 	wsLimiter             *ipLimiter
 	bgWG                  sync.WaitGroup
+	OnRestart             func()
 }
 
 func (s *Server) SetNotificationClient(c *http.Client) {
@@ -327,6 +328,9 @@ func NewServer(cfg config.HubConfig, store *db.Store, webFS fs.FS) *Server {
 	a.Get("/api/nodes/{id}/install", s.install)
 	a.Get("/api/settings", s.settings)
 	a.Put("/api/settings", s.settings)
+	a.Get("/api/system/update", s.systemUpdateStatus)
+	a.Post("/api/system/update", s.triggerSystemUpdate)
+	a.Post("/api/nodes/{id}/upgrade", s.upgradeNodeAgent)
 	a.Post("/api/notifications/test", s.testNotification)
 	a.Get("/api/notifications/logs", s.notificationLogs)
 	a.Get("/api/backup/export", s.exportBackup)

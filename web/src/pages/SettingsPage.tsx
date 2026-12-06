@@ -1,5 +1,6 @@
 import {
   Activity,
+  ArrowUpCircle,
   Bell,
   DatabaseBackup,
   ShieldCheck,
@@ -15,6 +16,7 @@ import { LatencySettingsCard } from "../features/latency/LatencySettingsCard";
 import { BackupSettingsTab } from "../features/settings/BackupSettingsTab";
 import { GeneralSettingsTab } from "../features/settings/GeneralSettingsTab";
 import { SecuritySettingsTab } from "../features/settings/SecuritySettingsTab";
+import { SystemUpdateTab } from "../features/settings/SystemUpdateTab";
 import { TelegramSettingsTab } from "../features/settings/TelegramSettingsTab";
 import "../features/settings/settings.css";
 
@@ -24,6 +26,7 @@ const tabs = [
   ["notifications", Bell],
   ["backup", DatabaseBackup],
   ["security", ShieldCheck],
+  ["update", ArrowUpCircle],
 ] as const;
 
 export default function SettingsPage() {
@@ -70,6 +73,8 @@ export default function SettingsPage() {
           <BackupSettingsTab />
         ) : active === "security" ? (
           <SecuritySettingsTab />
+        ) : active === "update" ? (
+          <SystemUpdateTab />
         ) : !data ? (
           settings.error ? (
             <ErrorState error={settings.error} retry={settings.refetch} />

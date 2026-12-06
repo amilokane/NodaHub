@@ -259,6 +259,32 @@
     "chunkDesc": "检测到服务端已升级到新版本，请重新加载页面以获取最新资源。",
     "reload": "重新加载页面"
   },
+  "systemUpdate": {
+    "hubTitle": "Hub 系统版本",
+    "hubDesc": "检查 GitHub Releases 新版本；裸机 systemd 模式支持网页一键在线自更新，Docker 模式请复制 5 秒预构建升级命令。",
+    "currentVersion": "当前版本",
+    "latestVersion": "最新版本",
+    "available": "有新版本",
+    "upToDate": "已是最新",
+    "releaseNotes": "更新日志",
+    "hostUpgradeCmd": "宿主机升级命令",
+    "hostUpgradeHint": "当前部署模式不支持容器内自替换二进制，请在宿主机执行以下命令无损升级：",
+    "checkNow": "检查更新",
+    "checking": "正在检查…",
+    "upgradeHub": "立即在线更新 Hub",
+    "upgrading": "正在下载并校验…",
+    "waitingRestart": "正在重启并等待新版本上线…",
+    "restarting": "已更新到 v{{version}}，正在重启 Hub…",
+    "newVersionFound": "发现新版本 v{{version}}",
+    "agentsTitle": "节点 Agent 远程更新",
+    "agentsDesc": "通过 WebSocket 向在线裸机节点下发 SHA-256 校验后的远程自更新指令。",
+    "upgradeAllAgents": "一键更新全部落后节点 ({{count}})",
+    "upgradeAgent": "更新 Agent",
+    "agentUpgrading": "已触发节点更新，Agent 正在重启重连…",
+    "agentManualHint": "需宿主机升级（Docker 或只读目录）",
+    "outdated": "可更新",
+    "noAgents": "暂无已创建的节点主机"
+  },
   "telegramSettings": {
     "bot": "Telegram Bot 配置",
     "botHint": "填写机器人凭据与接收会话，可在保存前发送测试消息。",
@@ -378,7 +404,8 @@
       "latency": "延迟测试点",
       "notifications": "通知告警",
       "backup": "备份与恢复",
-      "security": "账号安全"
+      "security": "账号安全",
+      "update": "系统更新"
     },
     "version": "v{{version}}",
     "buildVersion": "构建版本 v{{version}}",
@@ -497,7 +524,12 @@
     },
     "kernel": {
       "install": "安装",
-      "copyHash": "复制完整配置哈希"
+      "copyHash": "复制完整配置哈希",
+      "latestOption": "最新稳定版",
+      "customVersion": "自定义版本号…",
+      "customVersionInput": "输入版本号（例如 v1.12.0 或 v25.3.6）",
+      "loadingVersions": "正在从 GitHub 拉取版本列表…",
+      "versionsUnavailable": "无法拉取版本列表（{{detail}}），可选择 latest 或自定义输入。"
     },
     "routing": {
       "blockBtHint": "拦截此主机入站中的 BitTorrent 流量。",
@@ -1286,8 +1318,16 @@
     "uuid": "UUID",
     "shortId": "Reality Short ID",
     "insecure": "跳过证书验证",
-    "importContent": "分享链接或 Base64 订阅内容",
-    "importHint": "每行粘贴一个 vless://、vmess://、trojan://、ss://、hy2://、tuic:// 或 anytls:// 链接，也可粘贴完整的 Base64 订阅内容。",
+    "importContent": "分享链接、Base64 或 Clash YAML 内容",
+    "importHint": "每行粘贴一个代理链接（vless/vmess/trojan/ss/hy2/tuic/anytls），也可直接粘贴机场订阅 URL、Base64 或 Clash/Mihomo YAML 配置。",
+    "importModes": {
+      "url": "机场订阅链接",
+      "text": "节点链接 / 文本"
+    },
+    "subscriptionUrl": "订阅地址",
+    "subscriptionUrlPlaceholder": "https://sub.example.com/api/v1/client/subscribe?token=...",
+    "subscriptionUA": "拉取客户端标识（User-Agent）",
+    "uaAuto": "自动识别（优先 Clash YAML，回退 Base64）",
     "imported": "成功导入 {{n}} 个节点",
     "importErrors": "以下 {{n}} 行未能导入",
     "lineError": "第 {{line}} 行 · {{reason}}",

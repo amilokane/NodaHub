@@ -1,15 +1,21 @@
 package hub
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/nodahub/nodahub/internal/kernel/spec"
 	"github.com/nodahub/nodahub/internal/model"
+	"github.com/nodahub/nodahub/internal/notify"
 	"github.com/nodahub/nodahub/internal/sub"
 )
 
@@ -126,17 +132,40 @@ func (s *Server) externalNodes(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) importExternalNodes(w http.ResponseWriter, r *http.Request) {
 	var input struct {
-		Content string   `json:"content"`
-		Tags    []string `json:"tags"`
+		URL       string   `json:"url"`
+		Content   string   `json:"content"`
+		UserAgent string   `json:"user_agent"`
+		Tags      []string `json:"tags"`
 	}
 	if !body(w, r, &input) {
 		return
 	}
-	if strings.TrimSpace(input.Content) == "" {
-		fail(w, 400, "content is empty")
-		return
+	subURL := strings.TrimSpace(input.URL)
+	content := strings.TrimSpace(input.Content)
+	if subURL == "" && isSingleHTTPURL(content) {
+		subURL = content
+		content = ""
 	}
-	nodes, errs := sub.ParseExternalURIs(input.Content)
+	var nodes []model.ExternalNode
+	var errs []string
+	if subURL != "" {
+		var err error
+		nodes, errs, err = fetchAndParseSubscription(r.Context(), subURL, strings.TrimSpace(input.UserAgent))
+		if err != nil {
+			fail(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		if len(nodes) == 0 && len(errs) == 0 {
+			fail(w, http.StatusBadRequest, "no supported proxy nodes found in subscription")
+			return
+		}
+	} else {
+		if content == "" {
+			fail(w, 400, "content or url is required")
+			return
+		}
+		nodes, errs = sub.ParseExternalImport(content)
+	}
 	for i := range nodes {
 		nodes[i].Tags = input.Tags
 	}
@@ -148,4 +177,85 @@ func (s *Server) importExternalNodes(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	reply(w, http.StatusOK, map[string]any{"imported": imported, "errors": errs})
+}
+
+func isSingleHTTPURL(raw string) bool {
+	if raw == "" || strings.ContainsAny(raw, "\r\n \t") {
+		return false
+	}
+	u, err := url.Parse(raw)
+	return err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Hostname() != ""
+}
+
+func fetchAndParseSubscription(ctx context.Context, rawURL, userAgent string) ([]model.ExternalNode, []string, error) {
+	u, err := url.Parse(rawURL)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" || u.User != nil {
+		return nil, nil, errors.New("invalid subscription URL (expected http:// or https://)")
+	}
+	host := strings.ToLower(strings.TrimSuffix(u.Hostname(), "."))
+	if host == "localhost" || strings.HasSuffix(host, ".localhost") || strings.HasSuffix(host, ".local") || strings.HasSuffix(host, ".internal") {
+		return nil, nil, errors.New("subscription URL must target a public host")
+	}
+	client := notify.SafeHTTPClient()
+	client.Timeout = 20 * time.Second
+	client.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+		if len(via) >= 10 {
+			return errors.New("too many redirects")
+		}
+		if req.URL.Scheme != "http" && req.URL.Scheme != "https" {
+			return errors.New("unsupported redirect scheme")
+		}
+		return nil
+	}
+	agents := []string{userAgent}
+	if userAgent == "" {
+		// Try Clash Meta UA first (rich YAML metadata), then fall back to v2rayN UA (Base64 URI list).
+		agents = []string{"clash-verge/v2.0.0", "v2rayN/6.60"}
+	}
+	var lastNodes []model.ExternalNode
+	var lastErrs []string
+	var lastErr error
+	for _, ua := range agents {
+		bodyBytes, err := fetchSubscriptionBody(ctx, client, rawURL, ua)
+		if err != nil {
+			lastErr = err
+			continue
+		}
+		nodes, errs := sub.ParseExternalImport(string(bodyBytes))
+		if len(nodes) > 0 {
+			return nodes, errs, nil
+		}
+		lastNodes, lastErrs = nodes, errs
+	}
+	if lastErr != nil && len(lastNodes) == 0 && len(lastErrs) == 0 {
+		return nil, nil, fmt.Errorf("failed to fetch subscription: %w", lastErr)
+	}
+	return lastNodes, lastErrs, nil
+}
+
+func fetchSubscriptionBody(ctx context.Context, client *http.Client, rawURL, ua string) ([]byte, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
+	if err != nil {
+		return nil, err
+	}
+	if ua != "" {
+		req.Header.Set("User-Agent", ua)
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return nil, fmt.Errorf("subscription server returned HTTP %d", resp.StatusCode)
+	}
+	const maxSubBytes = 8 << 20
+	data, err := io.ReadAll(io.LimitReader(resp.Body, maxSubBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(data) > maxSubBytes {
+		return nil, errors.New("subscription response exceeds 8 MiB limit")
+	}
+	return data, nil
 }

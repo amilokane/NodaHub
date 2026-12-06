@@ -24,6 +24,7 @@ import (
 
 func (s *Server) kernelRoutes(a chi.Router) {
 	a.Get("/api/kernels", func(w http.ResponseWriter, r *http.Request) { reply(w, 200, kernel.Default.Capabilities()) })
+	a.Get("/api/kernels/{kernel}/releases", s.listKernelReleases)
 	a.Post("/api/crypto/uuid", func(w http.ResponseWriter, r *http.Request) {
 		reply(w, 200, map[string]string{"uuid": uuid.NewString()})
 	})

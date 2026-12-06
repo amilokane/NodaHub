@@ -34,6 +34,7 @@ type peer struct {
 	supportsStop      bool
 	supportsTuning    bool // guarded by WSManager.mu
 	supportsTrace     bool // guarded by WSManager.mu
+	supportsUpgrade   bool // guarded by WSManager.mu
 	stopping          bool
 }
 
@@ -360,7 +361,7 @@ func (s *Server) receive(id int64, q *peer, env p.Envelope) bool {
 	var os, arch, version string
 	var metrics *p.HeartbeatPayload
 	var firstHello bool
-	var supportsStop, supportsTuning, supportsTrace bool
+	var supportsStop, supportsTuning, supportsTrace, supportsUpgrade bool
 	switch env.Type {
 	case p.Hello:
 		var h p.HelloPayload
@@ -371,6 +372,7 @@ func (s *Server) receive(id int64, q *peer, env p.Envelope) bool {
 		supportsStop = h.SupportsStop
 		supportsTuning = h.SupportsTuning
 		supportsTrace = h.SupportsTrace
+		supportsUpgrade = h.SupportsUpgrade
 	case p.Heartbeat:
 		var h p.HeartbeatPayload
 		if json.Unmarshal(env.Payload, &h) != nil {
@@ -406,6 +408,7 @@ func (s *Server) receive(id int64, q *peer, env p.Envelope) bool {
 		q.supportsStop = supportsStop
 		q.supportsTuning = supportsTuning
 		q.supportsTrace = supportsTrace
+		q.supportsUpgrade = supportsUpgrade
 		if firstHello && !retired {
 			s.hostHelloLocked(id)
 		}

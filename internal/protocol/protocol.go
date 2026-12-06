@@ -24,6 +24,7 @@ const ConfigAck = "config_ack"
 const InstallKernel = "install_kernel"
 const RestartKernel = "restart_kernel"
 const StopNode = "stop_node"
+const UpgradeAgent = "upgrade_agent"
 const FetchLogs = "fetch_logs"
 const LogsAck = "logs_ack"
 const TrafficReport = "traffic_report"
@@ -61,14 +62,20 @@ type KernelRuntimeInfo struct {
 	LastError  string `json:"last_error"`
 }
 type HelloPayload struct {
-	SupportsTrace  bool                         `json:"supports_trace,omitempty"`
-	SupportsTuning bool                         `json:"supports_tuning,omitempty"`
-	SupportsStop   bool                         `json:"supports_stop,omitempty"`
-	AgentVersion   string                       `json:"agent_version"`
-	OS             string                       `json:"os"`
-	Arch           string                       `json:"arch"`
-	Hostname       string                       `json:"hostname"`
-	Kernels        map[string]KernelRuntimeInfo `json:"kernels"`
+	SupportsTrace   bool                         `json:"supports_trace,omitempty"`
+	SupportsTuning  bool                         `json:"supports_tuning,omitempty"`
+	SupportsStop    bool                         `json:"supports_stop,omitempty"`
+	SupportsUpgrade bool                         `json:"supports_upgrade,omitempty"`
+	AgentVersion    string                       `json:"agent_version"`
+	OS              string                       `json:"os"`
+	Arch            string                       `json:"arch"`
+	Hostname        string                       `json:"hostname"`
+	Kernels         map[string]KernelRuntimeInfo `json:"kernels"`
+}
+
+type UpgradeAgentPayload struct {
+	Version     string `json:"version"`
+	GitHubProxy string `json:"github_proxy,omitempty"`
 }
 type HeartbeatPayload struct {
 	CPUPercent             float64                      `json:"cpu_percent"`

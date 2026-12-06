@@ -126,7 +126,14 @@ download_binary() {
 
 if [[ $action == upgrade ]]; then
   if [[ $mode == systemd ]]; then
-    download_binary /usr/local/bin/nodahub
+    install -d -m 0750 -o nodahub -g nodahub /var/lib/nodahub/bin
+    download_binary /var/lib/nodahub/bin/nodahub
+    chown nodahub:nodahub /var/lib/nodahub/bin/nodahub
+    ln -sfn /var/lib/nodahub/bin/nodahub /usr/local/bin/nodahub
+    if grep -q '^ExecStart=/usr/local/bin/nodahub ' /etc/systemd/system/nodahub-hub.service 2>/dev/null; then
+      sed -i 's|^ExecStart=/usr/local/bin/nodahub |ExecStart=/var/lib/nodahub/bin/nodahub |' /etc/systemd/system/nodahub-hub.service
+      systemctl daemon-reload
+    fi
     systemctl restart nodahub-hub.service
     sleep 1
     curl -fsS http://127.0.0.1:8080/healthz && echo
@@ -151,7 +158,7 @@ if [[ $action == uninstall ]]; then
     if [[ -f /etc/systemd/system/nodahub-hub.service ]]; then
       systemctl disable --now nodahub-hub.service || true
     fi
-    rm -f /etc/systemd/system/nodahub-hub.service /usr/local/bin/nodahub
+    rm -f /etc/systemd/system/nodahub-hub.service /usr/local/bin/nodahub /var/lib/nodahub/bin/nodahub
     systemctl daemon-reload
     printf 'NodaHub (systemd) removed. Data (/var/lib/nodahub) and /etc/nodahub-hub.env were retained.\n'
   else
@@ -181,11 +188,14 @@ fi
 if [[ $mode == systemd ]]; then
   [[ ! -f /etc/systemd/system/nodahub-hub.service ]] ||
     die 'nodahub-hub.service already exists. Use --upgrade to update.'
-  download_binary /usr/local/bin/nodahub
   if ! id nodahub >/dev/null 2>&1; then
     useradd --system --user-group --no-create-home --shell /usr/sbin/nologin nodahub
   fi
   install -d -m 0700 -o nodahub -g nodahub /var/lib/nodahub
+  install -d -m 0750 -o nodahub -g nodahub /var/lib/nodahub/bin
+  download_binary /var/lib/nodahub/bin/nodahub
+  chown nodahub:nodahub /var/lib/nodahub/bin/nodahub
+  ln -sfn /var/lib/nodahub/bin/nodahub /usr/local/bin/nodahub
   cat > /etc/nodahub-hub.env <<EOF
 NODAHUB_HOST=127.0.0.1
 NODAHUB_PORT=8080
@@ -207,9 +217,9 @@ Wants=network-online.target
 User=nodahub
 Group=nodahub
 EnvironmentFile=/etc/nodahub-hub.env
-ExecStart=/usr/local/bin/nodahub hub
+ExecStart=/var/lib/nodahub/bin/nodahub hub
 Restart=on-failure
-RestartSec=5s
+RestartSec=2s
 UMask=0077
 NoNewPrivileges=true
 PrivateTmp=true

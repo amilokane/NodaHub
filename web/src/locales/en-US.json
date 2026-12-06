@@ -259,6 +259,32 @@
     "chunkDesc": "The server was upgraded to a newer version. Reload the page to load the latest assets.",
     "reload": "Reload page"
   },
+  "systemUpdate": {
+    "hubTitle": "Hub Version & Updates",
+    "hubDesc": "Check GitHub Releases for new versions. Native systemd installs support one-click in-place self-upgrade; Docker installs use the 5-second host command.",
+    "currentVersion": "Current version",
+    "latestVersion": "Latest release",
+    "available": "Update available",
+    "upToDate": "Up to date",
+    "releaseNotes": "Release notes",
+    "hostUpgradeCmd": "Host upgrade command",
+    "hostUpgradeHint": "In-place binary replacement is unavailable in this deployment mode. Run this command on the host:",
+    "checkNow": "Check for updates",
+    "checking": "Checking…",
+    "upgradeHub": "Upgrade Hub now",
+    "upgrading": "Downloading & verifying…",
+    "waitingRestart": "Restarting and waiting for Hub…",
+    "restarting": "Updated to v{{version}}, restarting Hub…",
+    "newVersionFound": "New version v{{version}} is available",
+    "agentsTitle": "Remote Agent Upgrades",
+    "agentsDesc": "Push SHA-256 verified self-upgrade commands to online systemd agents over WebSocket.",
+    "upgradeAllAgents": "Upgrade all outdated ({{count}})",
+    "upgradeAgent": "Upgrade Agent",
+    "agentUpgrading": "Upgrade dispatched; agent is restarting…",
+    "agentManualHint": "Host upgrade required (Docker or read-only binary)",
+    "outdated": "Outdated",
+    "noAgents": "No hosts created yet"
+  },
   "telegramSettings": {
     "bot": "Telegram bot",
     "botHint": "Enter your bot credentials and destination chat to send a test message before saving.",
@@ -378,7 +404,8 @@
       "latency": "Latency probes",
       "notifications": "Notifications",
       "backup": "Backup & restore",
-      "security": "Account security"
+      "security": "Account security",
+      "update": "System update"
     },
     "version": "v{{version}}",
     "buildVersion": "Build version v{{version}}",
@@ -497,7 +524,12 @@
     },
     "kernel": {
       "install": "Install",
-      "copyHash": "Copy full configuration hash"
+      "copyHash": "Copy full configuration hash",
+      "latestOption": "latest stable",
+      "customVersion": "Custom version…",
+      "customVersionInput": "Enter version tag (e.g. v1.12.0 or v25.3.6)",
+      "loadingVersions": "Loading releases from GitHub…",
+      "versionsUnavailable": "Could not load releases ({{detail}}). Choose latest or enter a custom version."
     },
     "routing": {
       "blockBtHint": "Block BitTorrent traffic on this host’s inbounds.",
@@ -1286,8 +1318,16 @@
     "uuid": "UUID",
     "shortId": "Reality short ID",
     "insecure": "Skip certificate verification",
-    "importContent": "Share links or Base64 subscription",
-    "importHint": "Paste one vless://, vmess://, trojan://, ss://, hy2://, tuic:// or anytls:// link per line, or paste a full Base64 subscription.",
+    "importContent": "Share links, Base64, or Clash YAML",
+    "importHint": "Paste one proxy URI per line (vless/vmess/trojan/ss/hy2/tuic/anytls), a subscription URL, Base64 content, or a Clash/Mihomo YAML profile.",
+    "importModes": {
+      "url": "Subscription URL",
+      "text": "URIs / Text"
+    },
+    "subscriptionUrl": "Subscription URL",
+    "subscriptionUrlPlaceholder": "https://sub.example.com/api/v1/client/subscribe?token=...",
+    "subscriptionUA": "Fetch User-Agent",
+    "uaAuto": "Auto-detect (Clash YAML first, fallback to Base64)",
     "imported": "Nodes imported successfully · {{n}}",
     "importErrors": "Failed lines · {{n}}",
     "lineError": "Line {{line}} · {{reason}}",

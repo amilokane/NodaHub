@@ -85,3 +85,22 @@ func TestEmbeddedInstallScriptsServed(t *testing.T) {
 		t.Fatalf("unexpected /install/tuning.sh response")
 	}
 }
+
+func TestExternalImportClashAndURLSSRF(t *testing.T) {
+	f := setup(t)
+	f.login("first-password", 200)
+	// Reject local/private subscription URLs to prevent SSRF.
+	f.request("POST", "/api/external-nodes/import", `{"url":"http://127.0.0.1:8080/sub"}`, 400, nil)
+	f.request("POST", "/api/external-nodes/import", `{"url":"http://localhost/sub"}`, 400, nil)
+	f.request("POST", "/api/external-nodes/import", `{"url":"http://169.254.169.254/latest/meta-data/"}`, 400, nil)
+	// Accept Clash/Mihomo YAML pasted directly as content.
+	clash := `{"content":"proxies:\n  - name: Tokyo\n    type: ss\n    server: jp.example.com\n    port: 8388\n    cipher: aes-256-gcm\n    password: pass\n","tags":["airport"]}`
+	var res struct {
+		Imported []map[string]any `json:"imported"`
+		Errors   []string         `json:"errors"`
+	}
+	f.request("POST", "/api/external-nodes/import", clash, 200, &res)
+	if len(res.Imported) != 1 || len(res.Errors) != 0 {
+		t.Fatalf("unexpected clash import result: %+v", res)
+	}
+}

@@ -1,4 +1,4 @@
-import { useMutation } from "@tanstack/react-query";
+import { useMutation, useQuery } from "@tanstack/react-query";
 import {
   AlertCircle,
   Box,
@@ -89,8 +89,20 @@ export function KernelCard({
   );
   const [modal, open] = useState<"install" | "preview" | "logs" | null>(null);
   const [version, setVersion] = useState("latest");
+  const [customVersion, setCustomVersion] = useState(false);
   const [sha256, setSha256] = useState("");
   const path = `nodes/${node.id}/kernels/${cap.type}`;
+  const releases = useQuery({
+    queryKey: ["kernel-releases", cap.type],
+    queryFn: () =>
+      api<{
+        kernel_type: string;
+        releases: { tag: string; name: string; published_at: string }[];
+        error?: string;
+      }>(`kernels/${cap.type}/releases`),
+    enabled: modal === "install",
+    staleTime: 10 * 60 * 1000,
+  });
   const mutation = useMutation({
     mutationFn: (action: "install" | "restart" | "sync") =>
       api(
@@ -202,6 +214,7 @@ export function KernelCard({
             disabled={unavailable}
             onClick={() => {
               setVersion("latest");
+              setCustomVersion(false);
               setSha256("");
               open("install");
             }}
@@ -249,12 +262,81 @@ export function KernelCard({
             >
               <Label>
                 {t("version")}
-                <Input
-                  required
-                  value={version}
-                  onChange={(e) => setVersion(e.target.value)}
-                />
+                <div className="row" style={{ gap: "0.5rem" }}>
+                  <Select
+                    style={{ flex: 1 }}
+                    value={customVersion ? "__custom__" : version}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      if (val === "__custom__") {
+                        setCustomVersion(true);
+                        if (version === "latest") setVersion("");
+                      } else {
+                        setCustomVersion(false);
+                        setVersion(val);
+                      }
+                    }}
+                  >
+                    <option value="latest">
+                      latest ({t("hostDetail.kernel.latestOption")})
+                    </option>
+                    {(releases.data?.releases ?? []).map((rel) => {
+                      const date = rel.published_at
+                        ? ` (${rel.published_at.slice(0, 10)})`
+                        : "";
+                      return (
+                        <option key={rel.tag} value={rel.tag}>
+                          {rel.tag}
+                          {date}
+                        </option>
+                      );
+                    })}
+                    <option value="__custom__">
+                      {t("hostDetail.kernel.customVersion")}
+                    </option>
+                  </Select>
+                  <Button
+                    className="sm ghost"
+                    disabled={releases.isFetching}
+                    title={t("refresh")}
+                    onClick={async () => {
+                      const fresh = await api<{
+                        kernel_type: string;
+                        releases: {
+                          tag: string;
+                          name: string;
+                          published_at: string;
+                        }[];
+                        error?: string;
+                      }>(`kernels/${cap.type}/releases?force=1`);
+                      client.setQueryData(["kernel-releases", cap.type], fresh);
+                    }}
+                  >
+                    <RefreshCw size={14} aria-hidden="true" />
+                  </Button>
+                </div>
               </Label>
+              {releases.isFetching && (
+                <small>{t("hostDetail.kernel.loadingVersions")}</small>
+              )}
+              {releases.data?.error && (
+                <small>
+                  {t("hostDetail.kernel.versionsUnavailable", {
+                    detail: releases.data.error,
+                  })}
+                </small>
+              )}
+              {customVersion && (
+                <Label>
+                  {t("hostDetail.kernel.customVersionInput")}
+                  <Input
+                    required
+                    placeholder="v1.12.0"
+                    value={version}
+                    onChange={(e) => setVersion(e.target.value)}
+                  />
+                </Label>
+              )}
               <Label>
                 {t("kernelArchiveSHA256")}
                 <Input

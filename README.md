@@ -4,7 +4,7 @@
 
 **轻量、单二进制、控制面与数据面分离的自托管代理节点与订阅管理平台**
 
-[![Version](https://img.shields.io/badge/version-1.0.8-2563eb?style=flat-square)](internal/version/version.go)
+[![Version](https://img.shields.io/badge/version-1.0.9-2563eb?style=flat-square)](internal/version/version.go)
 [![Go](https://img.shields.io/badge/Go-1.27+-00ADD8?style=flat-square&logo=go&logoColor=white)](go.mod)
 [![Frontend](https://img.shields.io/badge/React_19-TypeScript-3178C6?style=flat-square&logo=react&logoColor=white)](web/package.json)
 [![Database](https://img.shields.io/badge/SQLite-WAL-003B57?style=flat-square&logo=sqlite&logoColor=white)](internal/db)
@@ -113,7 +113,7 @@ curl -fsSL https://raw.githubusercontent.com/amilokane/NodaHub/main/deploy/insta
 
 # 指定版本或使用国内镜像加速
 curl -fsSL https://raw.githubusercontent.com/amilokane/NodaHub/main/deploy/install.sh \
-  | sudo bash -s -- --mode systemd --version v1.0.8 --github-proxy https://ghproxy.example hub.example.com
+  | sudo bash -s -- --mode systemd --version v1.0.9 --github-proxy https://ghproxy.example hub.example.com
 ```
 
 </details>

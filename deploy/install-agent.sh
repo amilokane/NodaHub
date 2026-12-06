@@ -7,7 +7,8 @@ usage() { echo 'install-agent.sh [--bin FILE | --version VER] [--github-proxy UR
 repo="amilokane/NodaHub"
 unit=/etc/systemd/system/nodahub-agent.service
 conf=/etc/nodahub-agent.env
-target=/usr/local/bin/nodahub-agent
+target=/var/lib/nodahub-agent/bin/nodahub-agent
+symlink=/usr/local/bin/nodahub-agent
 bin= version=latest gh_proxy= url= token= data= uninstall=false
 while (($#)); do
   case "$1" in
@@ -26,7 +27,7 @@ done
 [[ $(uname -s) == Linux && $EUID == 0 ]] || die 'Run as root on Linux with systemd'
 if $uninstall; then
   if [[ -f $unit ]]; then systemctl disable --now nodahub-agent.service; fi
-  rm -f -- "$unit" "$conf" "$target"
+  rm -f -- "$unit" "$conf" "$target" "$symlink"
   systemctl daemon-reload
   echo 'Agent removed. Service account and data directory retained.'; exit 0
 fi
@@ -91,11 +92,13 @@ if [[ -n $data ]]; then
     install -d -m 0700 -o nodahub-agent -g nodahub-agent "$data"
   fi
 fi
+install -d -m 0750 -o nodahub-agent -g nodahub-agent /var/lib/nodahub-agent/bin
 install -d /usr/local/bin
 stage=$(mktemp "${target}.XXXXXX")
 envtmp=$(mktemp "${conf}.XXXXXX")
-install -m 0755 -- "$bin" "$stage"
+install -m 0755 -o nodahub-agent -g nodahub-agent -- "$bin" "$stage"
 mv -f -- "$stage" "$target"
+ln -sfn "$target" "$symlink"
 if [[ -n $data ]]; then
   printf 'NODAHUB_HUB_URL=%s\nNODAHUB_NODE_TOKEN=%s\nNODAHUB_DATA_DIR=%s\n' "$url" "$token" "$data" > "$envtmp"
   mv -f -- "$envtmp" "$conf"
@@ -112,9 +115,9 @@ Group=nodahub-agent
 AmbientCapabilities=CAP_NET_RAW CAP_NET_BIND_SERVICE
 CapabilityBoundingSet=CAP_NET_RAW CAP_NET_BIND_SERVICE
 EnvironmentFile=/etc/nodahub-agent.env
-ExecStart=/usr/local/bin/nodahub-agent agent
+ExecStart=/var/lib/nodahub-agent/bin/nodahub-agent agent
 Restart=on-failure
-RestartSec=5s
+RestartSec=2s
 UMask=0077
 PrivateTmp=true
 NoNewPrivileges=true

@@ -10,6 +10,7 @@ import (
 	"github.com/nodahub/nodahub/internal/db"
 	"github.com/nodahub/nodahub/internal/hub"
 	"github.com/nodahub/nodahub/internal/tuning"
+	"github.com/nodahub/nodahub/internal/updater"
 	"github.com/nodahub/nodahub/internal/version"
 	"github.com/nodahub/nodahub/web"
 	"log"
@@ -26,6 +27,9 @@ import (
 func main() {
 	if e := run(); e != nil {
 		log.Fatal(e)
+	}
+	if updater.RestartNeeded() {
+		os.Exit(updater.RestartExitCode)
 	}
 }
 func run() error {
@@ -54,7 +58,7 @@ func run() error {
 		}
 		sup := agent.NewMultiKernelSupervisor(cfg.DataDir)
 		defer sup.Close()
-		return (&agent.Client{Config: cfg, Supervisor: sup, Handler: sup.Handle, RuntimeStatus: sup.Status}).Run(ctx)
+		return (&agent.Client{Config: cfg, Supervisor: sup, Handler: sup.Handle, RuntimeStatus: sup.Status, OnRestart: stop}).Run(ctx)
 	case "hub":
 		cfg, e := config.LoadHub(args)
 		if e != nil {
@@ -76,6 +80,7 @@ func run() error {
 			return e
 		}
 		h := hub.NewServer(cfg, s, files)
+		h.OnRestart = stop
 		stopScheduler := h.StartScheduler(ctx)
 		defer stopScheduler()
 		reqCtx, cancelReqs := context.WithCancel(context.Background())

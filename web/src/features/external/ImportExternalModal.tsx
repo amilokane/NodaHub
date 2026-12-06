@@ -3,7 +3,14 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import { type ExternalNode, api, client } from "../../api";
-import { Button, Dialog, Input, Label } from "../../components/ui";
+import {
+  Button,
+  Dialog,
+  Input,
+  Label,
+  Select,
+  Tabs,
+} from "../../components/ui";
 import { splitTags } from "./model";
 
 interface ImportResult {
@@ -11,17 +18,32 @@ interface ImportResult {
   errors: string[];
 }
 
+const importModes = ["url", "text"] as const;
+
 export function ImportExternalModal({ onClose }: { onClose: () => void }) {
   const { t } = useTranslation();
+  const [mode, setMode] = useState<(typeof importModes)[number]>("url");
+  const [url, setUrl] = useState("");
+  const [userAgent, setUserAgent] = useState("");
   const [content, setContent] = useState("");
   const [tags, setTags] = useState("");
   const [result, setResult] = useState<ImportResult | null>(null);
   const load = useMutation({
     mutationFn: () =>
-      api<ImportResult>("external-nodes/import", "POST", {
-        content,
-        tags: splitTags(tags),
-      }),
+      api<ImportResult>(
+        "external-nodes/import",
+        "POST",
+        mode === "url"
+          ? {
+              url: url.trim(),
+              user_agent: userAgent || undefined,
+              tags: splitTags(tags),
+            }
+          : {
+              content,
+              tags: splitTags(tags),
+            },
+      ),
     onSuccess: async (response) => {
       await client.invalidateQueries({ queryKey: ["external-nodes"] });
       if (response.errors.length) setResult(response);
@@ -33,6 +55,9 @@ export function ImportExternalModal({ onClose }: { onClose: () => void }) {
       }
     },
   });
+  const canSubmit =
+    !load.isPending &&
+    (mode === "url" ? url.trim().length > 0 : content.trim().length > 0);
   return (
     <Dialog title={t("externalNodes.import")} onClose={onClose}>
       {result ? (
@@ -64,6 +89,7 @@ export function ImportExternalModal({ onClose }: { onClose: () => void }) {
             <Button
               onClick={() => {
                 setResult(null);
+                setUrl("");
                 setContent("");
                 load.reset();
               }}
@@ -83,19 +109,57 @@ export function ImportExternalModal({ onClose }: { onClose: () => void }) {
             load.mutate();
           }}
         >
-          <Label>
-            {t("externalNodes.importContent")}
-            <textarea
-              className="externalCode"
-              rows={9}
-              required
-              spellCheck={false}
-              autoCapitalize="none"
-              placeholder={t("externalNodes.importHint")}
-              value={content}
-              onChange={(e) => setContent(e.target.value)}
-            />
-          </Label>
+          <Tabs
+            items={importModes}
+            value={mode}
+            set={(next) => {
+              setMode(next);
+              load.reset();
+            }}
+            label={(m) => t(`externalNodes.importModes.${m}`)}
+          />
+          {mode === "url" ? (
+            <>
+              <Label>
+                {t("externalNodes.subscriptionUrl")}
+                <Input
+                  type="url"
+                  required
+                  className="font-mono"
+                  spellCheck={false}
+                  autoCapitalize="none"
+                  placeholder={t("externalNodes.subscriptionUrlPlaceholder")}
+                  value={url}
+                  onChange={(e) => setUrl(e.target.value)}
+                />
+              </Label>
+              <Label>
+                {t("externalNodes.subscriptionUA")}
+                <Select
+                  value={userAgent}
+                  onChange={(e) => setUserAgent(e.target.value)}
+                >
+                  <option value="">{t("externalNodes.uaAuto")}</option>
+                  <option value="clash-verge/v2.0.0">Clash / Mihomo</option>
+                  <option value="v2rayN/6.60">v2rayN (Base64 / URI)</option>
+                </Select>
+              </Label>
+            </>
+          ) : (
+            <Label>
+              {t("externalNodes.importContent")}
+              <textarea
+                className="externalCode"
+                rows={9}
+                required
+                spellCheck={false}
+                autoCapitalize="none"
+                placeholder={t("externalNodes.importHint")}
+                value={content}
+                onChange={(e) => setContent(e.target.value)}
+              />
+            </Label>
+          )}
           <Label>
             {t("tags")}
             <Input value={tags} onChange={(e) => setTags(e.target.value)} />
@@ -103,12 +167,8 @@ export function ImportExternalModal({ onClose }: { onClose: () => void }) {
           {load.error && <p role="alert">{load.error.message}</p>}
           <div className="externalFooter">
             <Button onClick={onClose}>{t("cancel")}</Button>
-            <Button
-              className="primary"
-              type="submit"
-              disabled={load.isPending || !content.trim()}
-            >
-              {t("externalNodes.submitImport")}
+            <Button className="primary" type="submit" disabled={!canSubmit}>
+              {load.isPending ? t("loading") : t("externalNodes.submitImport")}
             </Button>
           </div>
         </form>
