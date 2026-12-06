@@ -83,6 +83,104 @@
 .externalFooter {
   justify-content: flex-end;
 }
+.externalSubsSection {
+  display: grid;
+  gap: 12px;
+  margin-bottom: 18px;
+}
+.externalSubHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.externalSubHeader h3 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.externalSubCard {
+  min-width: 0;
+  display: grid;
+  gap: 10px;
+  padding: 15px;
+}
+.externalSubCardActive {
+  border-color: var(--foreground);
+}
+.externalSubMeta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+  font-size: 12.5px;
+  color: var(--muted-foreground);
+}
+.externalSubTraffic {
+  display: grid;
+  gap: 5px;
+  font-size: 12.5px;
+  color: var(--muted-foreground);
+}
+.externalSubTrafficRow {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.externalSubError {
+  margin: 0;
+  padding: 7px 10px;
+  border-radius: 6px;
+  font-size: 12.5px;
+  color: var(--destructive, #dc2626);
+  background: color-mix(in srgb, var(--destructive, #dc2626) 10%, transparent);
+  overflow-wrap: anywhere;
+}
+.externalBatchBar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 9px 13px;
+  margin-bottom: 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--muted);
+  font-size: 13px;
+}
+.externalSelectToggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+  user-select: none;
+}
+.externalCheckbox {
+  width: 15px;
+  height: 15px;
+  accent-color: var(--foreground);
+  cursor: pointer;
+  flex: none;
+}
+.externalCardSelected {
+  border-color: var(--foreground);
+  box-shadow: 0 0 0 1px var(--foreground);
+}
+.externalSpin {
+  animation: external-spin 0.9s linear infinite;
+}
+@keyframes external-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
 @media (max-width: 520px) {
   .externalForm .formGrid {
     grid-template-columns: minmax(0, 1fr);

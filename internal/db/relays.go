@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/nodahub/nodahub/internal/model"
@@ -175,6 +176,50 @@ func (s *Store) ListNodeDetours(nodeID int64, kernelType string) ([]model.Relay,
 func (s *Store) DetourEntriesForExternal(id int64) ([]model.Inbound, error) {
 	return s.listInbounds(`WHERE id IN (SELECT entry_inbound_id FROM relays
 		WHERE enabled AND mode='server_detour' AND exit_type='external' AND exit_external_id=?)`, id)
+}
+
+func (s *Store) DetourEntriesForExternals(ids []int64) ([]model.Inbound, error) {
+	if len(ids) == 0 {
+		return []model.Inbound{}, nil
+	}
+	seen := make(map[int64]model.Inbound)
+	const chunkSize = 400
+	for start := 0; start < len(ids); start += chunkSize {
+		end := start + chunkSize
+		if end > len(ids) {
+			end = len(ids)
+		}
+		chunk := ids[start:end]
+		args := make([]any, len(chunk))
+		for i, id := range chunk {
+			args[i] = id
+		}
+		marks := strings.TrimSuffix(strings.Repeat("?,", len(chunk)), ",")
+		ins, err := s.listInbounds(`WHERE id IN (SELECT entry_inbound_id FROM relays
+			WHERE enabled AND mode='server_detour' AND exit_type='external' AND exit_external_id IN (`+marks+`))`, args...)
+		if err != nil {
+			return nil, err
+		}
+		for _, in := range ins {
+			seen[in.ID] = in
+		}
+	}
+	out := make([]model.Inbound, 0, len(seen))
+	for _, in := range seen {
+		out = append(out, in)
+	}
+	return out, nil
+}
+
+func (s *Store) DetourEntriesForAllExternals() ([]model.Inbound, error) {
+	return s.listInbounds(`WHERE id IN (SELECT entry_inbound_id FROM relays
+		WHERE enabled AND mode='server_detour' AND exit_type='external' AND exit_external_id IS NOT NULL)`)
+}
+
+func (s *Store) DetourEntriesForSubscription(subID int64) ([]model.Inbound, error) {
+	return s.listInbounds(`WHERE id IN (SELECT entry_inbound_id FROM relays
+		WHERE enabled AND mode='server_detour' AND exit_type='external' AND exit_external_id IN
+		(SELECT id FROM external_nodes WHERE subscription_id=?))`, subID)
 }
 
 func (s *Store) DetourEntriesForInbound(id int64) ([]model.Inbound, error) {

@@ -133,6 +133,9 @@ func (s *Store) migrate() error {
 	if _, e = tx.Exec(`CREATE TABLE IF NOT EXISTS traffic_streams(node_id INTEGER NOT NULL REFERENCES nodes(id) ON DELETE CASCADE, stream TEXT NOT NULL, sequence INTEGER NOT NULL, PRIMARY KEY(node_id,stream))`); e != nil {
 		return e
 	}
+	if e = migrateExternalSubscriptions(tx); e != nil {
+		return e
+	}
 	return tx.Commit()
 }
 func (s *Store) Close() error { return s.DB.Close() }

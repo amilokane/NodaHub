@@ -38,21 +38,22 @@ type Backup struct {
 type BackupRow map[string]any
 
 type BackupData struct {
-	Sequences      map[string]int64      `json:"sequences,omitempty"`
-	TrafficStreams []backupTrafficStream `json:"traffic_streams,omitempty"`
-	Settings       map[string]string     `json:"settings"`
-	Certificates   []BackupRow           `json:"certificates"`
-	Nodes          []BackupRow           `json:"nodes"`
-	NodeRoutes     []BackupRow           `json:"node_routes"`
-	Inbounds       []BackupRow           `json:"inbounds"`
-	Users          []BackupRow           `json:"users"`
-	Templates      []BackupRow           `json:"sub_templates"`
-	ExternalNodes  []BackupRow           `json:"external_nodes"`
-	Relays         []BackupRow           `json:"relays"`
+	Sequences             map[string]int64             `json:"sequences,omitempty"`
+	TrafficStreams        []backupTrafficStream        `json:"traffic_streams,omitempty"`
+	ExternalSubscriptions []model.ExternalSubscription `json:"external_subscriptions,omitempty"`
+	Settings              map[string]string            `json:"settings"`
+	Certificates          []BackupRow                  `json:"certificates"`
+	Nodes                 []BackupRow                  `json:"nodes"`
+	NodeRoutes            []BackupRow                  `json:"node_routes"`
+	Inbounds              []BackupRow                  `json:"inbounds"`
+	Users                 []BackupRow                  `json:"users"`
+	Templates             []BackupRow                  `json:"sub_templates"`
+	ExternalNodes         []BackupRow                  `json:"external_nodes"`
+	Relays                []BackupRow                  `json:"relays"`
 }
 
 // Only configuration tables with AUTOINCREMENT travel in a backup.
-var backupSequenceTables = []string{"certificates", "nodes", "inbounds", "users", "sub_templates", "external_nodes", "relays"}
+var backupSequenceTables = []string{"certificates", "nodes", "inbounds", "users", "sub_templates", "external_subscriptions", "external_nodes", "relays"}
 
 // Watermarks belong to the quota snapshot: an unacknowledged batch can be
 // replayed after restoring a backup on another Hub.
@@ -133,6 +134,13 @@ func (s *Store) ExportBackup(ctx context.Context) (*Backup, error) {
 	if err = marks.Err(); err != nil {
 		return nil, err
 	}
+	extSubs, err := queryExternalSubscriptions(ctx, tx)
+	if err != nil {
+		return nil, err
+	}
+	if len(extSubs) > 0 {
+		data.ExternalSubscriptions = extSubs
+	}
 	for _, table := range data.tables() {
 		if err := exportRows(ctx, tx, table); err != nil {
 			return nil, err
@@ -192,7 +200,7 @@ func backupInteger(value any) (int64, bool) {
 func validBackupValue(col string, value any) bool {
 	if value == nil {
 		switch col {
-		case "cert_id", "exit_inbound_id", "exit_external_id", "last_seen_at", "last_reset_at":
+		case "cert_id", "exit_inbound_id", "exit_external_id", "subscription_id", "last_seen_at", "last_reset_at":
 			return true
 		default:
 			return false
@@ -200,7 +208,7 @@ func validBackupValue(col string, value any) bool {
 	}
 	n, integer := backupInteger(value)
 	switch col {
-	case "id", "node_id", "cert_id", "entry_inbound_id", "exit_inbound_id", "exit_external_id":
+	case "id", "node_id", "cert_id", "entry_inbound_id", "exit_inbound_id", "exit_external_id", "subscription_id":
 		return integer && n > 0 && n < math.MaxInt64
 	case "port", "share_port":
 		return integer && n >= 0 && n <= 65535 && (n > 0 || col == "share_port")
@@ -315,6 +323,14 @@ func (b *Backup) Validate() error {
 			return invalidField("traffic_streams", "watermark")
 		}
 	}
+	for _, es := range b.Data.ExternalSubscriptions {
+		if es.ID <= 0 || es.ID == math.MaxInt64 || strings.TrimSpace(es.Name) == "" || strings.TrimSpace(es.URL) == "" ||
+			es.SyncIntervalMinutes < 0 || es.LastSyncedAt < 0 || es.NodeCount < 0 ||
+			es.UploadBytes < 0 || es.DownloadBytes < 0 || es.TotalBytes < 0 || es.ExpireAt < 0 ||
+			es.CreatedAt.IsZero() || es.UpdatedAt.IsZero() {
+			return invalidField("external_subscriptions", "row")
+		}
+	}
 	for table, seq := range b.Data.Sequences {
 		if !slices.Contains(backupSequenceTables, table) || seq < 0 || seq == math.MaxInt64 {
 			return invalidField("sequences", table)
@@ -342,12 +358,20 @@ func (b *Backup) Validate() error {
 		cols := strings.Split(table.columns, ",")
 		for _, row := range *table.rows {
 			id, _ := backupInteger(row[cols[0]])
-			if len(row) != len(cols) {
+			_, hasSubID := row["subscription_id"]
+			optionalSubID := table.name == "external_nodes" && !hasSubID
+			if len(row) != len(cols) && !(optionalSubID && len(row) == len(cols)-1) {
 				return fmt.Errorf("%s row %d: %w", table.name, id, invalidField("data", table.name))
 			}
 			for _, col := range cols {
 				v, exists := row[col]
-				if !exists || !validBackupValue(col, v) {
+				if !exists {
+					if optionalSubID && col == "subscription_id" {
+						continue
+					}
+					return fmt.Errorf("%s row %d: %w", table.name, id, invalidField(table.name, col))
+				}
+				if !validBackupValue(col, v) {
 					return fmt.Errorf("%s row %d: %w", table.name, id, invalidField(table.name, col))
 				}
 			}
@@ -384,13 +408,28 @@ func (s *Store) RestoreBackup(ctx context.Context, b *Backup, connectedTokens ..
 	if err := retainStopTokens(ctx, tx, b.Data.Nodes, connectedTokens); err != nil {
 		return err
 	}
-	for _, name := range []string{"relays", "external_nodes", "inbounds", "node_kernels", "node_latency_latest", "node_latency_history", "node_routes", "traffic_hourly", "sub_pull_logs", "nodes", "certificates", "users", "sub_templates", "settings"} {
+	for _, name := range []string{"relays", "external_nodes", "external_subscriptions", "inbounds", "node_kernels", "node_latency_latest", "node_latency_history", "node_routes", "traffic_hourly", "sub_pull_logs", "nodes", "certificates", "users", "sub_templates", "settings"} {
 		if _, err := tx.ExecContext(ctx, "DELETE FROM "+name); err != nil {
 			return err
 		}
 	}
 	for k, v := range b.Data.Settings {
 		if _, err := tx.ExecContext(ctx, "INSERT INTO settings(key,value) VALUES(?,?)", k, v); err != nil {
+			return err
+		}
+	}
+	for _, es := range b.Data.ExternalSubscriptions {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO external_subscriptions
+			(id,name,url,user_agent,tags,filter_info,force_insecure,enabled,sync_interval_minutes,
+			 last_synced_at,node_count,last_error,upload_bytes,download_bytes,total_bytes,expire_at,created_at,updated_at)
+			VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+			es.ID, es.Name, es.URL, es.UserAgent, encodeTags(es.Tags), es.FilterInfo, es.ForceInsecure,
+			es.Enabled, es.SyncIntervalMinutes, es.LastSyncedAt, es.NodeCount, es.LastError,
+			es.UploadBytes, es.DownloadBytes, es.TotalBytes, es.ExpireAt, es.CreatedAt.UTC(), es.UpdatedAt.UTC()); err != nil {
+			var se *sqlite.Error
+			if errors.As(err, &se) && se.Code()&0xff == sqlite3.SQLITE_CONSTRAINT {
+				return fmt.Errorf("%w: conflicting data in external_subscriptions", ErrInvalidBackup)
+			}
 			return err
 		}
 	}

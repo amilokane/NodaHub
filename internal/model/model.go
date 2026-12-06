@@ -91,19 +91,41 @@ type NodeRouting struct {
 }
 
 type ExternalNode struct {
-	ID         int64     `json:"id"`
-	Name       string    `json:"name"`
-	Protocol   string    `json:"protocol"`
-	Host       string    `json:"host"`
-	Port       int       `json:"port"`
-	ConfigJSON string    `json:"config_json"`
-	RawURI     string    `json:"raw_uri"`
-	Tags       []string  `json:"tags"`
-	Enabled    bool      `json:"enabled"`
-	SortOrder  int       `json:"sort_order"`
-	Remark     string    `json:"remark"`
-	CreatedAt  time.Time `json:"created_at"`
-	UpdatedAt  time.Time `json:"updated_at"`
+	ID             int64     `json:"id"`
+	SubscriptionID *int64    `json:"subscription_id,omitempty"`
+	Name           string    `json:"name"`
+	Protocol       string    `json:"protocol"`
+	Host           string    `json:"host"`
+	Port           int       `json:"port"`
+	ConfigJSON     string    `json:"config_json"`
+	RawURI         string    `json:"raw_uri"`
+	Tags           []string  `json:"tags"`
+	Enabled        bool      `json:"enabled"`
+	SortOrder      int       `json:"sort_order"`
+	Remark         string    `json:"remark"`
+	CreatedAt      time.Time `json:"created_at"`
+	UpdatedAt      time.Time `json:"updated_at"`
+}
+
+type ExternalSubscription struct {
+	ID                  int64     `json:"id"`
+	Name                string    `json:"name"`
+	URL                 string    `json:"url"`
+	UserAgent           string    `json:"user_agent"`
+	Tags                []string  `json:"tags"`
+	FilterInfo          bool      `json:"filter_info"`
+	ForceInsecure       bool      `json:"force_insecure"`
+	Enabled             bool      `json:"enabled"`
+	SyncIntervalMinutes int       `json:"sync_interval_minutes"`
+	LastSyncedAt        int64     `json:"last_synced_at"`
+	NodeCount           int       `json:"node_count"`
+	LastError           string    `json:"last_error"`
+	UploadBytes         int64     `json:"upload_bytes"`
+	DownloadBytes       int64     `json:"download_bytes"`
+	TotalBytes          int64     `json:"total_bytes"`
+	ExpireAt            int64     `json:"expire_at"`
+	CreatedAt           time.Time `json:"created_at"`
+	UpdatedAt           time.Time `json:"updated_at"`
 }
 
 type ExternalNodeConfig struct {
@@ -404,6 +426,14 @@ func (n ExternalNode) MarshalJSON() ([]byte, error) {
 		n.Tags = []string{}
 	}
 	return json.Marshal(plain(n))
+}
+
+func (s ExternalSubscription) MarshalJSON() ([]byte, error) {
+	type plain ExternalSubscription
+	if s.Tags == nil {
+		s.Tags = []string{}
+	}
+	return json.Marshal(plain(s))
 }
 
 func (r Relay) MarshalJSON() ([]byte, error) {

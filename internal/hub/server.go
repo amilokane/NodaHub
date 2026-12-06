@@ -45,10 +45,12 @@ type Server struct {
 	syncLocks             [32]sync.Mutex
 	latencyProbes         nodeProbeLock
 	routeProbes           nodeProbeLock
+	subSyncOps            nodeProbeLock
 	classifier            *routeClassifier
 	tuningMu              sync.Mutex
 	tuningJobs            map[int64]*tuningJob
 	notificationClient    *http.Client
+	externalSubClient     *http.Client
 	notificationsInFlight sync.Map
 	offlineGrace          time.Duration
 	offline               map[int64]*offlineAlert // protected by WS.mu
@@ -61,6 +63,10 @@ type Server struct {
 
 func (s *Server) SetNotificationClient(c *http.Client) {
 	s.notificationClient = c
+}
+
+func (s *Server) SetExternalSubClient(c *http.Client) {
+	s.externalSubClient = c
 }
 
 func (s *Server) goBackground(fn func()) {
@@ -299,8 +305,14 @@ func NewServer(cfg config.HubConfig, store *db.Store, webFS fs.FS) *Server {
 	a.Get("/api/external-nodes", s.externalNodes)
 	a.Post("/api/external-nodes", s.externalNodes)
 	a.Post("/api/external-nodes/import", s.importExternalNodes)
+	a.Post("/api/external-nodes/batch-delete", s.batchDeleteExternalNodes)
 	a.Put("/api/external-nodes/{id}", s.externalNodes)
 	a.Delete("/api/external-nodes/{id}", s.externalNodes)
+	a.Get("/api/external-subscriptions", s.externalSubscriptions)
+	a.Post("/api/external-subscriptions", s.externalSubscriptions)
+	a.Put("/api/external-subscriptions/{id}", s.externalSubscriptions)
+	a.Delete("/api/external-subscriptions/{id}", s.externalSubscriptions)
+	a.Post("/api/external-subscriptions/{id}/sync", s.syncExternalSubscriptionHandler)
 	a.Get("/api/relays", s.relays)
 	a.Post("/api/relays", s.relays)
 	a.Put("/api/relays/{id}", s.relays)

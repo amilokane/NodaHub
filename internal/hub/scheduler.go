@@ -104,6 +104,9 @@ func (s *Server) StartScheduler(parent context.Context) func() {
 	start(6*time.Hour, func(now time.Time) error {
 		return s.renewDueCertificates(ctx, now)
 	})
+	start(5*time.Minute, func(now time.Time) error {
+		return s.syncDueExternalSubscriptions(ctx, now)
+	})
 	return func() { cancel(); wg.Wait() }
 }
 func (s *Server) renewDueCertificates(ctx context.Context, now time.Time) error {

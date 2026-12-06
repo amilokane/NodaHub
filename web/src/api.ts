@@ -205,6 +205,7 @@ export interface ExternalNodeConfig {
 }
 export interface ExternalNode {
   id: number;
+  subscription_id?: number;
   name: string;
   protocol: string;
   host: string;
@@ -217,6 +218,33 @@ export interface ExternalNode {
   remark: string;
   created_at: string;
   updated_at: string;
+}
+export interface ExternalSubscription {
+  id: number;
+  name: string;
+  url: string;
+  user_agent: string;
+  tags: string[];
+  filter_info: boolean;
+  force_insecure: boolean;
+  enabled: boolean;
+  sync_interval_minutes: number;
+  last_synced_at: number;
+  node_count: number;
+  last_error: string;
+  upload_bytes: number;
+  download_bytes: number;
+  total_bytes: number;
+  expire_at: number;
+  created_at: string;
+  updated_at: string;
+}
+export interface ExternalSubscriptionSyncResult {
+  subscription: ExternalSubscription;
+  synced: number;
+  filtered_info: number;
+  errors: string[];
+  sync_error?: string;
 }
 export interface Relay {
   id: number;

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/nodahub/nodahub/internal/db"
 	"github.com/nodahub/nodahub/internal/kernel/spec"
 	"github.com/nodahub/nodahub/internal/model"
 	"github.com/nodahub/nodahub/internal/notify"
@@ -152,7 +153,7 @@ func (s *Server) importExternalNodes(w http.ResponseWriter, r *http.Request) {
 	var errs []string
 	if subURL != "" {
 		var err error
-		nodes, errs, err = fetchAndParseSubscription(r.Context(), subURL, strings.TrimSpace(input.UserAgent))
+		nodes, errs, _, err = s.fetchAndParseSubscription(r.Context(), subURL, strings.TrimSpace(input.UserAgent))
 		if err != nil {
 			fail(w, http.StatusBadRequest, err.Error())
 			return
@@ -169,6 +170,56 @@ func (s *Server) importExternalNodes(w http.ResponseWriter, r *http.Request) {
 		nodes, errs = sub.ParseExternalImport(content)
 	}
 	filterInfo := input.FilterInfo == nil || *input.FilterInfo
+	nodes, filteredCount := prepareImportedNodes(nodes, filterInfo, input.ForceInsecure, input.Tags)
+	s.gate.Lock()
+	defer s.gate.Unlock()
+	imported, err := s.store.CreateExternalNodes(nodes)
+	if err != nil {
+		result(w, nil, err)
+		return
+	}
+	reply(w, http.StatusOK, map[string]any{"imported": imported, "errors": errs, "filtered_info": filteredCount})
+}
+
+func (s *Server) batchDeleteExternalNodes(w http.ResponseWriter, r *http.Request) {
+	var input struct {
+		IDs []int64 `json:"ids"`
+		All bool    `json:"all"`
+	}
+	if !body(w, r, &input) {
+		return
+	}
+	if !input.All && len(input.IDs) == 0 {
+		fail(w, http.StatusBadRequest, "ids or all is required")
+		return
+	}
+	s.gate.Lock()
+	defer s.gate.Unlock()
+	var (
+		entries []model.Inbound
+		deleted int64
+		err     error
+	)
+	if input.All {
+		entries, err = s.store.DetourEntriesForAllExternals()
+		if err == nil {
+			deleted, err = s.store.DeleteAllExternalNodes()
+		}
+	} else {
+		entries, err = s.store.DetourEntriesForExternals(input.IDs)
+		if err == nil {
+			deleted, err = s.store.DeleteExternalNodes(input.IDs)
+		}
+	}
+	if err != nil {
+		result(w, nil, err)
+		return
+	}
+	s.syncEntries(entries)
+	reply(w, http.StatusOK, map[string]any{"deleted": deleted})
+}
+
+func prepareImportedNodes(nodes []model.ExternalNode, filterInfo, forceInsecure bool, tags []string) ([]model.ExternalNode, int) {
 	filteredCount := 0
 	if filterInfo {
 		kept := make([]model.ExternalNode, 0, len(nodes))
@@ -181,20 +232,13 @@ func (s *Server) importExternalNodes(w http.ResponseWriter, r *http.Request) {
 		}
 		nodes = kept
 	}
-	if input.ForceInsecure {
+	if forceInsecure {
 		sub.ApplyForceInsecure(nodes)
 	}
 	for i := range nodes {
-		nodes[i].Tags = input.Tags
+		nodes[i].Tags = tags
 	}
-	s.gate.Lock()
-	defer s.gate.Unlock()
-	imported, err := s.store.CreateExternalNodes(nodes)
-	if err != nil {
-		result(w, nil, err)
-		return
-	}
-	reply(w, http.StatusOK, map[string]any{"imported": imported, "errors": errs, "filtered_info": filteredCount})
+	return nodes, filteredCount
 }
 
 func isSingleHTTPURL(raw string) bool {
@@ -205,14 +249,24 @@ func isSingleHTTPURL(raw string) bool {
 	return err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Hostname() != ""
 }
 
-func fetchAndParseSubscription(ctx context.Context, rawURL, userAgent string) ([]model.ExternalNode, []string, error) {
+func (s *Server) validateSubscriptionURL(rawURL string) error {
 	u, err := url.Parse(rawURL)
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" || u.User != nil {
-		return nil, nil, errors.New("invalid subscription URL (expected http:// or https://)")
+		return errors.New("invalid subscription URL (expected http:// or https://)")
+	}
+	if s.externalSubClient != nil {
+		return nil
 	}
 	host := strings.ToLower(strings.TrimSuffix(u.Hostname(), "."))
 	if host == "localhost" || strings.HasSuffix(host, ".localhost") || strings.HasSuffix(host, ".local") || strings.HasSuffix(host, ".internal") {
-		return nil, nil, errors.New("subscription URL must target a public host")
+		return errors.New("subscription URL must target a public host")
+	}
+	return nil
+}
+
+func (s *Server) subscriptionHTTPClient() *http.Client {
+	if s.externalSubClient != nil {
+		return s.externalSubClient
 	}
 	client := notify.SafeHTTPClient()
 	client.Timeout = 20 * time.Second
@@ -225,6 +279,14 @@ func fetchAndParseSubscription(ctx context.Context, rawURL, userAgent string) ([
 		}
 		return nil
 	}
+	return client
+}
+
+func (s *Server) fetchAndParseSubscription(ctx context.Context, rawURL, userAgent string) ([]model.ExternalNode, []string, db.SubscriptionSyncMeta, error) {
+	if err := s.validateSubscriptionURL(rawURL); err != nil {
+		return nil, nil, db.SubscriptionSyncMeta{}, err
+	}
+	client := s.subscriptionHTTPClient()
 	agents := []string{userAgent}
 	if userAgent == "" {
 		// Try Clash Meta UA first (rich YAML metadata), then fall back to v2rayN UA (Base64 URI list).
@@ -232,48 +294,107 @@ func fetchAndParseSubscription(ctx context.Context, rawURL, userAgent string) ([
 	}
 	var lastNodes []model.ExternalNode
 	var lastErrs []string
+	var lastMeta db.SubscriptionSyncMeta
 	var lastErr error
 	for _, ua := range agents {
-		bodyBytes, err := fetchSubscriptionBody(ctx, client, rawURL, ua)
+		bodyBytes, meta, err := fetchSubscriptionBody(ctx, client, rawURL, ua)
 		if err != nil {
 			lastErr = err
 			continue
 		}
 		nodes, errs := sub.ParseExternalImport(string(bodyBytes))
 		if len(nodes) > 0 {
-			return nodes, errs, nil
+			return nodes, errs, meta, nil
 		}
-		lastNodes, lastErrs = nodes, errs
+		lastNodes, lastErrs, lastMeta = nodes, errs, meta
 	}
 	if lastErr != nil && len(lastNodes) == 0 && len(lastErrs) == 0 {
-		return nil, nil, fmt.Errorf("failed to fetch subscription: %w", lastErr)
+		return nil, nil, db.SubscriptionSyncMeta{}, fmt.Errorf("failed to fetch subscription: %w", lastErr)
 	}
-	return lastNodes, lastErrs, nil
+	return lastNodes, lastErrs, lastMeta, nil
 }
 
-func fetchSubscriptionBody(ctx context.Context, client *http.Client, rawURL, ua string) ([]byte, error) {
+func fetchSubscriptionBody(ctx context.Context, client *http.Client, rawURL, ua string) ([]byte, db.SubscriptionSyncMeta, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
 	if err != nil {
-		return nil, err
+		return nil, db.SubscriptionSyncMeta{}, err
 	}
 	if ua != "" {
 		req.Header.Set("User-Agent", ua)
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return nil, err
+		return nil, db.SubscriptionSyncMeta{}, err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, fmt.Errorf("subscription server returned HTTP %d", resp.StatusCode)
+		return nil, db.SubscriptionSyncMeta{}, fmt.Errorf("subscription server returned HTTP %d", resp.StatusCode)
 	}
 	const maxSubBytes = 8 << 20
 	data, err := io.ReadAll(io.LimitReader(resp.Body, maxSubBytes+1))
 	if err != nil {
-		return nil, err
+		return nil, db.SubscriptionSyncMeta{}, err
 	}
 	if len(data) > maxSubBytes {
-		return nil, errors.New("subscription response exceeds 8 MiB limit")
+		return nil, db.SubscriptionSyncMeta{}, errors.New("subscription response exceeds 8 MiB limit")
 	}
-	return data, nil
+	meta := parseSubscriptionUserinfo(resp.Header.Get("Subscription-Userinfo"))
+	return data, meta, nil
+}
+
+// parseSubscriptionUserinfo parses the standard airport response header, e.g.:
+// "upload=12345; download=67890; total=107374182400; expire=1799999999".
+func parseSubscriptionUserinfo(header string) db.SubscriptionSyncMeta {
+	var meta db.SubscriptionSyncMeta
+	header = strings.TrimSpace(header)
+	if header == "" {
+		return meta
+	}
+	for _, part := range strings.Split(header, ";") {
+		k, v, ok := strings.Cut(part, "=")
+		if !ok {
+			continue
+		}
+		k = strings.ToLower(strings.TrimSpace(k))
+		v = strings.TrimSpace(v)
+		if v == "" {
+			continue
+		}
+		n, err := parseNonNegInt64(v)
+		if err != nil {
+			continue
+		}
+		switch k {
+		case "upload":
+			meta.UploadBytes = n
+			meta.HasUserinfo = true
+		case "download":
+			meta.DownloadBytes = n
+			meta.HasUserinfo = true
+		case "total":
+			meta.TotalBytes = n
+			meta.HasUserinfo = true
+		case "expire":
+			meta.ExpireAt = n
+			meta.HasUserinfo = true
+		}
+	}
+	return meta
+}
+
+func parseNonNegInt64(raw string) (int64, error) {
+	if n, err := strconv.ParseInt(raw, 10, 64); err == nil {
+		if n < 0 {
+			return 0, nil
+		}
+		return n, nil
+	}
+	f, err := strconv.ParseFloat(raw, 64)
+	if err != nil {
+		return 0, err
+	}
+	if f < 0 {
+		return 0, nil
+	}
+	return int64(f), nil
 }
