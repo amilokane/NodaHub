@@ -72,6 +72,79 @@ func TestTrafficOutboxReplaysAfterRestart(t *testing.T) {
 		t.Fatal("committed batch still present", err)
 	}
 }
+func TestFullOutboxKeepsPendingAckAndRecordsLoss(t *testing.T) {
+	dir := t.TempDir()
+	box, err := openOutbox(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if box != nil {
+			box.db.Close()
+		}
+	}()
+	if _, err := box.db.Exec(`WITH RECURSIVE nums(i) AS
+		(VALUES(1) UNION ALL SELECT i+1 FROM nums WHERE i<?)
+		INSERT INTO batches(entries) SELECT CAST('[{"upload":1}]' AS BLOB) FROM nums`, maxOutboxBatches); err != nil {
+		t.Fatal(err)
+	}
+	first, err := box.next()
+	if err != nil || first == nil {
+		t.Fatal(first, err)
+	}
+	var c TrafficCollector
+	c.addAt(123, key{userID: 17}, 5, 4)
+	if err = box.store(&c); err != nil {
+		t.Fatal(err)
+	}
+	var tail []byte
+	if err = box.db.QueryRow("SELECT entries FROM batches ORDER BY sequence DESC LIMIT 1").Scan(&tail); err != nil {
+		t.Fatal(err)
+	}
+	var entries []p.TrafficReportPayload
+	if err = json.Unmarshal(tail, &entries); err != nil || len(entries) != 2 || entries[1].CollectedAt != 123 || entries[1].UserID != 17 {
+		t.Fatal("tail did not retain original samples", entries, err)
+	}
+	// A tail that has reached the wire size budget cannot accept a new sample.
+	full, err := json.Marshal([]p.TrafficReportPayload{{UserIdentifier: strings.Repeat("a", maxTrafficBatchBytes-50), Upload: 1}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = box.db.Exec("UPDATE batches SET entries=? WHERE sequence=(SELECT MAX(sequence) FROM batches)", full); err != nil {
+		t.Fatal(err)
+	}
+	c.addAt(time.Now().UnixNano(), key{userID: 1}, 7, 13)
+	if err = box.store(&c); err != nil || len(c.pending) != 0 {
+		t.Fatal(len(c.pending), err)
+	}
+	box.db.Close()
+	box, err = openOutbox(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var batches, upload, download int64
+	err = box.db.QueryRow("SELECT batches,upload,download FROM overflow WHERE id=1").Scan(&batches, &upload, &download)
+	if err != nil || batches != 1 || upload != 7 || download != 13 {
+		t.Fatal(batches, upload, download, err)
+	}
+	pending, err := box.next()
+	if err != nil || pending == nil || pending.RequestID != first.RequestID {
+		t.Fatal("pending delivery changed", err)
+	}
+	if err = box.acknowledge(first.RequestID); err != nil {
+		t.Fatal(err)
+	}
+	c.addAt(time.Now().UnixNano(), key{userID: 1}, 3, 1)
+	if err = box.store(&c); err != nil {
+		t.Fatal(err)
+	}
+	var newest, size int
+	err = box.db.QueryRow("SELECT MAX(sequence),COUNT(*) FROM batches").Scan(&newest, &size)
+	if err != nil || newest != maxOutboxBatches+1 || size != maxOutboxBatches {
+		t.Fatal("queue did not resume", newest, size, err)
+	}
+}
+
 func TestSingboxTrafficWithRealKernel(t *testing.T) {
 	testRealKernel(t, "singbox", "NODAHUB_TEST_SINGBOX")
 }

@@ -33,7 +33,7 @@ func notificationServer(t *testing.T, handler http.HandlerFunc) *Server {
 	}
 	m.Telegram.Enabled = true
 	m.Telegram.BotToken, m.Telegram.ChatID, m.Telegram.APIBase = "123:secret", "1234", mock.URL
-	if err := store.SetMany(m); err != nil {
+	if err := store.SetManyWithProbeChanges(m, nil); err != nil {
 		t.Fatal(err)
 	}
 	s := NewServer(config.HubConfig{}, store, nil)
@@ -98,14 +98,14 @@ func TestNotificationCooldownAndRetry(t *testing.T) {
 		t.Fatal(err)
 	}
 	m.Telegram.Events.LatencyAlert = false
-	if err := s.store.SetMany(m); err != nil {
+	if err := s.store.SetManyWithProbeChanges(m, nil); err != nil {
 		t.Fatal(err)
 	}
 	if <-s.notifyEvent("latency_alert", "node:13", "probe", "slow", time.Hour) {
 		t.Fatal("disabled event sent")
 	}
 	m.Telegram.Enabled = false
-	if err := s.store.SetMany(m); err != nil {
+	if err := s.store.SetManyWithProbeChanges(m, nil); err != nil {
 		t.Fatal(err)
 	}
 	if <-s.notifyEvent("quota_alert", "user:1:warn", "quota", "warning", time.Hour) {
@@ -193,7 +193,7 @@ func TestScheduledAndLatencyAlerts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	u, err := s.store.SaveUser(model.User{Enabled: true, Username: "alice", TrafficLimit: 100, ExpireAt: expires.Unix()})
+	u, err := s.store.CreateUser(model.User{Enabled: true, Username: "alice", TrafficLimit: 100, ExpireAt: expires.Unix()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -219,7 +219,7 @@ func TestScheduledAndLatencyAlerts(t *testing.T) {
 		t.Fatal(err)
 	}
 	settings.LatencyTargets = []model.LatencyTarget{{Name: "probe", Host: "192.0.2.3", Port: 443, Enabled: true}}
-	if err := s.store.SetMany(settings); err != nil {
+	if err := s.store.SetManyWithProbeChanges(settings, nil); err != nil {
 		t.Fatal(err)
 	}
 	points := model.NodeLatency{UpdatedAt: now.Unix(), Points: []model.LatencyPointResult{{Name: "probe", OK: true, LatencyMs: 299, LossPct: 29}}}

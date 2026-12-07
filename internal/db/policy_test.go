@@ -28,7 +28,7 @@ func TestRestorePreservesAllIDHighWaterMarks(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	user, err := store.SaveUser(model.User{Username: "restored"})
+	user, err := store.CreateUser(model.User{Username: "restored"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -108,7 +108,7 @@ func TestDeleteAndRestorePrunePolicyReferences(t *testing.T) {
 		{"mixed", `{"mode":"filtered","node_ids":[1,2],"inbound_ids":[1,2],"deny_nodes":[1,2],"deny_inbounds":[1,2]}`},
 		{"protocol", `{"mode":"filtered","node_ids":[],"inbound_ids":[],"protocols":["vmess"]}`},
 	} {
-		u, err := store.SaveUser(model.User{Username: tc.username})
+		u, err := store.CreateUser(model.User{Username: tc.username})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -179,7 +179,7 @@ func TestDeleteRollsBackIfPolicyUpdateFails(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.SaveUser(model.User{Username: "user", Policy: model.AccessPolicy{
+	if _, err := store.CreateUser(model.User{Username: "user", Policy: model.AccessPolicy{
 		Mode: "filtered", InboundIDs: []int64{in.ID},
 	}}); err != nil {
 		t.Fatal(err)

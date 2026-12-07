@@ -11,6 +11,7 @@ const configRetryInterval = 5 * time.Second
 
 type kernelSyncState struct {
 	hash       string
+	sizeError  string
 	syncing    bool
 	retryAfter time.Time
 }

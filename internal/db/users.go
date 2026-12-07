@@ -111,32 +111,25 @@ func (s *Store) PatchUser(id int64, p UserPatch) (model.User, error) {
 	return s.GetUser(id)
 }
 
-func (s *Store) SaveUser(u model.User) (model.User, error) {
+func (s *Store) CreateUser(u model.User) (model.User, error) {
 	p, e := json.Marshal(u.Policy)
 	if e != nil {
 		return u, e
 	}
 	now := time.Now().UTC()
-	if u.ID == 0 {
-		if u.UUID == "" {
-			u.UUID = uuid.NewString()
-		}
-		if u.Password == "" {
-			u.Password = crypto.RandomHex(16)
-		}
-		r, e := s.DB.Exec(`INSERT INTO users(username,sub_token,uuid,password,enabled,traffic_limit,reset_day,expire_at,policy_json,remark,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`, u.Username, crypto.RandomHex(32), u.UUID, u.Password, u.Enabled, u.TrafficLimit, u.ResetDay, u.ExpireAt, string(p), u.Remark, now, now)
-		if e != nil {
-			return u, e
-		}
-		u.ID, e = r.LastInsertId()
-		if e != nil {
-			return u, e
-		}
-	} else {
-		e = affected(s.DB.Exec(`UPDATE users SET username=?,uuid=?,password=?,enabled=?,traffic_limit=?,reset_day=?,expire_at=?,policy_json=?,remark=?,updated_at=? WHERE id=?`, u.Username, u.UUID, u.Password, u.Enabled, u.TrafficLimit, u.ResetDay, u.ExpireAt, string(p), u.Remark, now, u.ID))
-		if e != nil {
-			return u, e
-		}
+	if u.UUID == "" {
+		u.UUID = uuid.NewString()
+	}
+	if u.Password == "" {
+		u.Password = crypto.RandomHex(16)
+	}
+	r, e := s.DB.Exec(`INSERT INTO users(username,sub_token,uuid,password,enabled,traffic_limit,reset_day,expire_at,policy_json,remark,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`, u.Username, crypto.RandomHex(32), u.UUID, u.Password, u.Enabled, u.TrafficLimit, u.ResetDay, u.ExpireAt, string(p), u.Remark, now, now)
+	if e != nil {
+		return u, e
+	}
+	u.ID, e = r.LastInsertId()
+	if e != nil {
+		return u, e
 	}
 	return s.GetUser(u.ID)
 }

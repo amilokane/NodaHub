@@ -4,16 +4,77 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/gorilla/websocket"
 	"github.com/nodahub/nodahub/internal/agent"
 	"github.com/nodahub/nodahub/internal/config"
 	"github.com/nodahub/nodahub/internal/model"
 	p "github.com/nodahub/nodahub/internal/protocol"
+	"github.com/nodahub/nodahub/internal/version"
 )
+
+func TestConfigMessageLimitAcrossAgentUpgrade(t *testing.T) {
+	f := setup(t)
+	node, err := f.store.CreateNode(model.Node{Name: "edge", Enabled: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	large := map[string]string{"config": strings.Repeat("a", p.LegacyConfigMessageBytes)}
+	legacy, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(f.url, "http")+"/ws/agent",
+		http.Header{"Authorization": []string{"Bearer " + node.Token}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer legacy.Close()
+	waitHello := func(version string) {
+		t.Helper()
+		deadline := time.Now().Add(3 * time.Second)
+		for time.Now().Before(deadline) {
+			n, err := f.store.GetNode(node.ID)
+			if err == nil && n.AgentVersion == version {
+				return
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		t.Fatalf("missing hello with version %s", version)
+	}
+	hello, _ := p.NewEnvelope(p.Hello, "", p.HelloPayload{AgentVersion: "legacy"})
+	if err := legacy.WriteJSON(hello); err != nil {
+		t.Fatal(err)
+	}
+	waitHello("legacy")
+	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
+	defer cancel()
+	if _, err = f.s.WS.SendCommand(ctx, node.ID, p.PushKernelConfig, large); err == nil || !strings.Contains(err.Error(), "upgrade the Agent") {
+		t.Fatal("legacy size limit", err)
+	}
+	// The same legacy connection can still deliver heartbeats and commands.
+	hello, _ = p.NewEnvelope(p.Hello, "", p.HelloPayload{AgentVersion: "still-connected"})
+	if err := legacy.WriteJSON(hello); err != nil {
+		t.Fatal(err)
+	}
+	waitHello("still-connected")
+	legacy.Close()
+	newClient := agent.Client{
+		Config: config.AgentConfig{HubURL: f.url, NodeToken: node.Token, HeartbeatInterval: time.Hour},
+		Handler: func(ctx context.Context, env p.Envelope) (p.Envelope, error) {
+			return p.NewEnvelope(p.ConfigAck, env.RequestID, p.ConfigAckPayload{CommandAckPayload: p.CommandAckPayload{OK: true}})
+		},
+	}
+	done := make(chan struct{})
+	go func() { defer close(done); newClient.Run(ctx) }()
+	defer func() { cancel(); <-done }()
+	waitHello(version.Version)
+	reply, err := f.s.WS.SendCommand(ctx, node.ID, p.PushKernelConfig, large)
+	if err != nil || reply.Type != p.ConfigAck {
+		t.Fatal("negotiated size limit", reply.Type, err)
+	}
+}
 
 func TestHeartbeatRetriesFailedRevocation(t *testing.T) {
 	f := setup(t)
@@ -27,7 +88,7 @@ func TestHeartbeatRetriesFailedRevocation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	user, err := f.store.SaveUser(model.User{Username: "metered", Enabled: true})
+	user, err := f.store.CreateUser(model.User{Username: "metered", Enabled: true})
 	if err != nil {
 		t.Fatal(err)
 	}

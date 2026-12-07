@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"github.com/nodahub/nodahub/internal/crypto"
 	"gopkg.in/yaml.v3"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -13,15 +14,15 @@ import (
 )
 
 type HubConfig struct {
-	Host           string   `yaml:"host"`
-	Port           int      `yaml:"port"`
-	DataDir        string   `yaml:"data_dir"`
-	AdminUser      string   `yaml:"admin_user"`
-	AdminPass      string   `yaml:"admin_pass,omitempty"`
-	JWTSecret      string   `yaml:"jwt_secret"`
-	TrustProxy     bool     `yaml:"trust_proxy"`
-	TrustedProxies []string `yaml:"trusted_proxies"`
-	CORSOrigins    []string `yaml:"cors_origins"`
+	Host           string         `yaml:"host"`
+	Port           int            `yaml:"port"`
+	DataDir        string         `yaml:"data_dir"`
+	AdminUser      string         `yaml:"admin_user"`
+	AdminPass      string         `yaml:"admin_pass,omitempty"`
+	JWTSecret      string         `yaml:"jwt_secret"`
+	TrustProxy     bool           `yaml:"trust_proxy"`
+	TrustedProxies []netip.Prefix `yaml:"trusted_proxies"`
+	CORSOrigins    []string       `yaml:"cors_origins"`
 }
 type AgentConfig struct {
 	HubURL            string        `yaml:"hub_url"`
@@ -102,9 +103,17 @@ func LoadHub(args []string) (HubConfig, error) {
 	}
 	if m["trusted_proxies"] != "" {
 		for _, part := range strings.Split(m["trusted_proxies"], ",") {
-			if p := strings.TrimSpace(part); p != "" {
-				c.TrustedProxies = append(c.TrustedProxies, p)
+			item := strings.TrimSpace(part)
+			prefix, err := netip.ParsePrefix(item)
+			if err != nil {
+				addr, err := netip.ParseAddr(item)
+				if err != nil || addr.Zone() != "" {
+					return c, fmt.Errorf("invalid trusted_proxies entry %q", item)
+				}
+				addr = addr.Unmap()
+				prefix = netip.PrefixFrom(addr, addr.BitLen())
 			}
+			c.TrustedProxies = append(c.TrustedProxies, prefix)
 		}
 	}
 	if m["cors_origins"] != "" {

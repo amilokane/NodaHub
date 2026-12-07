@@ -75,7 +75,7 @@ func TestStore(t *testing.T) {
 		t.Fatal(m, e)
 	}
 	m.SubPath = "feed"
-	if e = s.SetMany(m); e != nil {
+	if e = s.SetManyWithProbeChanges(m, nil); e != nil {
 		t.Fatal(e)
 	}
 	m, e = s.GetAll()

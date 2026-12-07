@@ -29,7 +29,7 @@ func TestRestoreDiscardsPendingLatencyAndPeerReports(t *testing.T) {
 		t.Fatal(err)
 	}
 	settings.LatencyTargets = []model.LatencyTarget{{Name: "same", Host: "example.test", Port: 443, Enabled: true}}
-	if err := store.SetMany(settings); err != nil {
+	if err := store.SetManyWithProbeChanges(settings, nil); err != nil {
 		t.Fatal(err)
 	}
 	targets := resolveNodeTargets(settings.LatencyTargets, n)

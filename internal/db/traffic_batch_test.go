@@ -19,7 +19,7 @@ func TestDelayedBatchAcrossMonthlyReset(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	u, err := s.SaveUser(model.User{Username: "alice", ResetDay: 1, TrafficLimit: 100, Policy: model.AccessPolicy{Mode: "all"}})
+	u, err := s.CreateUser(model.User{Username: "alice", ResetDay: 1, TrafficLimit: 100, Policy: model.AccessPolicy{Mode: "all"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -89,7 +89,7 @@ func TestMissedMonthlyResetAfterShortMonth(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	u, err := s.SaveUser(model.User{Username: "alice", ResetDay: 31})
+	u, err := s.CreateUser(model.User{Username: "alice", ResetDay: 31})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -130,7 +130,7 @@ func TestFirstNewCycleBatchRollsQuotaBeforeScheduler(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	u, err := s.SaveUser(model.User{Username: "alice", TrafficLimit: 100, ResetDay: 1})
+	u, err := s.CreateUser(model.User{Username: "alice", TrafficLimit: 100, ResetDay: 1})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -182,7 +182,7 @@ func TestManualUserResetIndependentOfNode(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	u, err := s.SaveUser(model.User{Username: "alice", ResetDay: 25})
+	u, err := s.CreateUser(model.User{Username: "alice", ResetDay: 25})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -216,21 +216,21 @@ func TestDelayedTrafficAfterRenameAndNameReuse(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	u, err := s.SaveUser(model.User{Username: "old", TrafficLimit: 100})
+	u, err := s.CreateUser(model.User{Username: "old", TrafficLimit: 100})
 	if err != nil {
 		t.Fatal(err)
 	}
 	now := time.Now().UTC()
 	pending := p.TrafficReportPayload{UserID: u.ID, UserIdentifier: "old", Upload: 105, CollectedAt: now.UnixNano()}
 	u.Username = "renamed"
-	if _, err = s.SaveUser(u); err != nil {
+	if _, err = s.PatchUser(u.ID, UserPatch{Username: &u.Username}); err != nil {
 		t.Fatal(err)
 	}
-	other, err := s.SaveUser(model.User{Username: "old"})
+	other, err := s.CreateUser(model.User{Username: "old"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	deleted, err := s.SaveUser(model.User{Username: "removed"})
+	deleted, err := s.CreateUser(model.User{Username: "removed"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -270,7 +270,7 @@ func TestBookBatchOnceAcrossRestore(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	user, err := store.SaveUser(model.User{Username: "alice", Enabled: true})
+	user, err := store.CreateUser(model.User{Username: "alice", Enabled: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -315,6 +315,35 @@ func TestBookBatchOnceAcrossRestore(t *testing.T) {
 	err = store.DB.QueryRow("SELECT coalesce(sum(upload+download),0) FROM traffic_hourly WHERE inbound_id=?", in.ID).Scan(&protocolBytes)
 	if err != nil || protocolBytes != 20 {
 		t.Fatal(protocolBytes, err)
+	}
+}
+
+func TestDefaultCredentialAndPersonalDefaultAccounting(t *testing.T) {
+	s := proxyStore(t)
+	node, err := s.CreateNode(model.Node{Name: "edge", Enabled: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	user, err := s.CreateUser(model.User{Username: "default", Enabled: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	entries := []p.TrafficReportPayload{
+		{UserIdentifier: "default", Upload: 11}, // pre-upgrade, ambiguous
+		{UserIdentifier: "@nodahub-relay:default", Upload: 17},
+		{UserIdentifier: model.KernelStatsName(user.ID, user.Username), Upload: 5}, // old agent with new config
+		{UserID: user.ID, Upload: 7},
+	}
+	if _, err = s.BookTraffic(node.ID, entries, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	node, err = s.GetNode(node.ID)
+	if err != nil || node.TrafficUsed != 40 {
+		t.Fatal(node.TrafficUsed, err)
+	}
+	user, err = s.GetUser(user.ID)
+	if err != nil || user.TrafficUsed != 12 {
+		t.Fatal(user.TrafficUsed, err)
 	}
 }
 

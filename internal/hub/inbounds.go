@@ -377,7 +377,7 @@ func (s *Server) desired(id int64, t string) (v p.PushKernelConfigPayload, e err
 				if v.StatsUserIDs[tag] == nil {
 					v.StatsUserIDs[tag] = make(map[string]int64)
 				}
-				v.StatsUserIDs[tag][u.Username] = u.ID
+				v.StatsUserIDs[tag][model.KernelStatsName(u.ID, u.Username)] = u.ID
 			}
 		}
 	}
@@ -434,6 +434,13 @@ func (s *Server) syncKernel(ctx context.Context, id int64, t string, session *pe
 		m.mu.Lock()
 		state.syncing = false
 		state.retryAfter = time.Now().Add(configRetryInterval)
+		state.sizeError = ""
+		if errors.Is(err, errConfigMessageSize) {
+			state.sizeError = err.Error()
+			// Edits and new sessions retry immediately. An unchanged oversized
+			// configuration only needs the periodic discovery pass.
+			state.retryAfter = time.Now().Add(5 * time.Minute)
+		}
 		if err != nil {
 			// An empty expected hash also marks render/send failures for retry,
 			// even if the Agent omitted kernel telemetry on its heartbeat.

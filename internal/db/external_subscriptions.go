@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"strings"
 	"time"
 
 	"github.com/nodahub/nodahub/internal/model"
@@ -128,8 +129,67 @@ type SubscriptionSyncMeta struct {
 	ExpireAt      int64
 }
 
-// ReplaceSubscriptionNodes atomically replaces all external nodes belonging to
-// a subscription and records its latest sync metadata.
+type subscriptionEndpoint struct {
+	protocol, host string
+	port           int
+	name, config   string
+}
+
+// Feed formats have no persistent node ID. Preserve exact matches first,
+// including repeated entries. A rename or credential rotation can be matched
+// when the remaining name or configuration identifies just one endpoint.
+func matchSubscriptionNodes(old, fresh []model.ExternalNode) (ids []int64, removed []int64) {
+	ids = make([]int64, len(fresh))
+	used := make([]bool, len(old))
+	match := func(name, config, exact bool) {
+		key := func(n model.ExternalNode) subscriptionEndpoint {
+			k := subscriptionEndpoint{protocol: n.Protocol, host: strings.ToLower(n.Host), port: n.Port}
+			if name {
+				k.name = n.Name
+			}
+			if config {
+				k.config = n.ConfigJSON
+			}
+			return k
+		}
+		existing := make(map[subscriptionEndpoint][]int)
+		for i, n := range old {
+			if !used[i] {
+				k := key(n)
+				existing[k] = append(existing[k], i)
+			}
+		}
+		pending := make(map[subscriptionEndpoint][]int)
+		for i, n := range fresh {
+			if ids[i] == 0 {
+				k := key(n)
+				pending[k] = append(pending[k], i)
+			}
+		}
+		for k, next := range pending {
+			prev := existing[k]
+			if !exact && (len(prev) != 1 || len(next) != 1) {
+				continue
+			}
+			for i := range min(len(prev), len(next)) {
+				ids[next[i]] = old[prev[i]].ID
+				used[prev[i]] = true
+			}
+		}
+	}
+	match(true, true, true)
+	match(true, false, false)
+	match(false, true, false)
+	for i, n := range old {
+		if !used[i] {
+			removed = append(removed, n.ID)
+		}
+	}
+	return ids, removed
+}
+
+// ReplaceSubscriptionNodes reconciles a complete feed in one transaction.
+// Retained IDs keep both client chains and server detours bound to their exit.
 func (s *Store) ReplaceSubscriptionNodes(subID int64, nodes []model.ExternalNode, meta SubscriptionSyncMeta) (model.ExternalSubscription, []model.ExternalNode, error) {
 	tx, err := s.DB.Begin()
 	if err != nil {
@@ -140,12 +200,27 @@ func (s *Store) ReplaceSubscriptionNodes(subID int64, nodes []model.ExternalNode
 	if err := tx.QueryRow(`SELECT 1 FROM external_subscriptions WHERE id=?`, subID).Scan(&exists); err != nil {
 		return model.ExternalSubscription{}, nil, err
 	}
-	if _, err := tx.Exec(`DELETE FROM external_nodes WHERE subscription_id=?`, subID); err != nil {
+	rows, err := tx.Query(`SELECT `+externalNodeCols+` FROM external_nodes WHERE subscription_id=? ORDER BY id`, subID)
+	if err != nil {
 		return model.ExternalSubscription{}, nil, err
 	}
+	old, err := readExternalNodes(rows)
+	if err != nil {
+		return model.ExternalSubscription{}, nil, err
+	}
+	ids, removed := matchSubscriptionNodes(old, nodes)
+	for _, id := range removed {
+		if _, err := tx.Exec("DELETE FROM external_nodes WHERE id=?", id); err != nil {
+			return model.ExternalSubscription{}, nil, err
+		}
+	}
 	stmt, err := tx.Prepare(`INSERT INTO external_nodes
-		(name,protocol,host,port,config_json,raw_uri,tags,enabled,sort_order,remark,created_at,updated_at,subscription_id)
-		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING ` + externalNodeCols)
+		(id,name,protocol,host,port,config_json,raw_uri,tags,enabled,sort_order,remark,created_at,updated_at,subscription_id)
+		VALUES(NULLIF(?,0),?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET
+		 name=excluded.name,protocol=excluded.protocol,host=excluded.host,port=excluded.port,
+		 config_json=excluded.config_json,raw_uri=excluded.raw_uri,tags=excluded.tags,enabled=excluded.enabled,
+		 sort_order=excluded.sort_order,remark=excluded.remark,updated_at=excluded.updated_at
+		RETURNING ` + externalNodeCols)
 	if err != nil {
 		return model.ExternalSubscription{}, nil, err
 	}
@@ -161,7 +236,7 @@ func (s *Store) ReplaceSubscriptionNodes(subID int64, nodes []model.ExternalNode
 		if sortOrder == 0 {
 			sortOrder = i
 		}
-		row, err := scanExternalNode(stmt.QueryRow(n.Name, n.Protocol, n.Host, n.Port, n.ConfigJSON,
+		row, err := scanExternalNode(stmt.QueryRow(ids[i], n.Name, n.Protocol, n.Host, n.Port, n.ConfigJSON,
 			n.RawURI, encodeTags(n.Tags), n.Enabled, sortOrder, n.Remark, now, now, subID))
 		if err != nil {
 			return model.ExternalSubscription{}, nil, err

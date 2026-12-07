@@ -231,7 +231,9 @@ func (b Base) NormalizeInbound(i *model.Inbound) error {
 func Credentials(ctx RenderContext, i model.Inbound, c InboundConfig) []model.User {
 	us := ctx.Users[i.ID]
 	if len(us) == 0 && (c.DefaultUUID != "" || c.ServerPassword != "") {
-		return []model.User{{Username: "default", UUID: c.DefaultUUID, Password: c.ServerPassword}}
+		// Use the reserved service-identity namespace so even older agents
+		// reporting names cannot charge a real account named "default".
+		return []model.User{{Username: "@nodahub-relay:default", UUID: c.DefaultUUID, Password: c.ServerPassword}}
 	}
 	// SS2022 AES requires fixed-size identity keys. Preserve explicit PSKs and
 	// derive a method-sized identity from an ordinary generated user password.

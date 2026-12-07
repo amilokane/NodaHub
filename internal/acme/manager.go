@@ -79,51 +79,76 @@ func (a *account) GetRegistration() *registration.Resource { return a.reg }
 func (i *LegoIssuer) accountKey(email string) (*ecdsa.PrivateKey, error) {
 	i.mu.Lock()
 	defer i.mu.Unlock()
+	email = strings.ToLower(strings.TrimSpace(email))
 	if key := i.accounts[email]; key != nil {
 		return key, nil
 	}
-	var keyPath string
-	if i.dataDir != "" {
-		sum := sha256.Sum256([]byte(strings.ToLower(strings.TrimSpace(email))))
-		keyPath = filepath.Join(i.dataDir, "acme-accounts", hex.EncodeToString(sum[:16])+".key")
-		if raw, err := os.ReadFile(keyPath); err == nil {
-			if blk, _ := pem.Decode(raw); blk != nil {
-				if parsed, err := x509.ParseECPrivateKey(blk.Bytes); err == nil {
-					if i.accounts == nil {
-						i.accounts = make(map[string]*ecdsa.PrivateKey)
-					}
-					i.accounts[email] = parsed
-					return parsed, nil
-				}
-			}
+	var key *ecdsa.PrivateKey
+	var err error
+	if i.dataDir == "" {
+		key, err = ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	} else {
+		sum := sha256.Sum256([]byte(email))
+		path := filepath.Join(i.dataDir, "acme-accounts", hex.EncodeToString(sum[:16])+".key")
+		key, err = loadAccountKey(path)
+		if errors.Is(err, os.ErrNotExist) {
+			key, err = createAccountKey(path)
 		}
 	}
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
-		return nil, err
-	}
-	if keyPath != "" {
-		if der, err := x509.MarshalECPrivateKey(key); err == nil {
-			dir := filepath.Dir(keyPath)
-			if err := os.MkdirAll(dir, 0700); err == nil {
-				if tmp, err := os.CreateTemp(dir, "acct-*.tmp"); err == nil {
-					_ = tmp.Chmod(0600)
-					pemBytes := pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: der})
-					_, werr := tmp.Write(pemBytes)
-					cerr := tmp.Close()
-					if werr == nil && cerr == nil {
-						_ = os.Rename(tmp.Name(), keyPath)
-					} else {
-						_ = os.Remove(tmp.Name())
-					}
-				}
-			}
-		}
+		return nil, fmt.Errorf("ACME account key: %w", err)
 	}
 	if i.accounts == nil {
 		i.accounts = make(map[string]*ecdsa.PrivateKey)
 	}
 	i.accounts[email] = key
+	return key, nil
+}
+
+func loadAccountKey(path string) (*ecdsa.PrivateKey, error) {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	block, _ := pem.Decode(raw)
+	if block == nil {
+		return nil, errors.New("invalid account key PEM")
+	}
+	return x509.ParseECPrivateKey(block.Bytes)
+}
+
+func createAccountKey(path string) (*ecdsa.PrivateKey, error) {
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		return nil, err
+	}
+	der, err := x509.MarshalECPrivateKey(key)
+	if err != nil {
+		return nil, err
+	}
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return nil, err
+	}
+	tmp, err := os.CreateTemp(dir, "acct-*.tmp")
+	if err != nil {
+		return nil, err
+	}
+	defer os.Remove(tmp.Name())
+	err = pem.Encode(tmp, &pem.Block{Type: "EC PRIVATE KEY", Bytes: der})
+	if err == nil {
+		err = tmp.Sync()
+	}
+	if err := errors.Join(err, tmp.Close()); err != nil {
+		return nil, err
+	}
+	// Publish a complete key without overwriting another issuer's account.
+	if err := os.Link(tmp.Name(), path); err != nil {
+		if errors.Is(err, os.ErrExist) {
+			return loadAccountKey(path)
+		}
+		return nil, err
+	}
 	return key, nil
 }
 func dnsProvider(kind, raw string) (challenge.Provider, error) {

@@ -105,35 +105,19 @@ func (s *Server) endpoints(u model.User, now time.Time) ([]sub.Endpoint, error) 
 	if u.Status(now.Unix()) != "active" {
 		return []sub.Endpoint{}, nil
 	}
-	ns, e := s.store.ListNodes()
+	ns, e := s.store.SubscriptionNodes()
 	if e != nil {
 		return nil, e
 	}
-	for i := range ns {
-		s.WS.merge(&ns[i])
-	}
-	ins, e := s.store.ListAllInbounds()
+	ins, e := s.store.SubscriptionInbounds()
 	if e != nil {
 		return nil, e
 	}
-	exts, e := s.store.ListExternalNodes()
+	exts, e := s.store.SubscriptionExternalNodes(u.Policy)
 	if e != nil {
 		return nil, e
 	}
-	if len(exts) > 0 && u.Policy.ExternalMode != "" && u.Policy.ExternalMode != "none" {
-		if subs, err := s.store.ListExternalSubscriptions(); err == nil && len(subs) > 0 {
-			subNames := make(map[int64]string, len(subs))
-			for _, subItem := range subs {
-				subNames[subItem.ID] = subItem.Name
-			}
-			for i := range exts {
-				if exts[i].SubscriptionID != nil {
-					exts[i].SubscriptionName = subNames[*exts[i].SubscriptionID]
-				}
-			}
-		}
-	}
-	relays, e := s.store.ListRelays()
+	relays, e := s.store.SubscriptionRelays()
 	if e != nil {
 		return nil, e
 	}
@@ -159,7 +143,7 @@ func (s *Server) isTrustedProxyAddr(addr netip.Addr) bool {
 	if !addr.IsValid() {
 		return false
 	}
-	for _, p := range s.trustedProxies {
+	for _, p := range s.cfg.TrustedProxies {
 		if p.Contains(addr) {
 			return true
 		}
@@ -171,7 +155,7 @@ func (s *Server) isTrustedProxyPeer(r *http.Request) bool {
 	if !s.cfg.TrustProxy {
 		return false
 	}
-	if len(s.trustedProxies) == 0 {
+	if len(s.cfg.TrustedProxies) == 0 {
 		return true
 	}
 	addr, _ := parseRemoteAddr(r.RemoteAddr)
@@ -192,7 +176,7 @@ func (s *Server) subscriptionClientIP(r *http.Request) string {
 		// can spoof arbitrary entries on the left.
 		for i := len(forwarded) - 1; i >= 0; i-- {
 			addr := forwarded[i]
-			if len(s.trustedProxies) > 0 && s.isTrustedProxyAddr(addr) {
+			if len(s.cfg.TrustedProxies) > 0 && s.isTrustedProxyAddr(addr) {
 				continue
 			}
 			return addr.String()
@@ -278,7 +262,8 @@ func (s *Server) subscription(w http.ResponseWriter, r *http.Request, token stri
 			// Only managed endpoints have an Agent that can report availability.
 			var online *bool
 			if ep.Node.ID != 0 {
-				online = &ep.Node.Online
+				v := s.WS.online(ep.Node.ID)
+				online = &v
 			}
 			item := map[string]any{
 				"name": ep.Name, "node_name": ep.Node.Name, "tags": tags, "kernel_type": ep.KernelType,

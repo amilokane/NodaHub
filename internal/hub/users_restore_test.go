@@ -43,7 +43,7 @@ func TestRestoreProtectsUserAndTemplateMutations(t *testing.T) {
 		r.Header.Set("Authorization", "Bearer "+token)
 		return r
 	}
-	u, err := store.SaveUser(model.User{Username: "before", Enabled: true})
+	u, err := store.CreateUser(model.User{Username: "before", Enabled: true})
 	if err != nil {
 		t.Fatal(err)
 	}

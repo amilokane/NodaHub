@@ -151,7 +151,7 @@ func TestDashboardCountsAndTopUsers(t *testing.T) {
 		{"later", true, now.Add(8 * 24 * time.Hour).Unix(), 0, 100},
 	}
 	for _, u := range users {
-		saved, err := f.store.SaveUser(model.User{Username: u.name, Enabled: u.enabled, ExpireAt: u.expire, TrafficLimit: u.limit})
+		saved, err := f.store.CreateUser(model.User{Username: u.name, Enabled: u.enabled, ExpireAt: u.expire, TrafficLimit: u.limit})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -225,7 +225,7 @@ func TestDashboardTopologyAuditAndNotifications(t *testing.T) {
 	f.request("POST", "/api/relays", fmt.Sprintf(`{"name":"chain-ext","mode":"client_chain","entry_inbound_id":%d,"exit_type":"external","exit_external_id":%d,"enabled":true}`, entryIn.ID, ext.ID), 201, nil)
 	f.request("POST", "/api/relays", fmt.Sprintf(`{"name":"detour-res","mode":"server_detour","entry_inbound_id":%d,"exit_type":"inbound","exit_inbound_id":%d,"enabled":true}`, entryIn.ID, exitIn.ID), 201, nil)
 
-	u, err := f.store.SaveUser(model.User{Username: "alice", Enabled: true})
+	u, err := f.store.CreateUser(model.User{Username: "alice", Enabled: true})
 	if err != nil {
 		t.Fatal(err)
 	}

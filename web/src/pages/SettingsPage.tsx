@@ -6,7 +6,7 @@ import {
   ShieldCheck,
   SlidersHorizontal,
 } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, Navigate, useSearchParams } from "react-router-dom";
 import { type Settings, useResource } from "../api";
@@ -34,10 +34,16 @@ export default function SettingsPage() {
   const settings = useResource<Settings>("settings");
   const [params, setParams] = useSearchParams();
   const [dirty, setDirty] = useState(false);
+  const dirtyRef = useRef(false);
+  const changeDirty = useCallback((value: boolean) => {
+    dirtyRef.current = value;
+    setDirty(value);
+  }, []);
   const [target, setTarget] = useState<(typeof tabs)[number][0]>();
   useEffect(() => {
     if (!dirty) return;
     const warn = (event: BeforeUnloadEvent) => {
+      if (!dirtyRef.current) return;
       event.preventDefault();
       event.returnValue = "";
     };
@@ -107,7 +113,7 @@ export default function SettingsPage() {
       )}
       <div className="settingsCanvas">
         {active === "backup" ? (
-          <BackupSettingsTab />
+          <BackupSettingsTab hubPublicURL={data?.hub_public_url} />
         ) : active === "security" ? (
           <SecuritySettingsTab />
         ) : active === "update" ? (
@@ -119,14 +125,14 @@ export default function SettingsPage() {
             <Skeleton />
           )
         ) : active === "general" ? (
-          <GeneralSettingsTab onDirtyChange={setDirty} settings={data} />
+          <GeneralSettingsTab onDirtyChange={changeDirty} settings={data} />
         ) : active === "latency" ? (
           <LatencySettingsCard
-            onDirtyChange={setDirty}
+            onDirtyChange={changeDirty}
             saved={data.latency_targets}
           />
         ) : (
-          <TelegramSettingsTab onDirtyChange={setDirty} settings={data} />
+          <TelegramSettingsTab onDirtyChange={changeDirty} settings={data} />
         )}
       </div>
     </div>

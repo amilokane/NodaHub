@@ -65,15 +65,6 @@ func TestNodeRouteStorage(t *testing.T) {
 	if err := s.SaveNodeRoute(node.ID, route); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.DeleteNodeRoute(node.ID); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.GetNodeRoute(node.ID); !errors.Is(err, sql.ErrNoRows) {
-		t.Fatalf("deleted route: %v", err)
-	}
-	if err := s.SaveNodeRoute(node.ID, route); err != nil {
-		t.Fatal(err)
-	}
 	if err := s.DeleteNode(node.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -105,7 +96,7 @@ func TestRouteBackupCompatibility(t *testing.T) {
 	if len(b.Data.NodeRoutes) != 1 || b.Counts["node_routes"] != 1 {
 		t.Fatalf("exported routes = %v, counts = %v", b.Data.NodeRoutes, b.Counts)
 	}
-	if err := s.DeleteNodeRoute(node.ID); err != nil {
+	if err := s.SetNodeLatencyTargets(node.ID, nil, &model.NodeLatency{}); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.RestoreBackup(ctx, b); err != nil {

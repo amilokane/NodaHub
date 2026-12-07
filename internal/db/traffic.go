@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"errors"
 	"github.com/google/uuid"
+	"github.com/nodahub/nodahub/internal/model"
 	p "github.com/nodahub/nodahub/internal/protocol"
 	"math"
 	"strconv"
@@ -89,9 +90,18 @@ func (s *Store) bookTraffic(node int64, stream string, sequence int64, entries [
 		var day int
 		const userQuery = `SELECT id,username,traffic_used,traffic_limit,last_reset_at,created_at,reset_day FROM users WHERE `
 		var row *sql.Row
+		if v.UserID == 0 {
+			if raw, ok := strings.CutPrefix(v.UserIdentifier, model.DefaultAccountStatsPrefix); ok {
+				if id, err := strconv.ParseInt(raw, 10, 64); err == nil && id > 0 {
+					v.UserID = id
+				}
+			}
+		}
 		if v.UserID != 0 {
 			row = tx.QueryRow(userQuery+"id=?", v.UserID)
-		} else if v.UserIdentifier != "" && !strings.HasPrefix(v.UserIdentifier, "@nodahub-relay:") {
+		} else if v.UserIdentifier != "" && v.UserIdentifier != "default" && !strings.HasPrefix(v.UserIdentifier, "@nodahub-relay:") {
+			// A name-only "default" from an old config is ambiguous. Stable
+			// IDs above still book personal accounts with that username.
 			row = tx.QueryRow(userQuery+"username=?", v.UserIdentifier)
 		}
 		if row != nil {

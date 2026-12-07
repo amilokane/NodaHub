@@ -1044,15 +1044,6 @@ button.clusterState:hover {
   overflow-wrap: anywhere;
 }
 
-.rankSwitch {
-  margin-block: 2px 4px;
-}
-
-.rankSwitch button {
-  font-size: 10px;
-  padding: 2px 7px;
-}
-
 .activityList {
   max-height: 265px;
   overflow-y: auto;
@@ -1081,13 +1072,6 @@ a.activityRow:hover {
 .activityRow strong {
   font-size: 12px;
   font-weight: 570;
-}
-
-.rankNumber {
-  width: 2.3ch;
-  flex: none;
-  font: 560 11px var(--font-mono);
-  color: var(--muted-foreground);
 }
 
 .rankContent {
@@ -1151,10 +1135,6 @@ a.activityRow:hover {
 
 .overview .trafficBar[data-size="sm"] {
   height: 4px;
-}
-
-.pullAuditRow {
-  align-items: stretch;
 }
 
 .pullMainCol {

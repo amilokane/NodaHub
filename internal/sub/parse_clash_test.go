@@ -117,3 +117,10 @@ func TestParseExternalImportSingboxJSONAndInfoFilter(t *testing.T) {
 		}
 	}
 }
+
+func TestSingboxImportUnsupportedTransport(t *testing.T) {
+	nodes, diagnostics := ParseExternalImport(`{"outbounds":[{"type":"vless","tag":"incompatible","server":"example.test","server_port":443,"uuid":"11111111-2222-3333-4444-555555555555","transport":{"type":"httpupgrade"}}]}`)
+	if len(nodes) != 0 || len(diagnostics) != 1 || !strings.Contains(diagnostics[0], "httpupgrade") || !strings.Contains(diagnostics[0], "incompatible") {
+		t.Fatalf("unexpected import result: %v %v", nodes, diagnostics)
+	}
+}

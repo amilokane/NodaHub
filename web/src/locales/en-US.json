@@ -381,7 +381,7 @@
     "errors": {
       "extension": "Choose a .json backup file.",
       "size": "This backup exceeds 64 MiB.",
-      "format": "Choose a complete NodaHub JSON backup with schema version 5 or 6."
+      "format": "Choose a complete NodaHub JSON backup with schema version 5, 6 or 7."
     },
     "tables": {
       "nodes": "Hosts",

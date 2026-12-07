@@ -62,6 +62,17 @@ func editExternalNode(raw json.RawMessage, n model.ExternalNode) (model.External
 	return n, nil
 }
 
+// Authentication captures the database generation before the request body or
+// a remote subscription is read. A restore can reuse every external node ID.
+func (s *Server) lockExternalMutation(w http.ResponseWriter, r *http.Request) bool {
+	s.gate.Lock()
+	if !s.requestEpochCurrent(w, r) {
+		s.gate.Unlock()
+		return false
+	}
+	return true
+}
+
 func (s *Server) externalNodes(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodGet {
 		nodes, err := s.store.ListExternalNodes()
@@ -72,7 +83,9 @@ func (s *Server) externalNodes(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodDelete && !body(w, r, &raw) {
 		return
 	}
-	s.gate.Lock()
+	if !s.lockExternalMutation(w, r) {
+		return
+	}
 	defer s.gate.Unlock()
 	id, _ := strconv.ParseInt(chi.URLParam(r, "id"), 10, 64)
 	n := model.ExternalNode{Enabled: true}
@@ -171,7 +184,9 @@ func (s *Server) importExternalNodes(w http.ResponseWriter, r *http.Request) {
 	}
 	filterInfo := input.FilterInfo == nil || *input.FilterInfo
 	nodes, filteredCount := prepareImportedNodes(nodes, filterInfo, input.ForceInsecure, input.Tags)
-	s.gate.Lock()
+	if !s.lockExternalMutation(w, r) {
+		return
+	}
 	defer s.gate.Unlock()
 	imported, err := s.store.CreateExternalNodes(nodes)
 	if err != nil {
@@ -193,7 +208,9 @@ func (s *Server) batchDeleteExternalNodes(w http.ResponseWriter, r *http.Request
 		fail(w, http.StatusBadRequest, "ids or all is required")
 		return
 	}
-	s.gate.Lock()
+	if !s.lockExternalMutation(w, r) {
+		return
+	}
 	defer s.gate.Unlock()
 	var (
 		entries []model.Inbound

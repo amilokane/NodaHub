@@ -1,0 +1,90 @@
+package db
+
+import (
+	"errors"
+	"testing"
+
+	"github.com/nodahub/nodahub/internal/model"
+)
+
+func TestRefreshPreservesSubscriptionRelayExits(t *testing.T) {
+	s := proxyStore(t)
+	feed, err := s.CreateExternalSubscription(model.ExternalSubscription{Name: "feed", URL: "https://feed.example/"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	n, err := s.CreateNode(model.Node{Name: "entry", Enabled: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	in, err := s.CreateInbound(model.Inbound{NodeID: n.ID, Name: "entry", KernelType: "xray", Protocol: "vless", Port: 443, Enabled: true, ConfigJSON: "{}"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := model.ExternalNode{Name: "shared", Protocol: "trojan", Host: "server.example", Port: 443, ConfigJSON: `{"password":"A"}`, Enabled: true}
+	b := a
+	b.ConfigJSON = `{"password":"B"}`
+	outdated := a
+	outdated.Host = "obsolete.example"
+	nodes := []model.ExternalNode{a, b, a, outdated}
+	_, old, err := s.ReplaceSubscriptionNodes(feed.ID, nodes, SubscriptionSyncMeta{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, mode := range []string{"client_chain", "server_detour"} {
+		_, err := s.CreateRelay(model.Relay{Name: mode, Mode: mode, EntryInboundID: in.ID, ExitType: "external", ExitExternalID: &old[i].ID, Enabled: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, fresh, err := s.ReplaceSubscriptionNodes(feed.ID, []model.ExternalNode{b, a, a}, SubscriptionSyncMeta{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, prev := range []model.ExternalNode{old[1], old[0], old[2]} {
+		if fresh[i].ID != prev.ID || !fresh[i].CreatedAt.Equal(prev.CreatedAt) || fresh[i].SortOrder != i {
+			t.Fatalf("entry %d was replaced or out of order, got ID %d, want %d", i, fresh[i].ID, prev.ID)
+		}
+	}
+	relays, err := s.ListRelays()
+	if err != nil || len(relays) != 2 {
+		t.Fatalf("lost relay after reorder: %v, %v", relays, err)
+	}
+	for _, r := range relays {
+		want := old[0].ID
+		if r.Mode == "server_detour" {
+			want = old[1].ID
+		}
+		if r.ExitExternalID == nil || *r.ExitExternalID != want {
+			t.Fatalf("relay %s lost exit %d", r.Mode, want)
+		}
+	}
+	rows, err := s.ListExternalNodes()
+	if err != nil || len(rows) != 3 {
+		t.Fatalf("obsolete exit survived: %v, %v", rows, err)
+	}
+}
+
+func TestBackupValidatesSubscriptionCount(t *testing.T) {
+	s := proxyStore(t)
+	_, err := s.CreateExternalSubscription(model.ExternalSubscription{Name: "empty feed", URL: "https://feed.example/"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := s.ExportBackup(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.Data.ExternalSubscriptions = nil
+	if err := s.RestoreBackup(t.Context(), b); !errors.Is(err, ErrInvalidBackup) {
+		t.Fatalf("restore accepted missing subscription: %v", err)
+	}
+	live, err := s.ListExternalSubscriptions()
+	if err != nil || len(live) != 1 {
+		t.Fatalf("failed restore changed subscriptions: %v, %v", live, err)
+	}
+	delete(b.Counts, "external_subscriptions")
+	if err := b.Validate(); err != nil {
+		t.Fatalf("legacy backup: %v", err)
+	}
+}

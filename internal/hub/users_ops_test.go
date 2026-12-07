@@ -22,7 +22,7 @@ import (
 
 func saveOpsUser(t *testing.T, f *fixture, u model.User) model.User {
 	t.Helper()
-	saved, err := f.store.SaveUser(u)
+	saved, err := f.store.CreateUser(u)
 	if err != nil {
 		t.Fatal(err)
 	}

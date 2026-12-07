@@ -103,7 +103,7 @@ func (c *Client) session(parent context.Context, conn *websocket.Conn, start tim
 	var wg sync.WaitGroup
 	defer func() { cancel(); conn.Close(); wg.Wait() }()
 	const wsReadTimeout = 45 * time.Second
-	conn.SetReadLimit(1 << 20)
+	conn.SetReadLimit(p.MaxConfigMessageBytes)
 	_ = conn.SetReadDeadline(time.Now().Add(wsReadTimeout))
 	conn.SetPingHandler(func(appData string) error {
 		_ = conn.SetReadDeadline(time.Now().Add(wsReadTimeout))
@@ -122,7 +122,7 @@ func (c *Client) session(parent context.Context, conn *websocket.Conn, start tim
 		status = func() map[string]p.KernelRuntimeInfo { return map[string]p.KernelRuntimeInfo{} }
 	}
 	canUpgrade, _ := updater.CanSelfUpgrade()
-	hello, _ := p.NewEnvelope(p.Hello, "", p.HelloPayload{SupportsTrace: true, SupportsStop: c.Supervisor != nil, SupportsTuning: c.Supervisor != nil, SupportsUpgrade: canUpgrade, SupportsRealityProbe: true, AgentVersion: version.Version, OS: runtime.GOOS, Arch: runtime.GOARCH, Hostname: host, Kernels: status()})
+	hello, _ := p.NewEnvelope(p.Hello, "", p.HelloPayload{MaxConfigMessageBytes: p.MaxConfigMessageBytes, SupportsTrace: true, SupportsStop: c.Supervisor != nil, SupportsTuning: c.Supervisor != nil, SupportsUpgrade: canUpgrade, SupportsRealityProbe: true, AgentVersion: version.Version, OS: runtime.GOOS, Arch: runtime.GOARCH, Hostname: host, Kernels: status()})
 	if err := send(hello); err != nil {
 		log.Printf("agent hello failed: %v", err)
 		return

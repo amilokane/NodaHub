@@ -144,8 +144,15 @@ func (s *Server) relays(w http.ResponseWriter, req *http.Request) {
 		result(w, rows, err)
 		return
 	}
+	var patch json.RawMessage
+	if req.Method != http.MethodDelete && !body(w, req, &patch) {
+		return
+	}
 	s.gate.Lock()
 	defer s.gate.Unlock()
+	if !s.requestEpochCurrent(w, req) {
+		return
+	}
 	s.inboundMu.Lock()
 	defer s.inboundMu.Unlock()
 	id, _ := strconv.ParseInt(chi.URLParam(req, "id"), 10, 64)
@@ -172,7 +179,8 @@ func (s *Server) relays(w http.ResponseWriter, req *http.Request) {
 		result(w, ok, err)
 		return
 	}
-	if !body(w, req, &r) {
+	if err := json.Unmarshal(patch, &r); err != nil {
+		fail(w, http.StatusBadRequest, "invalid relay fields")
 		return
 	}
 	r.ID = id

@@ -20,11 +20,19 @@ func encodeTags(tags []string) string {
 }
 
 func scanExternalNode(row interface{ Scan(...any) error }) (model.ExternalNode, error) {
+	return scanExternalNodeFields(row, false)
+}
+
+func scanExternalNodeFields(row interface{ Scan(...any) error }, withSubscriptionName bool) (model.ExternalNode, error) {
 	var n model.ExternalNode
 	var tags string
 	var subID sql.NullInt64
-	err := row.Scan(&n.ID, &n.Name, &n.Protocol, &n.Host, &n.Port, &n.ConfigJSON,
-		&n.RawURI, &tags, &n.Enabled, &n.SortOrder, &n.Remark, &n.CreatedAt, &n.UpdatedAt, &subID)
+	fields := []any{&n.ID, &n.Name, &n.Protocol, &n.Host, &n.Port, &n.ConfigJSON,
+		&n.RawURI, &tags, &n.Enabled, &n.SortOrder, &n.Remark, &n.CreatedAt, &n.UpdatedAt, &subID}
+	if withSubscriptionName {
+		fields = append(fields, &n.SubscriptionName)
+	}
+	err := row.Scan(fields...)
 	if err == nil {
 		err = json.Unmarshal([]byte(tags), &n.Tags)
 		if subID.Valid {
@@ -40,6 +48,10 @@ func (s *Store) ListExternalNodes() ([]model.ExternalNode, error) {
 	if err != nil {
 		return nil, err
 	}
+	return readExternalNodes(rows)
+}
+
+func readExternalNodes(rows *sql.Rows) ([]model.ExternalNode, error) {
 	defer rows.Close()
 	out := []model.ExternalNode{}
 	for rows.Next() {

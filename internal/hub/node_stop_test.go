@@ -93,7 +93,7 @@ func TestTagEditsPushLocalKernel(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	u, err := f.store.SaveUser(model.User{Username: "tag-user", Enabled: true, Policy: model.AccessPolicy{Mode: "filtered", Tags: []string{"granted"}}})
+	u, err := f.store.CreateUser(model.User{Username: "tag-user", Enabled: true, Policy: model.AccessPolicy{Mode: "filtered", Tags: []string{"granted"}}})
 	if err != nil {
 		t.Fatal(err)
 	}

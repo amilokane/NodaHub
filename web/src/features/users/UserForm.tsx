@@ -107,8 +107,15 @@ function managedInboundMatches(
   p: PolicyDraft,
   node: Node,
   inbound: Inbound,
+  now: number,
 ): boolean {
-  if (!node.enabled || !inbound.enabled) return false;
+  if (
+    !node.enabled ||
+    !inbound.enabled ||
+    (node.expire_at && Date.parse(node.expire_at) <= now) ||
+    (node.traffic_limit > 0 && node.traffic_used >= node.traffic_limit)
+  )
+    return false;
   if (p.deny_nodes.includes(node.id) || p.deny_inbounds.includes(inbound.id)) {
     return false;
   }
@@ -190,6 +197,7 @@ export function PolicyFields({
 
   const preview = useMemo(() => {
     if (!nodes.data || !inbounds.data) return null;
+    const now = Date.now();
     const byNode = new Map(nodes.data.map((n) => [n.id, n]));
     let managed = 0;
     for (const inb of inbounds.data) {
@@ -197,7 +205,7 @@ export function PolicyFields({
       if (
         n &&
         n.access_mode !== "managed_relay_only" &&
-        managedInboundMatches(policy, n, inb)
+        managedInboundMatches(policy, n, inb, now)
       ) {
         managed++;
       }

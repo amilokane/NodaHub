@@ -144,11 +144,11 @@ func TestServerDetourValidationAndManagedCredentials(t *testing.T) {
 		t.Fatal(got)
 	}
 	policy := model.AccessPolicy{Mode: "filtered", InboundIDs: []int64{target.ID}}
-	first, err := f.store.SaveUser(model.User{Username: "first", Enabled: true, Policy: policy})
+	first, err := f.store.CreateUser(model.User{Username: "first", Enabled: true, Policy: policy})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = f.store.SaveUser(model.User{Username: "second", Enabled: true, Policy: policy}); err != nil {
+	if _, err = f.store.CreateUser(model.User{Username: "second", Enabled: true, Policy: policy}); err != nil {
 		t.Fatal(err)
 	}
 	if got := preview(); got != service || strings.Contains(got, first.UUID) {

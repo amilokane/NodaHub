@@ -8,6 +8,7 @@ install_dir="${NODAHUB_INSTALL_DIR:-/opt/nodahub}"
 mode="${NODAHUB_MODE:-auto}"
 https_port="${NODAHUB_HTTPS_PORT:-443}"
 version="${NODAHUB_VERSION:-latest}"
+requested_version="${NODAHUB_VERSION:-}"
 gh_proxy="${NODAHUB_GITHUB_PROXY:-}"
 action="install"
 domain=""
@@ -46,7 +47,7 @@ while (($#)); do
       case "$1" in
         --mode) mode=$2 ;;
         --https-port) https_port=$2 ;;
-        --version) version=$2 ;;
+        --version) version=$2; requested_version=$2 ;;
         --github-proxy) gh_proxy=$2 ;;
         --install-dir) install_dir=$2 ;;
       esac
@@ -164,13 +165,36 @@ if [[ $action == upgrade ]]; then
   else
     [[ -f $install_dir/.env && -f $install_dir/deploy/docker-compose.quickstart.yml ]] ||
       die "No Docker quickstart installation found in $install_dir."
-    if [[ $version != latest ]]; then
-      export NODAHUB_IMAGE="ghcr.io/amilokane/nodahub:${version}"
+    # Serialize image selection, rollout and commit across simultaneous upgrades.
+    exec {upgrade_lock}<"$install_dir"
+    flock -x "$upgrade_lock"
+    env_file="$install_dir/.env"
+    selected_image=${NODAHUB_IMAGE:-}
+    if [[ -n $requested_version ]]; then
+      selected_image="ghcr.io/amilokane/nodahub:${version}"
+    elif [[ -z $selected_image ]] && grep -Eq '^NODAHUB_IMAGE=ghcr\.io/amilokane/nodahub:' "$env_file"; then
+      selected_image="ghcr.io/amilokane/nodahub:latest"
     fi
-    docker compose --env-file "$install_dir/.env" \
-      -f "$install_dir/deploy/docker-compose.quickstart.yml" pull
-    docker compose --env-file "$install_dir/.env" \
-      -f "$install_dir/deploy/docker-compose.quickstart.yml" up -d
+    if [[ -n $selected_image ]]; then
+      [[ $selected_image =~ ^[A-Za-z0-9][A-Za-z0-9._:/@-]*$ ]] || die 'Invalid Docker image reference.'
+      staged_env=$(mktemp "$install_dir/.env.upgrade.XXXXXX")
+      trap 'rm -f -- "$staged_env"' EXIT
+      awk -v image="$selected_image" '
+        /^NODAHUB_IMAGE=/ { if (!seen++) print "NODAHUB_IMAGE=" image; next }
+        { print }
+        END { if (!seen) print "NODAHUB_IMAGE=" image }
+      ' "$env_file" > "$staged_env"
+      env_file=$staged_env
+    fi
+    # Compose reads the same environment that will be used by subsequent runs.
+    # A shell override must not take precedence over an explicit --version.
+    unset NODAHUB_IMAGE
+    compose=(docker compose --env-file "$env_file" -f "$install_dir/deploy/docker-compose.quickstart.yml")
+    "${compose[@]}" pull
+    "${compose[@]}" up -d
+    if [[ -n $selected_image ]]; then
+      mv -f -- "$staged_env" "$install_dir/.env"
+    fi
     printf 'NodaHub (Docker) upgraded successfully.\n'
   fi
   exit 0

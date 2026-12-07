@@ -19,11 +19,11 @@ import (
 
 func TestSubscriptionPullAudit(t *testing.T) {
 	f := setup(t)
-	u, err := f.store.SaveUser(model.User{Username: "subscriber", Enabled: true})
+	u, err := f.store.CreateUser(model.User{Username: "subscriber", Enabled: true})
 	if err != nil {
 		t.Fatal(err)
 	}
-	other, err := f.store.SaveUser(model.User{Username: "other", Enabled: true})
+	other, err := f.store.CreateUser(model.User{Username: "other", Enabled: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -141,7 +141,7 @@ func TestSubscriptionPullAudit(t *testing.T) {
 
 func TestSubscriptionPullLogLimits(t *testing.T) {
 	f := setup(t)
-	u, err := f.store.SaveUser(model.User{Username: "many", Enabled: true})
+	u, err := f.store.CreateUser(model.User{Username: "many", Enabled: true})
 	if err != nil {
 		t.Fatal(err)
 	}

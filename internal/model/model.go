@@ -4,8 +4,20 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
+	"strconv"
 	"time"
 )
+
+// Older agents report kernel stats by name. Give an actual account called
+// "default" a stable identity distinct from older standalone credentials.
+const DefaultAccountStatsPrefix = "@nodahub-relay:account-"
+
+func KernelStatsName(id int64, username string) string {
+	if id > 0 && username == "default" {
+		return DefaultAccountStatsPrefix + strconv.FormatInt(id, 10)
+	}
+	return username
+}
 
 type Admin struct {
 	ID           int64     `json:"id"`
@@ -313,14 +325,6 @@ type AccessPolicy struct {
 	// managed nodes: "" / "none" (default private isolation), "all", or "subscriptions".
 	ExternalMode   string  `json:"external_mode,omitempty"`
 	ExternalSubIDs []int64 `json:"external_sub_ids,omitempty"`
-}
-type TrafficHourly struct {
-	BucketHour int64 `json:"bucket_hour"`
-	NodeID     int64 `json:"node_id"`
-	UserID     int64 `json:"user_id"`
-	InboundID  int64 `json:"inbound_id"`
-	Upload     int64 `json:"upload"`
-	Download   int64 `json:"download"`
 }
 type SubTemplate struct {
 	ID        int64     `json:"id"`

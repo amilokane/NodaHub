@@ -321,8 +321,14 @@ func parseSingboxOutbound(m map[string]any, typ string) (model.ExternalNode, err
 			c.RealityShortID = yamlString(reality["short_id"])
 		}
 	}
-	if tr, ok := yamlMap(m["transport"]); ok {
-		switch strings.ToLower(yamlString(tr["type"])) {
+	if raw := m["transport"]; raw != nil {
+		tr, ok := yamlMap(raw)
+		if !ok {
+			return n, fmt.Errorf("invalid sing-box transport")
+		}
+		switch transport := strings.ToLower(yamlString(tr["type"])); transport {
+		case "tcp":
+			c.Transport = "tcp"
 		case "ws":
 			c.Transport = "ws"
 			c.WSPath = yamlString(tr["path"])
@@ -335,6 +341,8 @@ func parseSingboxOutbound(m map[string]any, typ string) (model.ExternalNode, err
 		case "grpc":
 			c.Transport = "grpc"
 			c.GRPCServiceName = yamlString(tr["service_name"])
+		default:
+			return n, fmt.Errorf("unsupported sing-box transport %q", transport)
 		}
 	}
 	switch typ {

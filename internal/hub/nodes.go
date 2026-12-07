@@ -16,24 +16,22 @@ import (
 )
 
 // Decode only administrator-editable fields. Runtime state and credentials are server-owned.
-func editNode(w http.ResponseWriter, r *http.Request, n *model.Node) (ok, routingEdited bool) {
-	in := struct {
-		NodeRole   *string         `json:"node_role"`
-		AccessMode *string         `json:"access_mode"`
-		Routing    json.RawMessage `json:"routing"`
-		Name       *string         `json:"name"`
-		Host       *string         `json:"host"`
-		Tags       *[]string       `json:"tags"`
-		Enabled    *bool           `json:"enabled"`
-		Limit      *int64          `json:"traffic_limit"`
-		Multiplier *float64        `json:"traffic_multiplier"`
-		Reset      *int            `json:"reset_day"`
-		Expire     json.RawMessage `json:"expire_at"`
-		Remark     *string         `json:"remark"`
-	}{}
-	if !body(w, r, &in) {
-		return false, false
-	}
+type nodePatch struct {
+	NodeRole   *string         `json:"node_role"`
+	AccessMode *string         `json:"access_mode"`
+	Routing    json.RawMessage `json:"routing"`
+	Name       *string         `json:"name"`
+	Host       *string         `json:"host"`
+	Tags       *[]string       `json:"tags"`
+	Enabled    *bool           `json:"enabled"`
+	Limit      *int64          `json:"traffic_limit"`
+	Multiplier *float64        `json:"traffic_multiplier"`
+	Reset      *int            `json:"reset_day"`
+	Expire     json.RawMessage `json:"expire_at"`
+	Remark     *string         `json:"remark"`
+}
+
+func (in nodePatch) apply(w http.ResponseWriter, n *model.Node) (ok, routingEdited bool) {
 	if in.NodeRole != nil {
 		n.NodeRole = *in.NodeRole
 	}
@@ -113,11 +111,18 @@ func (s *Server) nodes(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	n := model.Node{Enabled: true, TrafficMultiplier: 1, ResetDay: 1}
-	if ok, _ := editNode(w, r, &n); !ok {
+	var patch nodePatch
+	if !body(w, r, &patch) {
+		return
+	}
+	if ok, _ := patch.apply(w, &n); !ok {
 		return
 	}
 	s.gate.Lock()
 	defer s.gate.Unlock()
+	if !s.requestEpochCurrent(w, r) {
+		return
+	}
 	var filtered []model.Inbound
 	if relayRoleIP(n) != "" {
 		var err error
@@ -137,8 +142,15 @@ func (s *Server) nodes(w http.ResponseWriter, r *http.Request) {
 }
 func (s *Server) node(w http.ResponseWriter, r *http.Request) {
 	id, _ := strconv.ParseInt(chi.URLParam(r, "id"), 10, 64)
+	var patch nodePatch
+	if r.Method == http.MethodPut && !body(w, r, &patch) {
+		return
+	}
 	s.gate.Lock()
 	defer s.gate.Unlock()
+	if r.Method != http.MethodGet && !s.requestEpochCurrent(w, r) {
+		return
+	}
 	var entries []model.Inbound
 	if r.Method == "PUT" || r.Method == "DELETE" {
 		var err error
@@ -166,7 +178,7 @@ func (s *Server) node(w http.ResponseWriter, r *http.Request) {
 	var routingEdited bool
 	if r.Method == "PUT" {
 		var valid bool
-		if valid, routingEdited = editNode(w, r, &n); !valid {
+		if valid, routingEdited = patch.apply(w, &n); !valid {
 			return
 		}
 	} else if r.Method == "DELETE" {

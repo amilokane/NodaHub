@@ -20,7 +20,6 @@ type KernelRelease struct {
 	Tag         string `json:"tag"`
 	Name        string `json:"name"`
 	PublishedAt string `json:"published_at"`
-	Prerelease  bool   `json:"prerelease,omitempty"`
 }
 
 type kernelReleaseCacheEntry struct {

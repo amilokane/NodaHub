@@ -3,6 +3,7 @@ import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import { client, downloadBackup, restoreBackup } from "../../api";
+import { followPublicMount } from "../../appPath";
 import { Button, Card } from "../../components/ui";
 import "./backup.css";
 
@@ -23,6 +24,7 @@ type FileError = "extension" | "size" | "format";
 
 interface BackupPreview {
   file: File;
+  hubPublicURL: string;
   exportedAt?: Date;
   version?: string;
   counts: { table: Table; total: number }[];
@@ -66,6 +68,10 @@ async function previewBackup(file: File): Promise<BackupPreview | FileError> {
         : Number.NaN;
     return {
       file,
+      hubPublicURL:
+        typeof backup.data.settings.hub_public_url === "string"
+          ? backup.data.settings.hub_public_url
+          : "",
       exportedAt: Number.isNaN(time) ? undefined : new Date(time),
       version:
         typeof backup.app_version === "string" ? backup.app_version : undefined,
@@ -76,7 +82,7 @@ async function previewBackup(file: File): Promise<BackupPreview | FileError> {
   }
 }
 
-export function BackupSettingsTab() {
+export function BackupSettingsTab({ hubPublicURL }: { hubPublicURL?: string }) {
   const { t, i18n } = useTranslation();
   const selectedFile = useRef<File | null>(null);
   const [dragging, setDragging] = useState(false);
@@ -115,6 +121,7 @@ export function BackupSettingsTab() {
     setRestoring(true);
     try {
       await restoreBackup(preview.file);
+      if (followPublicMount(hubPublicURL, preview.hubPublicURL)) return;
       selectedFile.current = null;
       setFilename("");
       setPreview(null);

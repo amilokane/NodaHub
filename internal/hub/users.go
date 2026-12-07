@@ -161,7 +161,7 @@ func (s *Server) user(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if u.ID == 0 {
-			u, e = s.store.SaveUser(u)
+			u, e = s.store.CreateUser(u)
 		} else {
 			u, e = s.store.PatchUser(u.ID, req.UserPatch)
 		}

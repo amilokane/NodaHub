@@ -6,6 +6,7 @@ import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import { z } from "zod";
 import { type Settings, api, client } from "../../api";
+import { followPublicMount } from "../../appPath";
 import { themes } from "../../components/Controls";
 import { Button, Card, Input } from "../../components/ui";
 
@@ -73,7 +74,7 @@ export function GeneralSettingsTab({
     register,
     handleSubmit,
     reset,
-    formState: { errors, isDirty, isSubmitting },
+    formState: { dirtyFields, errors, isDirty, isSubmitting },
   } = useForm({
     mode: "onChange",
     resolver: zodResolver(schema),
@@ -94,9 +95,19 @@ export function GeneralSettingsTab({
         noValidate
         onSubmit={handleSubmit(async (draft) => {
           try {
-            const updated = await api<Settings>("settings", "PUT", draft);
+            const patch = Object.fromEntries(
+              fields
+                .filter((key) => dirtyFields[key])
+                .map((key) => [key, draft[key]]),
+            );
+            const updated = await api<Settings>("settings", "PUT", patch);
             client.setQueryData(["settings"], updated);
             reset(values(updated));
+            onDirtyChange?.(false);
+            if (
+              followPublicMount(settings.hub_public_url, updated.hub_public_url)
+            )
+              return;
             toast.success(t("saved"));
           } catch (error) {
             toast.error((error as Error).message);

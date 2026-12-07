@@ -381,7 +381,7 @@
     "errors": {
       "extension": "请选择 .json 备份文件。",
       "size": "备份文件超过 64 MiB。",
-      "format": "请选择数据完整、架构版本为 5 或 6 的 NodaHub JSON 备份文件。"
+      "format": "请选择数据完整、架构版本为 5、6 或 7 的 NodaHub JSON 备份文件。"
     },
     "tables": {
       "nodes": "主机",

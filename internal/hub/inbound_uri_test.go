@@ -93,7 +93,7 @@ func TestInboundURI(t *testing.T) {
 
 	addUser := func(user model.User) model.User {
 		t.Helper()
-		u, err := f.store.SaveUser(user)
+		u, err := f.store.CreateUser(user)
 		if err != nil {
 			t.Fatal(err)
 		}

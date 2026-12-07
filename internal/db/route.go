@@ -38,11 +38,6 @@ func (s *Store) SaveNodeRoute(nodeID int64, route model.NodeRoute) error {
 	return err
 }
 
-func (s *Store) DeleteNodeRoute(nodeID int64) error {
-	_, err := s.DB.Exec(`DELETE FROM node_routes WHERE node_id=?`, nodeID)
-	return err
-}
-
 func (s *Store) ListNodeRoutes() (map[int64]model.NodeRoute, error) {
 	rows, err := s.DB.Query(`SELECT node_id, result_json FROM node_routes`)
 	if err != nil {

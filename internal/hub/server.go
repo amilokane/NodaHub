@@ -18,7 +18,7 @@ import (
 	"io/fs"
 	"log"
 	"net/http"
-	"net/netip"
+
 	"net/url"
 	"path"
 	"strings"
@@ -31,10 +31,10 @@ type Server struct {
 	updateInFlight atomic.Bool
 	realityProbes  nodeProbeLock
 	http.Handler
-	webMount              atomic.Pointer[url.URL]
-	subPath               atomic.Pointer[string]
-	cfg                   config.HubConfig
-	trustedProxies        []netip.Prefix
+	webMount atomic.Pointer[url.URL]
+	subPath  atomic.Pointer[string]
+	cfg      config.HubConfig
+
 	store                 *db.Store
 	WS                    *WSManager
 	gate                  sync.Mutex
@@ -115,29 +115,6 @@ func (s *Server) currentSubPath() string {
 	return "sub"
 }
 
-func parseTrustedProxies(raw []string) []netip.Prefix {
-	var out []netip.Prefix
-	for _, item := range raw {
-		item = strings.TrimSpace(item)
-		if item == "" {
-			continue
-		}
-		if p, err := netip.ParsePrefix(item); err == nil {
-			out = append(out, p)
-			continue
-		}
-		if a, err := netip.ParseAddr(item); err == nil {
-			a = a.Unmap()
-			bits := 128
-			if a.Is4() {
-				bits = 32
-			}
-			out = append(out, netip.PrefixFrom(a, bits))
-		}
-	}
-	return out
-}
-
 func BootstrapAdmin(cfg config.HubConfig, s *db.Store) (generated bool, err error) {
 	n, e := s.AdminCount()
 	if e != nil || n > 0 {
@@ -210,6 +187,16 @@ func bearer(r *http.Request) string {
 type adminKey struct{}
 type restoreEpochKey struct{}
 
+// Call while holding gate, after reading any request body.
+func (s *Server) requestEpochCurrent(w http.ResponseWriter, r *http.Request) bool {
+	epoch := r.Context().Value(restoreEpochKey{}).(uint64)
+	if s.restoreEpoch.Load() != epoch {
+		fail(w, http.StatusConflict, "database restored during request")
+		return false
+	}
+	return true
+}
+
 func (s *Server) auth(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// Authentication itself reads SQLite and may wait behind a restore.
@@ -240,7 +227,7 @@ func NewServer(cfg config.HubConfig, store *db.Store, webFS fs.FS) *Server {
 		log.Printf("restore node routes: %v", err)
 		routes = make(map[int64]model.NodeRoute)
 	}
-	s := &Server{Handler: r, cfg: cfg, trustedProxies: parseTrustedProxies(cfg.TrustedProxies), store: store, classifier: newRouteClassifier(nil),
+	s := &Server{Handler: r, cfg: cfg, store: store, classifier: newRouteClassifier(nil),
 		WS:           &WSManager{peers: map[int64]*peer{}, retired: map[string]*peer{}, latency: latest, routes: routes},
 		loginLimiter: newLoginGuard(),
 		subLimiter:   newIPLimiter(2, 30),

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"log"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -17,6 +18,8 @@ import (
 )
 
 const maxSubSyncIntervalMinutes = 43200 // 30 days
+
+var errStaleSubscriptionSync = errors.New("subscription changed during sync")
 
 type externalSubscriptionSyncResult struct {
 	Subscription model.ExternalSubscription `json:"subscription"`
@@ -95,8 +98,11 @@ func (s *Server) externalSubscriptions(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id, _ := strconv.ParseInt(chi.URLParam(r, "id"), 10, 64)
+	epoch := r.Context().Value(restoreEpochKey{}).(uint64)
 	if r.Method == http.MethodDelete {
-		s.gate.Lock()
+		if !s.lockExternalMutation(w, r) {
+			return
+		}
 		entries, err := s.store.DetourEntriesForSubscription(id)
 		if err == nil {
 			err = s.store.DeleteExternalSubscription(id)
@@ -123,7 +129,9 @@ func (s *Server) externalSubscriptions(w http.ResponseWriter, r *http.Request) {
 			fail(w, http.StatusBadRequest, err.Error())
 			return
 		}
-		s.gate.Lock()
+		if !s.lockExternalMutation(w, r) {
+			return
+		}
 		created, err := s.store.CreateExternalSubscription(sub)
 		s.gate.Unlock()
 		if err != nil {
@@ -132,11 +140,13 @@ func (s *Server) externalSubscriptions(w http.ResponseWriter, r *http.Request) {
 		}
 		resp := externalSubscriptionSyncResult{Subscription: created, Errors: []string{}}
 		if syncNow {
-			synced, syncErr := s.syncExternalSubscription(r.Context(), created.ID)
+			synced, syncErr := s.syncExternalSubscription(r.Context(), created, epoch)
 			if syncErr != nil {
-				if latest, gerr := s.store.GetExternalSubscription(created.ID); gerr == nil {
-					resp.Subscription = latest
+				if errors.Is(syncErr, errStaleSubscriptionSync) {
+					fail(w, http.StatusConflict, syncErr.Error())
+					return
 				}
+				resp.Subscription.LastError = syncErr.Error()
 				resp.SyncError = syncErr.Error()
 			} else {
 				resp = synced
@@ -146,7 +156,9 @@ func (s *Server) externalSubscriptions(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// PUT /api/external-subscriptions/{id}
-	s.gate.Lock()
+	if !s.lockExternalMutation(w, r) {
+		return
+	}
 	existing, err := s.store.GetExternalSubscription(id)
 	if err != nil {
 		s.gate.Unlock()
@@ -170,11 +182,14 @@ func (s *Server) externalSubscriptions(w http.ResponseWriter, r *http.Request) {
 	}
 	s.gate.Unlock()
 	if err == nil && syncNow {
-		synced, syncErr := s.syncExternalSubscription(r.Context(), id)
+		synced, syncErr := s.syncExternalSubscription(r.Context(), updated, epoch)
 		if syncErr == nil {
 			updated = synced.Subscription
+		} else if errors.Is(syncErr, errStaleSubscriptionSync) {
+			fail(w, http.StatusConflict, syncErr.Error())
+			return
 		} else {
-			updated, err = s.store.GetExternalSubscription(id)
+			updated.LastError = syncErr.Error()
 		}
 	}
 	result(w, updated, err)
@@ -182,9 +197,19 @@ func (s *Server) externalSubscriptions(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) syncExternalSubscriptionHandler(w http.ResponseWriter, r *http.Request) {
 	id, _ := strconv.ParseInt(chi.URLParam(r, "id"), 10, 64)
-	res, err := s.syncExternalSubscription(r.Context(), id)
+	epoch := r.Context().Value(restoreEpochKey{}).(uint64)
+	subCfg, err := s.store.GetExternalSubscription(id)
+	if err != nil {
+		result(w, nil, err)
+		return
+	}
+	res, err := s.syncExternalSubscription(r.Context(), subCfg, epoch)
 	if errors.Is(err, sql.ErrNoRows) {
 		fail(w, http.StatusNotFound, "not found")
+		return
+	}
+	if errors.Is(err, errStaleSubscriptionSync) {
+		fail(w, http.StatusConflict, err.Error())
 		return
 	}
 	if err != nil {
@@ -194,43 +219,50 @@ func (s *Server) syncExternalSubscriptionHandler(w http.ResponseWriter, r *http.
 	reply(w, http.StatusOK, res)
 }
 
-func (s *Server) syncExternalSubscription(ctx context.Context, id int64) (externalSubscriptionSyncResult, error) {
+func (s *Server) syncExternalSubscription(ctx context.Context, subCfg model.ExternalSubscription, epoch uint64) (externalSubscriptionSyncResult, error) {
+	id := subCfg.ID
 	release, err := s.subSyncOps.acquire(ctx, id)
 	if err != nil {
 		return externalSubscriptionSyncResult{}, err
 	}
 	defer release()
-	epoch := s.restoreEpoch.Load()
-	subCfg, err := s.store.GetExternalSubscription(id)
-	if err != nil {
-		return externalSubscriptionSyncResult{}, err
+	if s.restoreEpoch.Load() != epoch {
+		return externalSubscriptionSyncResult{}, errStaleSubscriptionSync
 	}
 	fetchCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	nodes, parseErrs, meta, fetchErr := s.fetchAndParseSubscription(fetchCtx, subCfg.URL, subCfg.UserAgent)
-	if fetchErr != nil {
-		s.recordSubSyncError(epoch, id, fetchErr.Error())
-		return externalSubscriptionSyncResult{}, fetchErr
-	}
-	if len(nodes) == 0 {
+	if fetchErr == nil && len(nodes) == 0 {
 		msg := "no supported proxy nodes found in subscription"
 		if len(parseErrs) > 0 {
 			msg = parseErrs[0]
 		}
-		s.recordSubSyncError(epoch, id, msg)
-		return externalSubscriptionSyncResult{}, errors.New(msg)
+		fetchErr = errors.New(msg)
 	}
 	nodes, filteredCount := prepareImportedNodes(nodes, subCfg.FilterInfo, subCfg.ForceInsecure, subCfg.Tags)
-	if len(nodes) == 0 {
-		msg := "all parsed entries were filtered out as airport info nodes"
-		s.recordSubSyncError(epoch, id, msg)
-		return externalSubscriptionSyncResult{}, errors.New(msg)
+	if fetchErr == nil && len(nodes) == 0 {
+		fetchErr = errors.New("all parsed entries were filtered out as airport info nodes")
 	}
 	meta.SyncedAt = time.Now().UTC().Unix()
 	s.gate.Lock()
 	defer s.gate.Unlock()
 	if s.restoreEpoch.Load() != epoch {
-		return externalSubscriptionSyncResult{}, errors.New("backup restore invalidated subscription sync")
+		return externalSubscriptionSyncResult{}, errStaleSubscriptionSync
+	}
+	current, err := s.store.GetExternalSubscription(id)
+	if err != nil {
+		return externalSubscriptionSyncResult{}, err
+	}
+	// Discard stale failures as well as stale nodes and sync timestamps.
+	if current.URL != subCfg.URL || current.UserAgent != subCfg.UserAgent || current.Enabled != subCfg.Enabled ||
+		current.FilterInfo != subCfg.FilterInfo || current.ForceInsecure != subCfg.ForceInsecure || !slices.Equal(current.Tags, subCfg.Tags) {
+		return externalSubscriptionSyncResult{}, errStaleSubscriptionSync
+	}
+	if fetchErr != nil {
+		if err := s.store.RecordSubscriptionSyncError(id, fetchErr.Error()); err != nil {
+			return externalSubscriptionSyncResult{}, err
+		}
+		return externalSubscriptionSyncResult{}, fetchErr
 	}
 	entries, err := s.store.DetourEntriesForSubscription(id)
 	if err != nil {
@@ -252,16 +284,8 @@ func (s *Server) syncExternalSubscription(ctx context.Context, id int64) (extern
 	}, nil
 }
 
-func (s *Server) recordSubSyncError(epoch uint64, id int64, errMsg string) {
-	s.gate.Lock()
-	defer s.gate.Unlock()
-	if s.restoreEpoch.Load() != epoch {
-		return
-	}
-	_ = s.store.RecordSubscriptionSyncError(id, errMsg)
-}
-
 func (s *Server) syncDueExternalSubscriptions(ctx context.Context, now time.Time) error {
+	epoch := s.restoreEpoch.Load()
 	subs, err := s.store.ListExternalSubscriptions()
 	if err != nil {
 		return err
@@ -279,11 +303,9 @@ func (s *Server) syncDueExternalSubscriptions(ctx context.Context, now time.Time
 		if sub.LastSyncedAt > 0 && nowUnix-sub.LastSyncedAt < int64(sub.SyncIntervalMinutes)*60 {
 			continue
 		}
-		subID := sub.ID
-		subName := sub.Name
 		group.Go(func() error {
-			if _, err := s.syncExternalSubscription(ctx, subID); err != nil && !errors.Is(err, sql.ErrNoRows) {
-				log.Printf("external subscription %d (%s) auto-sync failed: %v", subID, subName, err)
+			if _, err := s.syncExternalSubscription(ctx, sub, epoch); err != nil && !errors.Is(err, sql.ErrNoRows) && !errors.Is(err, errStaleSubscriptionSync) {
+				log.Printf("external subscription %d (%s) auto-sync failed: %v", sub.ID, sub.Name, err)
 			}
 			return nil
 		})

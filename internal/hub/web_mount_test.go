@@ -26,10 +26,10 @@ func TestWebMountServesConsoleAndSubscription(t *testing.T) {
 		t.Fatal(err)
 	}
 	settings.HubPublicURL = "https://host.example/tools/hub/"
-	if err = store.SetMany(settings); err != nil {
+	if err = store.SetManyWithProbeChanges(settings, nil); err != nil {
 		t.Fatal(err)
 	}
-	user, err := store.SaveUser(model.User{Username: "reader", Enabled: true})
+	user, err := store.CreateUser(model.User{Username: "reader", Enabled: true})
 	if err != nil {
 		t.Fatal(err)
 	}

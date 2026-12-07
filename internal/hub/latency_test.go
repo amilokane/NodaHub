@@ -201,7 +201,7 @@ func TestLatencyProbeThroughAgent(t *testing.T) {
 			Name: name, Host: "127.0.0.1", Port: listener.Addr().(*net.TCPAddr).Port, Enabled: name == "default",
 		})
 	}
-	if err := f.store.SetMany(settings); err != nil {
+	if err := f.store.SetManyWithProbeChanges(settings, nil); err != nil {
 		t.Fatal(err)
 	}
 	if response := f.request("POST", path+"/probe", "", 502, nil); !strings.Contains(strings.ToLower(response), "offline") {

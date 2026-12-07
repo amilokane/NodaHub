@@ -16,11 +16,11 @@ import (
 
 func TestExternalEndpointAvailability(t *testing.T) {
 	f := setup(t)
-	regular, err := f.store.SaveUser(model.User{Username: "regular", Enabled: true})
+	regular, err := f.store.CreateUser(model.User{Username: "regular", Enabled: true})
 	if err != nil {
 		t.Fatal(err)
 	}
-	user, err := f.store.SaveUser(model.User{Username: "owner", Enabled: true, Policy: model.AccessPolicy{Mode: "all", ExternalMode: "all"}})
+	user, err := f.store.CreateUser(model.User{Username: "owner", Enabled: true, Policy: model.AccessPolicy{Mode: "all", ExternalMode: "all"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -67,7 +67,7 @@ func TestExternalEndpointAvailability(t *testing.T) {
 
 func TestResidentialSubscriptionPortalAndDownloads(t *testing.T) {
 	f := setup(t)
-	user, err := f.store.SaveUser(model.User{Username: "subscriber", Enabled: true})
+	user, err := f.store.CreateUser(model.User{Username: "subscriber", Enabled: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -199,7 +199,7 @@ func TestDashboardRecentPulls(t *testing.T) {
 	}
 	var users []model.User
 	for _, name := range []string{"alice", "bob"} {
-		u, err := f.store.SaveUser(model.User{Username: name, Enabled: true})
+		u, err := f.store.CreateUser(model.User{Username: name, Enabled: true})
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -64,17 +64,24 @@ type KernelRuntimeInfo struct {
 	LastError  string `json:"last_error"`
 }
 type HelloPayload struct {
-	SupportsTrace        bool                         `json:"supports_trace,omitempty"`
-	SupportsTuning       bool                         `json:"supports_tuning,omitempty"`
-	SupportsStop         bool                         `json:"supports_stop,omitempty"`
-	SupportsUpgrade      bool                         `json:"supports_upgrade,omitempty"`
-	SupportsRealityProbe bool                         `json:"supports_reality_probe,omitempty"`
-	AgentVersion         string                       `json:"agent_version"`
-	OS                   string                       `json:"os"`
-	Arch                 string                       `json:"arch"`
-	Hostname             string                       `json:"hostname"`
-	Kernels              map[string]KernelRuntimeInfo `json:"kernels"`
+	// Older agents omit this field and accept at most 1 MiB per message.
+	MaxConfigMessageBytes int                          `json:"max_config_message_bytes,omitempty"`
+	SupportsTrace         bool                         `json:"supports_trace,omitempty"`
+	SupportsTuning        bool                         `json:"supports_tuning,omitempty"`
+	SupportsStop          bool                         `json:"supports_stop,omitempty"`
+	SupportsUpgrade       bool                         `json:"supports_upgrade,omitempty"`
+	SupportsRealityProbe  bool                         `json:"supports_reality_probe,omitempty"`
+	AgentVersion          string                       `json:"agent_version"`
+	OS                    string                       `json:"os"`
+	Arch                  string                       `json:"arch"`
+	Hostname              string                       `json:"hostname"`
+	Kernels               map[string]KernelRuntimeInfo `json:"kernels"`
 }
+
+const (
+	LegacyConfigMessageBytes = 1 << 20
+	MaxConfigMessageBytes    = 16 << 20
+)
 
 type UpgradeAgentPayload struct {
 	Version     string `json:"version"`

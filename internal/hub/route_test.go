@@ -153,7 +153,7 @@ func TestRoutePerNodeConcurrency(t *testing.T) {
 		host := fmt.Sprintf("192.0.2.%d", i+1)
 		settings.LatencyTargets = append(settings.LatencyTargets, model.LatencyTarget{Name: host, Host: host, Enabled: true, Port: 80})
 	}
-	if err := f.store.SetMany(settings); err != nil {
+	if err := f.store.SetManyWithProbeChanges(settings, nil); err != nil {
 		t.Fatal(err)
 	}
 	wsURL := "ws" + strings.TrimPrefix(f.url, "http") + "/ws/agent"

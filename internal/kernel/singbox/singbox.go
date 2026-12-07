@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/nodahub/nodahub/internal/kernel/spec"
+	"github.com/nodahub/nodahub/internal/model"
 	"net"
 	"strconv"
 	"strings"
@@ -41,7 +42,7 @@ func (a Adapter) RenderServerConfig(ctx spec.RenderContext) ([]byte, error) {
 		v := obj{"type": i.Protocol, "tag": fmt.Sprintf("in-%d", i.ID), "listen": listen, "listen_port": i.Port}
 		users := []obj{}
 		for _, u := range spec.Credentials(ctx, i, c) {
-			o := obj{"name": u.Username}
+			o := obj{"name": model.KernelStatsName(u.ID, u.Username)}
 			switch i.Protocol {
 			case "vless", "vmess":
 				o["uuid"] = u.UUID

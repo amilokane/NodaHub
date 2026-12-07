@@ -43,9 +43,8 @@ var (
 	cachedProxy string
 )
 
-func RequestRestart()      { restartFlag.Store(true) }
-func RestartNeeded() bool  { return restartFlag.Load() }
-func ResetRestartForTest() { restartFlag.Store(false) }
+func RequestRestart()     { restartFlag.Store(true) }
+func RestartNeeded() bool { return restartFlag.Load() }
 
 // CanSelfUpgrade detects whether the running binary can be atomically replaced
 // in place and restarted by a process supervisor such as systemd.

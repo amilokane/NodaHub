@@ -90,7 +90,7 @@ func TestMonthEndAndNewAccountReset(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			u, err := d.SaveUser(model.User{Username: "alice", ResetDay: tc.resetDay})
+			u, err := d.CreateUser(model.User{Username: "alice", ResetDay: tc.resetDay})
 			if err != nil {
 				t.Fatal(err)
 			}

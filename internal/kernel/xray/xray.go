@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/nodahub/nodahub/internal/kernel/spec"
+	"github.com/nodahub/nodahub/internal/model"
 	"strings"
 )
 
@@ -33,7 +34,7 @@ func (a Adapter) RenderServerConfig(ctx spec.RenderContext) ([]byte, error) {
 		}
 		clients := []obj{}
 		for _, u := range spec.Credentials(ctx, i, c) {
-			o := obj{"email": u.Username}
+			o := obj{"email": model.KernelStatsName(u.ID, u.Username)}
 			switch i.Protocol {
 			case "vless", "vmess":
 				o["id"] = u.UUID

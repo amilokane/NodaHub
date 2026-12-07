@@ -4,14 +4,100 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 
 	"github.com/nodahub/nodahub/internal/db"
 	"github.com/nodahub/nodahub/internal/model"
 )
+
+type feedTransport func(*http.Request) (*http.Response, error)
+
+func (fn feedTransport) RoundTrip(r *http.Request) (*http.Response, error) { return fn(r) }
+
+func serveExternalRequest(f *fixture, path string, body io.Reader) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(http.MethodPost, path, body)
+	req.Header.Set("Authorization", "Bearer "+f.token)
+	rec := httptest.NewRecorder()
+	f.s.ServeHTTP(rec, req)
+	return rec
+}
+
+func TestExternalSyncRejectsEditedFeed(t *testing.T) {
+	for _, status := range []int{http.StatusOK, http.StatusBadGateway} {
+		t.Run(http.StatusText(status), func(t *testing.T) {
+			f := setup(t)
+			f.login("first-password", 200)
+			feed, err := f.store.CreateExternalSubscription(model.ExternalSubscription{
+				Name: "feed", URL: "https://old.example/feed", UserAgent: "test", Enabled: true,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			path := fmt.Sprintf("/api/external-subscriptions/%d", feed.ID)
+			f.s.SetExternalSubClient(&http.Client{Transport: feedTransport(func(req *http.Request) (*http.Response, error) {
+				f.request("PUT", path, `{"url":"https://new.example/feed","sync_now":false}`, 200, nil)
+				return &http.Response{StatusCode: status, Header: make(http.Header), Body: io.NopCloser(strings.NewReader("trojan://pw@old.example:443#old"))}, nil
+			})})
+			if rec := serveExternalRequest(f, path+"/sync", nil); rec.Code != http.StatusConflict {
+				t.Fatalf("sync returned %d: %s", rec.Code, rec.Body)
+			}
+			got, err := f.store.GetExternalSubscription(feed.ID)
+			if err != nil || got.URL != "https://new.example/feed" || got.LastSyncedAt != 0 || got.NodeCount != 0 || got.LastError != "" {
+				t.Fatalf("stale response committed: %+v, %v", got, err)
+			}
+		})
+	}
+}
+
+func TestExternalImportCannotWriteAfterRestore(t *testing.T) {
+	f := setup(t)
+	f.login("first-password", 200)
+	backup := f.request("GET", "/api/backup/export", "", 200, nil)
+	f.s.SetExternalSubClient(&http.Client{Transport: feedTransport(func(req *http.Request) (*http.Response, error) {
+		f.request("POST", "/api/backup/restore", backup, 200, nil)
+		return &http.Response{StatusCode: 200, Header: make(http.Header), Body: io.NopCloser(strings.NewReader("trojan://pw@old.example:443#old"))}, nil
+	})})
+	if rec := serveExternalRequest(f, "/api/external-nodes/import", strings.NewReader(`{"url":"https://old.example/feed","user_agent":"test"}`)); rec.Code != http.StatusConflict {
+		t.Fatalf("import returned %d: %s", rec.Code, rec.Body)
+	}
+	nodes, err := f.store.ListExternalNodes()
+	if err != nil || len(nodes) != 0 {
+		t.Fatalf("stale import committed after restore: %v, %v", nodes, err)
+	}
+}
+
+type delayedDeleteBody struct {
+	body       io.Reader
+	beforeRead func()
+}
+
+func (b delayedDeleteBody) Read(p []byte) (int, error) {
+	b.beforeRead()
+	return b.body.Read(p)
+}
+
+func TestExternalBatchDeleteCannotWriteAfterRestore(t *testing.T) {
+	f := setup(t)
+	f.login("first-password", 200)
+	f.request("POST", "/api/external-nodes", `{"raw_uri":"trojan://pw@exit.example:443#exit"}`, 201, nil)
+	backup := f.request("GET", "/api/backup/export", "", 200, nil)
+	body := delayedDeleteBody{strings.NewReader(`{"all":true}`), sync.OnceFunc(func() {
+		f.request("POST", "/api/backup/restore", backup, 200, nil)
+	})}
+	if rec := serveExternalRequest(f, "/api/external-nodes/batch-delete", body); rec.Code != http.StatusConflict {
+		t.Fatalf("stale delete returned %d: %s", rec.Code, rec.Body)
+	}
+	nodes, err := f.store.ListExternalNodes()
+	if err != nil || len(nodes) != 1 {
+		t.Fatalf("stale delete removed restored nodes: %v, %v", nodes, err)
+	}
+}
 
 func TestExternalNodeBatchDelete(t *testing.T) {
 	f := setup(t)

@@ -387,9 +387,6 @@ func (s *Store) GetAll() (model.SystemSettings, error) {
 	}
 	return m, r.Err()
 }
-func (s *Store) SetMany(m model.SystemSettings) error {
-	return s.SetManyWithProbeChanges(m, nil)
-}
 
 // Store the target pool and invalidate snapshots in the same transaction so
 // that even a restart immediately after a settings change sees current routes.

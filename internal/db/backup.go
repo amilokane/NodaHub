@@ -319,6 +319,10 @@ func (b *Backup) Validate() error {
 	if b == nil || b.Format != BackupFormat || b.SchemaVersion < 5 || b.SchemaVersion > SchemaVersion || b.Data == nil || b.Data.Settings == nil {
 		return ErrInvalidBackup
 	}
+	// Older backups omit both the optional subscription list and its count.
+	if b.Counts != nil && b.Counts["external_subscriptions"] != len(b.Data.ExternalSubscriptions) {
+		return invalidField("counts", "external_subscriptions")
+	}
 	for _, m := range b.Data.TrafficStreams {
 		if _, err := uuid.Parse(m.Stream); err != nil || m.Sequence <= 0 || m.Node <= 0 {
 			return invalidField("traffic_streams", "watermark")

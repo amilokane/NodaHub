@@ -83,7 +83,7 @@ func waitTuningRecord(t *testing.T, f *fixture, node int64, state string) db.Tun
 
 func TestTuningAdminOnly(t *testing.T) {
 	f := setup(t)
-	u, err := f.store.SaveUser(model.User{Username: "member", Enabled: true})
+	u, err := f.store.CreateUser(model.User{Username: "member", Enabled: true})
 	if err != nil {
 		t.Fatal(err)
 	}

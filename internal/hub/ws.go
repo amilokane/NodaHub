@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"github.com/google/uuid"
 	"github.com/gorilla/websocket"
 	"github.com/nodahub/nodahub/internal/model"
@@ -36,6 +37,7 @@ type peer struct {
 	supportsTrace        bool // guarded by WSManager.mu
 	supportsUpgrade      bool // guarded by WSManager.mu
 	supportsRealityProbe bool // guarded by WSManager.mu
+	maxConfigBytes       int  // advertised by Hello, guarded by WSManager.mu
 	stopping             bool
 }
 
@@ -189,17 +191,29 @@ func (m *WSManager) sendToPeer(ctx context.Context, q *peer, t string, v any) (p
 	return m.request(ctx, q, t, v, false)
 }
 
+var errConfigMessageSize = errors.New("kernel configuration exceeds Agent message limit")
+
 func (m *WSManager) request(ctx context.Context, q *peer, t string, v any, stopping bool) (p.Envelope, error) {
 	if q == nil {
 		return p.Envelope{}, errors.New("offline")
 	}
 	rid := uuid.NewString()
+	if kick, ok := v.(p.KickUserPayload); t == p.KickUser && ok {
+		for i, name := range kick.Identifiers {
+			if name == "default" && i < len(kick.UserIDs) {
+				kick.Identifiers = append(slices.Clone(kick.Identifiers), model.KernelStatsName(kick.UserIDs[i], name))
+				break
+			}
+		}
+		v = kick
+	}
 	env, e := p.NewEnvelope(t, rid, v)
 	if e != nil {
 		return p.Envelope{}, e
 	}
 	ch := make(chan p.Envelope, 1)
 	m.mu.Lock()
+	limit := q.maxConfigBytes
 	if stopping {
 		q.stopRequestID = rid
 	}
@@ -212,17 +226,42 @@ func (m *WSManager) request(ctx context.Context, q *peer, t string, v any, stopp
 	q.pending[rid] = ch
 	m.mu.Unlock()
 	defer func() { m.mu.Lock(); delete(q.pending, rid); m.mu.Unlock() }()
+	var configMessage []byte
+	if t == p.PushKernelConfig {
+		configMessage, e = json.Marshal(env)
+		if e != nil {
+			return p.Envelope{}, e
+		}
+		if limit <= 0 {
+			limit = p.LegacyConfigMessageBytes
+		}
+		limit = min(limit, p.MaxConfigMessageBytes)
+		if len(configMessage) > limit {
+			hint := "reduce the number of users, inbounds or certificates on this node"
+			if limit < p.MaxConfigMessageBytes && len(configMessage) <= p.MaxConfigMessageBytes {
+				hint = "upgrade the Agent to enable larger configuration messages"
+			}
+			return p.Envelope{}, fmt.Errorf("%w (%d bytes, limit %d): %s", errConfigMessageSize, len(configMessage), limit, hint)
+		}
+	}
 	q.write.Lock()
 	if q.stopOnly.Load() != stopping {
 		q.write.Unlock()
 		return p.Envelope{}, errors.New("node is stopping")
 	}
 	deadline := time.Now().Add(5 * time.Second)
+	if len(configMessage) > p.LegacyConfigMessageBytes {
+		deadline = time.Now().Add(20 * time.Second)
+	}
 	if d, ok := ctx.Deadline(); ok && d.Before(deadline) {
 		deadline = d
 	}
 	q.c.SetWriteDeadline(deadline)
-	e = q.c.WriteJSON(env)
+	if configMessage != nil {
+		e = q.c.WriteMessage(websocket.TextMessage, configMessage)
+	} else {
+		e = q.c.WriteJSON(env)
+	}
 	q.write.Unlock()
 	if e != nil {
 		return p.Envelope{}, e
@@ -251,6 +290,11 @@ func (m *WSManager) merge(n *model.Node) {
 		n.Latency = &latest
 	}
 	if q := m.peers[n.ID]; q != nil {
+		for i := range n.Kernels {
+			if reason := q.configs[n.Kernels[i].KernelType].sizeError; reason != "" {
+				n.Kernels[i].LastError = reason
+			}
+		}
 		h := q.metrics
 		n.Online = true
 		n.CPUPercent = h.CPUPercent
@@ -372,6 +416,7 @@ func (s *Server) receive(id int64, q *peer, env p.Envelope) bool {
 	var os, arch, version string
 	var metrics *p.HeartbeatPayload
 	var firstHello bool
+	var maxConfigBytes int
 	var supportsStop, supportsTuning, supportsTrace, supportsUpgrade, supportsRealityProbe bool
 	switch env.Type {
 	case p.Hello:
@@ -385,6 +430,7 @@ func (s *Server) receive(id int64, q *peer, env p.Envelope) bool {
 		supportsTrace = h.SupportsTrace
 		supportsUpgrade = h.SupportsUpgrade
 		supportsRealityProbe = h.SupportsRealityProbe
+		maxConfigBytes = h.MaxConfigMessageBytes
 	case p.Heartbeat:
 		var h p.HeartbeatPayload
 		if json.Unmarshal(env.Payload, &h) != nil {
@@ -412,7 +458,6 @@ func (s *Server) receive(id int64, q *peer, env p.Envelope) bool {
 		}
 		// Older Agents do not flag partial counts when Xray is running.
 		q.metrics.ConnectionsUnavailable = metrics.ConnectionsUnavailable || q.reported["xray"].Running
-		m.recordRatesLocked(time.Now().Unix())
 	case p.Hello:
 		firstHello = !q.hello
 		q.hello = true
@@ -422,6 +467,7 @@ func (s *Server) receive(id int64, q *peer, env p.Envelope) bool {
 		q.supportsTrace = supportsTrace
 		q.supportsUpgrade = supportsUpgrade
 		q.supportsRealityProbe = supportsRealityProbe
+		q.maxConfigBytes = maxConfigBytes
 		if firstHello && !retired {
 			s.hostHelloLocked(id)
 		}
