@@ -115,11 +115,18 @@
   border-color: color-mix(in oklch, var(--info) 56%, var(--border));
 }
 .userLastPull {
-  gap: 4px;
+  flex-wrap: wrap;
+  gap: 3px 5px;
   margin: 4px 0 0;
   font-size: 11px;
   line-height: 1.4;
   color: var(--muted-foreground);
+}
+.userLastPullTime {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
 }
 .userLastPull svg {
   flex: none;
@@ -219,21 +226,27 @@
   padding-inline-start: 16px;
 }
 .userTable th:nth-child(1) {
-  width: 21%;
+  width: 18%;
 }
 .userTable th:nth-child(2) {
-  width: 24%;
+  width: 22%;
 }
 .userTable th:nth-child(3) {
+  width: 11%;
+}
+.userTable th:nth-child(4) {
   width: 13%;
 }
 .userTable th:nth-child(6) {
-  width: 14.5rem;
+  width: 17.5rem;
   text-align: end;
   padding-inline-end: 16px;
 }
+.userTable td:nth-child(6) {
+  padding-inline-end: 16px;
+}
 :lang(zh) .userTable th:nth-child(6) {
-  width: 12.5rem;
+  width: 16.5rem;
 }
 .userIdentity,
 .userAccount,
@@ -499,7 +512,7 @@
 .userCardFooterActions > :last-child {
   margin-inline-start: auto;
 }
-@container user-list (max-width: 56rem) {
+@container user-list (max-width: 64rem) {
   .userTable,
   .userTable tbody {
     display: block;
@@ -534,7 +547,8 @@
     padding: 14px 16px;
   }
   .userTable td,
-  .userTable td:first-child {
+  .userTable td:first-child,
+  .userTable td:nth-child(6) {
     min-width: 0;
     padding: 0;
   }

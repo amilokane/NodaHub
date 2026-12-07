@@ -289,8 +289,10 @@ function LastPull({
       dateTime={date.toISOString()}
       title={date.toLocaleString(i18n.language)}
     >
-      <Clock3 size={11} aria-hidden="true" />{" "}
-      {t("usersUI.display.lastPull", { time: relative })}
+      <span className="userLastPullTime">
+        <Clock3 size={11} aria-hidden="true" />
+        {t("usersUI.display.lastPull", { time: relative })}
+      </span>
       {pull && (
         <Badge title={pull.user_agent}>
           {detectClientLabel(pull.user_agent, t)}

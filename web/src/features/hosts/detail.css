@@ -47,12 +47,6 @@
 .card.hostDetailSummary {
   padding: 0;
 }
-.hostDetailTop {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 12px;
-  background: var(--background);
-}
 .hostDetailHeader {
   display: flex;
   align-items: flex-start;
@@ -315,11 +309,21 @@
   border-top: 1px solid var(--border);
 }
 .hostTabs.hostDetailTabs {
+  position: sticky;
+  top: 0;
+  z-index: 2;
   gap: clamp(12px, 2vw, 28px);
   margin: 0;
+  padding-top: 4px;
+  background: var(--background);
   overflow-x: auto;
   overflow-y: hidden;
   scrollbar-width: none;
+}
+@media (max-width: 760px) {
+  .hostTabs.hostDetailTabs {
+    top: 48px;
+  }
 }
 .hostTabs.hostDetailTabs::-webkit-scrollbar {
   display: none;
@@ -364,19 +368,6 @@
   justify-content: flex-end;
   flex-wrap: wrap;
   gap: 8px;
-}
-@container (min-width: 820px) {
-  @media (min-height: 800px) {
-    .hostDetailTop {
-      position: sticky;
-      top: 52px;
-      z-index: 1;
-      max-height: 52dvh;
-      overflow-y: auto;
-      scrollbar-width: thin;
-      padding-block-start: 6px;
-    }
-  }
 }
 @container (max-width: 819px) {
   .hostDetailFacts {

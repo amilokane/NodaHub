@@ -182,40 +182,35 @@ function Detail({ id }: { id: number }) {
         <Skeleton />
       ) : (
         <>
-          <div className="hostDetailTop">
-            <Card className="hostDetailSummary">
-              <HostDetailHeader
-                node={n}
-                targetsReady={!!settings.data}
-                onAction={open}
-              />
-              <HostDetailTelemetry node={n} inboundCount={inboundCount} />
-              {settings.data ? (
-                <HostLatencyStrip
-                  node={n}
-                  targets={settings.data.latency_targets ?? []}
-                  onConfigure={() => open("targets")}
-                />
-              ) : (
-                <div className="detailLatencyFallback">
-                  {settings.error ? (
-                    <ErrorState
-                      error={settings.error}
-                      retry={settings.refetch}
-                    />
-                  ) : (
-                    <Skeleton />
-                  )}
-                </div>
-              )}
-            </Card>
-            <HostTabs
+          <Card className="hostDetailSummary">
+            <HostDetailHeader
               node={n}
-              active={active}
-              inboundCount={inboundCount}
-              kernels={caps.data}
+              targetsReady={!!settings.data}
+              onAction={open}
             />
-          </div>
+            <HostDetailTelemetry node={n} inboundCount={inboundCount} />
+            {settings.data ? (
+              <HostLatencyStrip
+                node={n}
+                targets={settings.data.latency_targets ?? []}
+                onConfigure={() => open("targets")}
+              />
+            ) : (
+              <div className="detailLatencyFallback">
+                {settings.error ? (
+                  <ErrorState error={settings.error} retry={settings.refetch} />
+                ) : (
+                  <Skeleton />
+                )}
+              </div>
+            )}
+          </Card>
+          <HostTabs
+            node={n}
+            active={active}
+            inboundCount={inboundCount}
+            kernels={caps.data}
+          />
           <section
             className="detailWorkspace"
             aria-labelledby={`detail-tab-${active}`}
