@@ -494,6 +494,8 @@ export interface AccessPolicy {
   deny_inbounds?: number[];
   tags: string[];
   protocols: string[];
+  external_mode?: "" | "none" | "all" | "subscriptions";
+  external_sub_ids?: number[];
 }
 interface Quota {
   traffic_limit: number;
@@ -542,6 +544,7 @@ export interface PublicEndpoint {
   block_cn_inbound: boolean;
   snippets?: Partial<Record<StructuredSubFormat, string>>;
   source?: string;
+  subscription_name?: string;
   dialer_proxy?: string;
   name: string;
   node_name?: string;

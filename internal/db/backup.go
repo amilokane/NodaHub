@@ -241,7 +241,7 @@ func validBackupValue(col string, value any) bool {
 			node.UploadUsed >= 0 && node.DownloadUsed >= 0 && node.TrafficUsed >= 0 && node.ResetDay >= 0 && node.ResetDay <= 31
 	case "policy_json":
 		var policy *model.AccessPolicy
-		return json.Unmarshal([]byte(s), &policy) == nil && policy != nil && (policy.Mode == "all" || policy.Mode == "filtered")
+		return json.Unmarshal([]byte(s), &policy) == nil && policy != nil && (policy.Mode == "all" || policy.Mode == "filtered") && model.ValidExternalMode(policy.ExternalMode)
 	case "san_domains", "tags":
 		var tags []string
 		return json.Unmarshal([]byte(s), &tags) == nil && tags != nil

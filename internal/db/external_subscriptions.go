@@ -116,7 +116,7 @@ func (s *Store) UpdateExternalSubscription(sub model.ExternalSubscription) error
 }
 
 func (s *Store) DeleteExternalSubscription(id int64) error {
-	return affected(s.DB.Exec(`DELETE FROM external_subscriptions WHERE id=?`, id))
+	return s.deleteAndPruneUserPolicies(`DELETE FROM external_subscriptions WHERE id=?`, id)
 }
 
 type SubscriptionSyncMeta struct {

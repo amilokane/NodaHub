@@ -1,11 +1,12 @@
 import { useMutation } from "@tanstack/react-query";
-import { Check, Eye, EyeOff } from "lucide-react";
-import { useState } from "react";
+import { Check, Eye, EyeOff, Lock, Sparkles } from "lucide-react";
+import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import {
   type AccessPolicy,
   type ExternalNode,
+  type ExternalSubscription,
   type Node,
   type User,
   api,
@@ -78,7 +79,13 @@ export function Choices<T extends string | number>({
     </fieldset>
   );
 }
+const quotaPresets = [0, 100, 200, 500, 1024] as const;
+
 export function policyDraft(policy?: AccessPolicy) {
+  const extMode: "none" | "all" | "subscriptions" =
+    policy?.external_mode === "all" || policy?.external_mode === "subscriptions"
+      ? policy.external_mode
+      : "none";
   return {
     ...policy,
     mode: policy?.mode || "all",
@@ -88,10 +95,55 @@ export function policyDraft(policy?: AccessPolicy) {
     protocols: policy?.protocols ?? [],
     deny_nodes: policy?.deny_nodes ?? [],
     deny_inbounds: policy?.deny_inbounds ?? [],
+    external_mode: extMode,
+    external_sub_ids:
+      extMode === "subscriptions" ? (policy?.external_sub_ids ?? []) : [],
   };
 }
 
 type PolicyDraft = ReturnType<typeof policyDraft>;
+
+function managedInboundMatches(
+  p: PolicyDraft,
+  node: Node,
+  inbound: Inbound,
+): boolean {
+  if (!node.enabled || !inbound.enabled) return false;
+  if (p.deny_nodes.includes(node.id) || p.deny_inbounds.includes(inbound.id)) {
+    return false;
+  }
+  if (!p.mode || p.mode === "all") return true;
+  if (
+    p.node_ids.length +
+      p.tags.length +
+      p.inbound_ids.length +
+      p.protocols.length ===
+    0
+  ) {
+    return false;
+  }
+  const nodeOk =
+    (!p.require_node_id && p.node_ids.length + p.tags.length === 0) ||
+    p.node_ids.includes(node.id) ||
+    Boolean(node.tags?.some((tag) => p.tags.includes(tag)));
+  const inboundOk =
+    (!p.require_inbound_id && p.inbound_ids.length === 0) ||
+    p.inbound_ids.includes(inbound.id);
+  const protoOk =
+    p.protocols.length === 0 || p.protocols.includes(inbound.protocol);
+  return nodeOk && inboundOk && protoOk;
+}
+
+function externalNodeMatches(p: PolicyDraft, ext: ExternalNode): boolean {
+  if (!ext.enabled) return false;
+  if (p.external_mode === "all") return true;
+  if (p.external_mode === "subscriptions") {
+    return Boolean(
+      ext.subscription_id && p.external_sub_ids.includes(ext.subscription_id),
+    );
+  }
+  return false;
+}
 
 export function PolicyFields({
   policy,
@@ -101,12 +153,14 @@ export function PolicyFields({
   const nodes = useResource<Node[]>("nodes");
   const inbounds = useResource<Inbound[]>("inbounds");
   const external = useResource<ExternalNode[]>("external-nodes");
+  const externalSubs = useResource<ExternalSubscription[]>(
+    "external-subscriptions",
+  );
   const exclusionCount = policy.deny_nodes.length + policy.deny_inbounds.length;
   const [exclusionsOpen, setExclusionsOpen] = useState(exclusionCount > 0);
   const tags = [
     ...new Set([
       ...(nodes.data ?? []).flatMap((n) => n.tags ?? []),
-      ...(external.data ?? []).flatMap((n) => n.tags ?? []),
       ...policy.tags,
     ]),
   ];
@@ -123,24 +177,86 @@ export function PolicyFields({
   for (const id of [...policy.inbound_ids, ...policy.deny_inbounds]) {
     if (!inboundNames.has(id)) inboundNames.set(id, `#${id}`);
   }
+  const subOptions: [number, string][] = useMemo(() => {
+    const map = new Map<number, string>();
+    for (const s of externalSubs.data ?? []) {
+      map.set(s.id, `${s.name} (${s.node_count})`);
+    }
+    for (const id of policy.external_sub_ids) {
+      if (!map.has(id)) map.set(id, `#${id}`);
+    }
+    return [...map];
+  }, [externalSubs.data, policy.external_sub_ids]);
+
+  const preview = useMemo(() => {
+    if (!nodes.data || !inbounds.data) return null;
+    const byNode = new Map(nodes.data.map((n) => [n.id, n]));
+    let managed = 0;
+    for (const inb of inbounds.data) {
+      const n = byNode.get(inb.node_id);
+      if (
+        n &&
+        n.access_mode !== "managed_relay_only" &&
+        managedInboundMatches(policy, n, inb)
+      ) {
+        managed++;
+      }
+    }
+    let ext = 0;
+    for (const e of external.data ?? []) {
+      if (externalNodeMatches(policy, e)) ext++;
+    }
+    return { managed, ext, total: managed + ext };
+  }, [nodes.data, inbounds.data, external.data, policy]);
+
+  const externalEnabled =
+    policy.external_mode === "all" || policy.external_mode === "subscriptions";
+
   return (
     <>
-      <fieldset className="segmented" aria-label={t("usersUI.form.policy")}>
-        {(["all", "filtered"] as const).map((mode) => (
-          <button
-            key={mode}
-            type="button"
-            aria-pressed={policy.mode === mode}
-            onClick={() => set({ ...policy, mode })}
-          >
-            {t(
-              mode === "all"
-                ? "usersUI.form.allNodes"
-                : "usersUI.form.filtered",
-            )}
-          </button>
-        ))}
-      </fieldset>
+      {preview && (
+        <output
+          className={`userPolicyPreview${preview.total === 0 ? " warning" : ""}`}
+          aria-live="polite"
+        >
+          <Sparkles size={14} aria-hidden="true" />
+          <span>
+            {preview.total === 0
+              ? t("usersUI.form.previewEmpty")
+              : externalEnabled
+                ? t("usersUI.form.previewWithExternal", {
+                    total: preview.total,
+                    managed: preview.managed,
+                    external: preview.ext,
+                  })
+                : t("usersUI.form.previewManagedOnly", {
+                    managed: preview.managed,
+                  })}
+          </span>
+        </output>
+      )}
+
+      <div className="userPolicyTrack">
+        <span className="userPolicyTrackLabel">
+          {t("usersUI.form.managedTrack")}
+        </span>
+        <fieldset className="segmented" aria-label={t("usersUI.form.policy")}>
+          {(["all", "filtered"] as const).map((mode) => (
+            <button
+              key={mode}
+              type="button"
+              aria-pressed={policy.mode === mode}
+              onClick={() => set({ ...policy, mode })}
+            >
+              {t(
+                mode === "all"
+                  ? "usersUI.form.allNodes"
+                  : "usersUI.form.filtered",
+              )}
+            </button>
+          ))}
+        </fieldset>
+      </div>
       {(policy.mode === "filtered" || exclusionsOpen) && (
         <>
           {nodes.error && (
@@ -184,9 +300,6 @@ export function PolicyFields({
               {t("usersUI.form.clearInboundRestriction")}
             </Button>
           )}
-          {external.error && (
-            <ErrorState error={external.error} retry={external.refetch} />
-          )}
           <Choices
             title={t("nodeTags")}
             values={policy.tags}
@@ -223,6 +336,77 @@ export function PolicyFields({
           set={(deny_inbounds) => set({ ...policy, deny_inbounds })}
         />
       </details>
+
+      <div
+        className={`userExternalPolicyCard${externalEnabled ? " enabled" : ""}`}
+      >
+        <div className="userExternalPolicyHead">
+          <div className="userExternalPolicyTitle">
+            <Lock size={14} aria-hidden="true" />
+            <strong>{t("usersUI.form.externalPrivilegeTitle")}</strong>
+            <Badge className={externalEnabled ? "warning" : ""}>
+              {t(
+                externalEnabled
+                  ? "usersUI.form.externalEnabledBadge"
+                  : "usersUI.form.externalIsolatedBadge",
+              )}
+            </Badge>
+          </div>
+          <Switch
+            role="switch"
+            aria-label={t("usersUI.form.externalPrivilegeTitle")}
+            checked={externalEnabled}
+            onChange={(e) =>
+              set({
+                ...policy,
+                external_mode: e.target.checked ? "all" : "none",
+                external_sub_ids: [],
+              })
+            }
+          />
+        </div>
+        <small className="userExternalPolicyHint">
+          {t("usersUI.form.externalPrivilegeHint")}
+        </small>
+        {externalEnabled && (
+          <div className="userExternalPolicyControls">
+            <fieldset
+              className="segmented"
+              aria-label={t("usersUI.form.externalScope")}
+            >
+              {(["all", "subscriptions"] as const).map((mode) => (
+                <button
+                  key={mode}
+                  type="button"
+                  aria-pressed={policy.external_mode === mode}
+                  onClick={() =>
+                    set({
+                      ...policy,
+                      external_mode: mode,
+                      external_sub_ids:
+                        mode === "subscriptions" ? policy.external_sub_ids : [],
+                    })
+                  }
+                >
+                  {t(
+                    mode === "all"
+                      ? "usersUI.form.externalAll"
+                      : "usersUI.form.externalSubscriptions",
+                  )}
+                </button>
+              ))}
+            </fieldset>
+            {policy.external_mode === "subscriptions" && (
+              <Choices
+                title={t("externalNodes.subsTitle")}
+                values={policy.external_sub_ids}
+                options={subOptions}
+                set={(external_sub_ids) => set({ ...policy, external_sub_ids })}
+              />
+            )}
+          </div>
+        )}
+      </div>
     </>
   );
 }
@@ -330,6 +514,9 @@ export default function UserForm({
   const write = useWrite("users", onClose);
   const [initialDate] = useState(() => localDate(u?.expire_at ?? 0));
   const [expiry, setExpiry] = useState(initialDate);
+  const [limitGb, setLimitGb] = useState(() =>
+    String((u?.traffic_limit ?? 0) / 1024 ** 3),
+  );
   const [policy, set] = useState(() => policyDraft(u?.policy));
   function applyExpiry(preset: RenewalTerm) {
     const today = new Date();
@@ -416,10 +603,27 @@ export default function UserForm({
                     required
                     min="0"
                     step="any"
-                    defaultValue={(u?.traffic_limit ?? 0) / 1024 ** 3}
+                    value={limitGb}
+                    onChange={(e) => setLimitGb(e.target.value)}
                     aria-describedby="user-limit-help"
                   />
                 </label>
+                <div className="userFormChips userFormPresets">
+                  {quotaPresets.map((gb) => (
+                    <button
+                      key={gb}
+                      type="button"
+                      aria-pressed={Number(limitGb) === gb}
+                      onClick={() => setLimitGb(String(gb))}
+                    >
+                      {gb === 0
+                        ? t("unlimited")
+                        : gb === 1024
+                          ? "1 TB"
+                          : `${gb} GB`}
+                    </button>
+                  ))}
+                </div>
                 <small id="user-limit-help">
                   {t("usersUI.form.limitHint")}
                 </small>

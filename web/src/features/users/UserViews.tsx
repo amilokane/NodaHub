@@ -4,6 +4,7 @@ import {
   CalendarDays,
   Clock3,
   History,
+  Lock,
   RotateCcw,
   TriangleAlert,
 } from "lucide-react";
@@ -20,10 +21,12 @@ import { relativeTime } from "../../relativeTime";
 import { MULTI_IP_ALERT_THRESHOLD, detectClientLabel } from "../clientDetect";
 import { status } from "../subscription";
 import { UserActions, type UserActionsProps } from "./UserActions";
+import { hasExternalAccess } from "./userOperations";
 
 type PolicyNames = {
   nodeNames: ReadonlyMap<number, string>;
   inboundNames: ReadonlyMap<number, string>;
+  subNames: ReadonlyMap<number, string>;
 };
 
 type UserListProps = Omit<UserActionsProps, "user"> &
@@ -178,19 +181,61 @@ export function Expiry({
   );
 }
 
+function ExternalPrivilegeBadge({
+  policy,
+  subNames,
+}: {
+  policy: AccessPolicy;
+  subNames: ReadonlyMap<number, string>;
+}) {
+  const { t } = useTranslation();
+  if (!hasExternalAccess(policy)) return null;
+  if (policy.external_mode === "all") {
+    return (
+      <Badge
+        className="userExternalGrant warning"
+        title={t("usersUI.display.externalAllHint")}
+      >
+        <Lock size={11} aria-hidden="true" />
+        {t("usersUI.display.externalAll")}
+      </Badge>
+    );
+  }
+  const ids = policy.external_sub_ids ?? [];
+  const names = ids.map((id) => subNames.get(id) ?? `#${id}`).join(", ");
+  return (
+    <Badge
+      className="userExternalGrant warning"
+      title={`${t("externalNodes.subsTitle")} · ${names}`}
+    >
+      <Lock size={11} aria-hidden="true" />
+      {t("usersUI.display.externalSubs", { count: ids.length })}
+    </Badge>
+  );
+}
+
 function Policy({
   policy,
   nodeNames,
   inboundNames,
+  subNames,
 }: { policy: AccessPolicy } & PolicyNames) {
   const { t } = useTranslation();
+  const extBadge = (
+    <ExternalPrivilegeBadge policy={policy} subNames={subNames} />
+  );
   if (
     (!policy.mode || policy.mode === "all") &&
     !policy.deny_nodes?.length &&
     !policy.deny_inbounds?.length
   )
     return (
-      <Badge className="userAllNodes info">{t("usersUI.form.allNodes")}</Badge>
+      <div className="userPolicy">
+        <Badge className="userAllNodes info">
+          {t("usersUI.form.allNodes")}
+        </Badge>
+        {extBadge}
+      </div>
     );
   const names = (
     ids: number[] | undefined,
@@ -223,7 +268,14 @@ function Policy({
         !policy.tags?.length) ||
         (policy.require_inbound_id && !policy.inbound_ids?.length)))
   )
-    return <Badge title={details}>{t("usersUI.display.noAccess")}</Badge>;
+    return (
+      <div className="userPolicy">
+        {!hasExternalAccess(policy) && (
+          <Badge title={details}>{t("usersUI.display.noAccess")}</Badge>
+        )}
+        {extBadge}
+      </div>
+    );
   return (
     <div className="userPolicy" title={details}>
       {groups.slice(0, 2).map(({ key, values }) => (
@@ -232,6 +284,7 @@ function Policy({
         </Badge>
       ))}
       {groups.length > 2 && <Badge title={details}>+{groups.length - 2}</Badge>}
+      {extBadge}
     </div>
   );
 }
@@ -425,6 +478,7 @@ function UserRow(props: RowProps) {
           policy={user.policy}
           nodeNames={props.nodeNames}
           inboundNames={props.inboundNames}
+          subNames={props.subNames}
         />
       </td>
       <td data-label={t("usersUI.display.audit")}>
@@ -495,6 +549,7 @@ function UserCard(props: RowProps) {
             policy={user.policy}
             nodeNames={props.nodeNames}
             inboundNames={props.inboundNames}
+            subNames={props.subNames}
           />
           <AuditChip user={user} onAudit={onAudit} />
           <LastPull user={user} recentPulls={props.recentPulls} />

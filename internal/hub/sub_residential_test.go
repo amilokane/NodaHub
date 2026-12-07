@@ -16,7 +16,11 @@ import (
 
 func TestExternalEndpointAvailability(t *testing.T) {
 	f := setup(t)
-	user, err := f.store.SaveUser(model.User{Username: "subscriber", Enabled: true})
+	regular, err := f.store.SaveUser(model.User{Username: "regular", Enabled: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	user, err := f.store.SaveUser(model.User{Username: "owner", Enabled: true, Policy: model.AccessPolicy{Mode: "all", ExternalMode: "all"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -42,6 +46,12 @@ func TestExternalEndpointAvailability(t *testing.T) {
 			Online json.RawMessage
 		}
 	}
+	// Regular users must never see external or external-chain endpoints by default.
+	f.request("GET", "/api/public/sub/"+regular.SubToken, "", http.StatusOK, &portal)
+	if len(portal.Endpoints) != 1 || portal.Endpoints[0].Name != "managed" {
+		t.Fatalf("regular user leaked external endpoints: %+v", portal.Endpoints)
+	}
+	portal.Endpoints = nil
 	f.request("GET", "/api/public/sub/"+user.SubToken, "", http.StatusOK, &portal)
 	want := map[string]string{"managed": "false", "external": "null", "chain": "null"}
 	for _, ep := range portal.Endpoints {

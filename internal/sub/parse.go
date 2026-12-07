@@ -313,5 +313,5 @@ func ExternalNodeToEndpoint(n model.ExternalNode) (Endpoint, error) {
 		cfg.RealityShortIDs = []string{c.RealityShortID}
 	}
 	ep := kernel.ProxyEndpoint{Name: n.Name, Protocol: n.Protocol, Host: n.Host, Port: n.Port, UUID: c.UUID, Password: c.Password, Config: cfg}
-	return Endpoint{ProxyEndpoint: ep, Source: "external", Insecure: c.Insecure, CertFingerprint: c.CertFingerprint, ClashExtra: c.ClashExtra, Node: model.Node{Name: n.Name, Tags: n.Tags}}, nil
+	return Endpoint{ProxyEndpoint: ep, Source: "external", SubscriptionName: n.SubscriptionName, Insecure: c.Insecure, CertFingerprint: c.CertFingerprint, ClashExtra: c.ClashExtra, Node: model.Node{Name: n.Name, Tags: n.Tags}}, nil
 }

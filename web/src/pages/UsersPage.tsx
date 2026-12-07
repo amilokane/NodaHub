@@ -15,6 +15,7 @@ import { useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
 import {
   type Dashboard,
+  type ExternalSubscription,
   type Node,
   type Settings,
   type User,
@@ -29,6 +30,7 @@ import {
   ViewSwitch,
 } from "../components/common/ManagementTools";
 import { Button, Dialog, Skeleton } from "../components/ui";
+import { MULTI_IP_ALERT_THRESHOLD } from "../features/clientDetect";
 import type { Inbound } from "../features/kernels/types";
 import { status } from "../features/subscription";
 import type { UserConfirmAction } from "../features/users/UserActions";
@@ -50,6 +52,7 @@ import "../features/users/users.css";
 const filters = [
   "all",
   "active",
+  "sharing",
   "expiring",
   "disabled",
   "expired",
@@ -82,8 +85,12 @@ export default function UsersPage() {
   const settings = useResource<Settings>("settings");
   const nodes = useResource<Node[]>("nodes");
   const inbounds = useResource<Inbound[]>("inbounds");
+  const externalSubs = useResource<ExternalSubscription[]>(
+    "external-subscriptions",
+  );
   const dashboard = useResource<Dashboard>("dashboard", 30000);
   const nodeNames = new Map(nodes.data?.map((node) => [node.id, node.name]));
+  const subNames = new Map(externalSubs.data?.map((sub) => [sub.id, sub.name]));
   const inboundNames = new Map(
     inbounds.data?.map((inbound) => [
       inbound.id,
@@ -247,6 +254,7 @@ export default function UsersPage() {
   const counts = {
     all: 0,
     active: 0,
+    sharing: 0,
     expiring: 0,
     disabled: 0,
     expired: 0,
@@ -266,11 +274,14 @@ export default function UsersPage() {
     counts.all++;
     counts[state]++;
     const expiring = isUserExpiring(user, now);
+    const sharing = user.unique_ips_24h >= MULTI_IP_ALERT_THRESHOLD;
     if (expiring) counts.expiring++;
+    if (sharing) counts.sharing++;
     if (
       filter === "all" ||
       state === filter ||
-      (filter === "expiring" && expiring)
+      (filter === "expiring" && expiring) ||
+      (filter === "sharing" && sharing)
     )
       visible.push(user);
   }
@@ -293,6 +304,7 @@ export default function UsersPage() {
     users: pageUsers,
     nodeNames,
     inboundNames,
+    subNames,
     recentPulls: dashboard.data?.recent_pulls,
     settings: settings.data,
     onEdit: (user: User) => setLinkedView("edit", user),

@@ -51,8 +51,13 @@ func pruneUserPolicies(ctx context.Context, tx *sql.Tx) error {
 	if err != nil {
 		return err
 	}
+	extSubs, err := policyTargetIDs(ctx, tx, "SELECT id FROM external_subscriptions")
+	if err != nil {
+		return err
+	}
 	missingNode := func(id int64) bool { return !nodes[id] }
 	missingInbound := func(id int64) bool { return !inbounds[id] }
+	missingExtSub := func(id int64) bool { return !extSubs[id] }
 	rows, err := tx.QueryContext(ctx, "SELECT id,policy_json FROM users")
 	if err != nil {
 		return err
@@ -71,11 +76,13 @@ func pruneUserPolicies(ctx context.Context, tx *sql.Tx) error {
 		}
 		nodeCount, inboundCount := len(p.NodeIDs), len(p.InboundIDs)
 		denied := len(p.DenyNodes) + len(p.DenyInbounds)
+		extSubCount := len(p.ExternalSubIDs)
 		p.NodeIDs = slices.DeleteFunc(p.NodeIDs, missingNode)
 		p.InboundIDs = slices.DeleteFunc(p.InboundIDs, missingInbound)
 		p.DenyNodes = slices.DeleteFunc(p.DenyNodes, missingNode)
 		p.DenyInbounds = slices.DeleteFunc(p.DenyInbounds, missingInbound)
-		if nodeCount == len(p.NodeIDs) && inboundCount == len(p.InboundIDs) && denied == len(p.DenyNodes)+len(p.DenyInbounds) {
+		p.ExternalSubIDs = slices.DeleteFunc(p.ExternalSubIDs, missingExtSub)
+		if nodeCount == len(p.NodeIDs) && inboundCount == len(p.InboundIDs) && denied == len(p.DenyNodes)+len(p.DenyInbounds) && extSubCount == len(p.ExternalSubIDs) {
 			continue
 		}
 		if nodeCount > 0 && len(p.NodeIDs) == 0 {

@@ -24,9 +24,18 @@ export const policyFilters = [
   "any",
   "allNodes",
   "restricted",
+  "external",
   "exclusions",
 ] as const;
 export type PolicyFilter = (typeof policyFilters)[number];
+
+export function hasExternalAccess(policy: AccessPolicy): boolean {
+  return (
+    policy.external_mode === "all" ||
+    (policy.external_mode === "subscriptions" &&
+      Boolean(policy.external_sub_ids?.length))
+  );
+}
 
 export function matchesPolicy(policy: AccessPolicy, filter: PolicyFilter) {
   const excluded = Boolean(
@@ -38,6 +47,8 @@ export function matchesPolicy(policy: AccessPolicy, filter: PolicyFilter) {
       return !restricted;
     case "restricted":
       return restricted;
+    case "external":
+      return hasExternalAccess(policy);
     case "exclusions":
       return excluded;
     default:

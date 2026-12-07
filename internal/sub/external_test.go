@@ -137,6 +137,13 @@ func TestExportAllPoliciesAndClientChain(t *testing.T) {
 	denied := relay
 	denied.ExitExternalID = &disabled.ID
 	relays := []model.Relay{relay, detour, denied}
+	// By default (ExternalMode == ""), external nodes and external client_chain relays are strictly isolated.
+	defaultEps, err := ExportAll(u, ns, []model.Inbound{in}, exts, relays, now)
+	if err != nil || len(defaultEps) != 1 || defaultEps[0].Source != "managed" {
+		t.Fatalf("expected default user to only receive managed node, got %+v (%v)", defaultEps, err)
+	}
+
+	u.Policy = model.AccessPolicy{ExternalMode: "all"}
 	eps, err := ExportAll(u, ns, []model.Inbound{in}, exts, relays, now)
 	if err != nil || len(eps) != 3 {
 		t.Fatal(eps, err)
@@ -179,19 +186,27 @@ func TestExportAllPoliciesAndClientChain(t *testing.T) {
 			}
 		}
 	}
+	subID1, subID2 := int64(101), int64(102)
+	exts[0].SubscriptionID = &subID1
 	for _, tc := range []struct {
 		policy model.AccessPolicy
 		count  int
 	}{
-		{model.AccessPolicy{Mode: "filtered", Tags: []string{"paid"}}, 3},
-		{model.AccessPolicy{Mode: "filtered", Protocols: []string{"trojan"}}, 1},
-		{model.AccessPolicy{Mode: "filtered", Tags: []string{"guest"}}, 0},
-		{model.AccessPolicy{Mode: "filtered", NodeIDs: []int64{1}, Tags: []string{"paid"}}, 1},
-		{model.AccessPolicy{Mode: "filtered", RequireNodeID: true, Tags: []string{"paid"}}, 1},
-		{model.AccessPolicy{Mode: "filtered", RequireNodeID: true, Protocols: []string{"vless"}}, 0},
-		{model.AccessPolicy{Mode: "filtered", RequireInboundID: true, Tags: []string{"paid"}}, 0},
-		{model.AccessPolicy{Mode: "filtered", InboundIDs: []int64{4}}, 1},
-		{model.AccessPolicy{Mode: "filtered"}, 0},
+		{model.AccessPolicy{Mode: "all"}, 1},                                                                              // default external_mode hides external
+		{model.AccessPolicy{Mode: "all", ExternalMode: "all"}, 3},                                                         // managed + external + client_chain
+		{model.AccessPolicy{Mode: "all", ExternalMode: "subscriptions", ExternalSubIDs: []int64{subID1}}, 3},              // matching subscription
+		{model.AccessPolicy{Mode: "all", ExternalMode: "subscriptions", ExternalSubIDs: []int64{subID2}}, 1},              // non-matching subscription
+		{model.AccessPolicy{Mode: "filtered", Tags: []string{"paid"}}, 1},                                                 // filtered managed only
+		{model.AccessPolicy{Mode: "filtered", NodeIDs: []int64{1}, ExternalMode: "all"}, 3},                               // filtered managed + all external works together!
+		{model.AccessPolicy{Mode: "filtered", Protocols: []string{"trojan"}, ExternalMode: "all"}, 1},                     // external only
+		{model.AccessPolicy{Mode: "filtered", Tags: []string{"guest"}}, 0},                                                // neither matches
+		{model.AccessPolicy{Mode: "filtered", NodeIDs: []int64{1}, Tags: []string{"paid"}}, 1},                            // managed only
+		{model.AccessPolicy{Mode: "filtered", RequireNodeID: true, Tags: []string{"paid"}}, 1},                            // tag still matches managed node; external off
+		{model.AccessPolicy{Mode: "filtered", RequireNodeID: true, Protocols: []string{"vless"}}, 0},                      // pruned node filter blocks managed; external off
+		{model.AccessPolicy{Mode: "filtered", RequireNodeID: true, Protocols: []string{"vless"}, ExternalMode: "all"}, 1}, // pruned node filter blocks managed; external allowed
+		{model.AccessPolicy{Mode: "filtered", RequireInboundID: true, Tags: []string{"paid"}}, 0},                         // pruned inbound filter
+		{model.AccessPolicy{Mode: "filtered", InboundIDs: []int64{4}}, 1},                                                 // specific inbound
+		{model.AccessPolicy{Mode: "filtered"}, 0},                                                                         // empty filtered
 	} {
 		u.Policy = tc.policy
 		got, err := ExportAll(u, ns, []model.Inbound{in}, exts, relays, now)

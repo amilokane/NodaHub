@@ -164,6 +164,7 @@
   background: var(--success);
 }
 .usersFilters [data-status="expiring"],
+.usersFilters [data-status="sharing"],
 .usersFilters [data-status="expired"] {
   background: var(--warning);
 }
@@ -399,8 +400,12 @@
   gap: 4px;
 }
 .userPolicy .badge,
-.userAllNodes {
+.userAllNodes,
+.userExternalGrant {
   white-space: nowrap;
+}
+.badge.userExternalGrant {
+  gap: 4px;
 }
 .badge.userAuditChip {
   min-height: 25px;
@@ -743,6 +748,70 @@ dialog:has(> .userForm) > .row:first-child {
 }
 .userFormPresets {
   margin-top: 2px;
+}
+.userPolicyPreview {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 8px 11px;
+  border-radius: 8px;
+  border: 1px solid color-mix(in oklch, var(--info) 32%, var(--border));
+  background: color-mix(in oklch, var(--info) 7%, var(--card));
+  color: color-mix(in oklch, var(--info) 72%, var(--foreground));
+  font-size: 12px;
+  font-weight: 540;
+}
+.userPolicyPreview.warning {
+  border-color: color-mix(in oklch, var(--warning) 36%, var(--border));
+  background: color-mix(in oklch, var(--warning) 10%, var(--card));
+  color: color-mix(in oklch, var(--warning) 72%, var(--foreground));
+}
+.userPolicyPreview svg {
+  flex: none;
+}
+.userPolicyTrack {
+  display: grid;
+  gap: 6px;
+}
+.userPolicyTrackLabel {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted-foreground);
+}
+.userExternalPolicyCard {
+  display: grid;
+  gap: 8px;
+  padding: 12px 13px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: color-mix(in oklch, var(--muted) 35%, var(--card));
+}
+.userExternalPolicyCard.enabled {
+  border-color: color-mix(in oklch, var(--warning) 44%, var(--border));
+  background: color-mix(in oklch, var(--warning) 6%, var(--card));
+}
+.userExternalPolicyHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.userExternalPolicyTitle {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 13px;
+}
+.userExternalPolicyHint {
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--muted-foreground);
+}
+.userExternalPolicyControls {
+  display: grid;
+  gap: 10px;
+  padding-top: 4px;
 }
 .userFormFooter {
   display: flex;

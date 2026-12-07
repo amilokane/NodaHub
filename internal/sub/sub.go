@@ -39,17 +39,18 @@ func ValidateTemplate(format, content string) error {
 
 type Endpoint struct {
 	kernel.ProxyEndpoint
-	Node            model.Node
-	KernelType      string
-	DialerProxy     string
-	Source          string
-	Insecure        bool
-	CertFingerprint string
-	ClashExtra      map[string]any
-	NodeRole        string
-	AccessMode      string
-	RelayRequired   bool
-	BlockCNInbound  bool
+	Node             model.Node
+	KernelType       string
+	DialerProxy      string
+	Source           string
+	SubscriptionName string
+	Insecure         bool
+	CertFingerprint  string
+	ClashExtra       map[string]any
+	NodeRole         string
+	AccessMode       string
+	RelayRequired    bool
+	BlockCNInbound   bool
 }
 
 func (e Endpoint) WithRelay(name string) Endpoint {
@@ -110,9 +111,7 @@ func ExportAll(u model.User, ns []model.Node, ins []model.Inbound, exts []model.
 		}
 	}
 	for _, n := range exts {
-		// A managed ID allowlist cannot grant access to an external node.
-		if !n.Enabled || (u.Policy.Mode == "filtered" && (u.Policy.RequireNodeID || u.Policy.RequireInboundID || len(u.Policy.NodeIDs) != 0 || len(u.Policy.InboundIDs) != 0)) ||
-			!model.PolicyAllows(u.Policy, model.Node{Tags: n.Tags}, model.Inbound{Protocol: n.Protocol}) {
+		if !model.PolicyAllowsExternal(u.Policy, n) {
 			continue
 		}
 		ep, err := ExternalNodeToEndpoint(n)

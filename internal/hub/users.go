@@ -144,7 +144,7 @@ func (s *Server) user(w http.ResponseWriter, r *http.Request) {
 			fail(w, 400, "username prefix reserved for relay identities")
 			return
 		}
-		if strings.TrimSpace(u.Username) == "" || u.ResetDay < 0 || u.ResetDay > 31 || u.TrafficLimit < 0 || u.ExpireAt < 0 || !validPolicyMode(u.Policy.Mode) {
+		if strings.TrimSpace(u.Username) == "" || u.ResetDay < 0 || u.ResetDay > 31 || u.TrafficLimit < 0 || u.ExpireAt < 0 || !validAccessPolicy(u.Policy) {
 			fail(w, 400, "invalid user or policy")
 			return
 		}
@@ -180,6 +180,10 @@ func (s *Server) user(w http.ResponseWriter, r *http.Request) {
 
 func validPolicyMode(mode string) bool {
 	return mode == "" || mode == "all" || mode == "filtered"
+}
+
+func validAccessPolicy(p model.AccessPolicy) bool {
+	return validPolicyMode(p.Mode) && model.ValidExternalMode(p.ExternalMode)
 }
 
 type batchUsersRequest struct {
@@ -218,7 +222,7 @@ func (req *batchUsersRequest) validate() error {
 			return errors.New("delta_bytes must be positive")
 		}
 	case "policy":
-		if req.Policy == nil || !validPolicyMode(req.Policy.Mode) {
+		if req.Policy == nil || !validAccessPolicy(*req.Policy) {
 			return errors.New("invalid access policy")
 		}
 	default:

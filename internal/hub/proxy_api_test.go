@@ -62,6 +62,13 @@ func TestExternalImportAndPortal(t *testing.T) {
 			DialerProxy       string `json:"dialer_proxy"`
 		}
 	}
+	// Default user policy isolates external nodes strictly.
+	f.request("GET", "/api/public/sub/"+u.SubToken, "", 200, &portal)
+	if len(portal.Endpoints) != 1 || portal.Endpoints[0].Source != "managed" {
+		t.Fatalf("default user must not receive external nodes, got %+v", portal)
+	}
+	f.request("PUT", fmt.Sprintf("/api/users/%d", u.ID), `{"policy":{"mode":"all","external_mode":"all"}}`, 200, &u)
+	portal.Endpoints = nil
 	f.request("GET", "/api/public/sub/"+u.SubToken, "", 200, &portal)
 	if len(portal.Endpoints) != 3 || portal.Endpoints[0].Source != "managed" || portal.Endpoints[1].Source != "external" || portal.Endpoints[2].Source != "relay" || portal.Endpoints[2].DialerProxy != "entry" || portal.Endpoints[2].URI != "" {
 		t.Fatal(portal)

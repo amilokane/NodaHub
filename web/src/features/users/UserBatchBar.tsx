@@ -14,7 +14,11 @@ import type { AccessPolicy, User } from "../../api";
 import { ActionMenu } from "../../components/common/ManagementTools";
 import { Button, Dialog } from "../../components/ui";
 import { PolicyFields, policyDraft } from "./UserForm";
-import { type RenewalTerm, renewalTerms } from "./userOperations";
+import {
+  type RenewalTerm,
+  hasExternalAccess,
+  renewalTerms,
+} from "./userOperations";
 
 export type BatchChange =
   | { type: "enable" | "disable" | "reset_traffic" | "delete" }
@@ -33,17 +37,30 @@ function BatchPolicyDialog({
 }) {
   const { t } = useTranslation();
   const [policy, setPolicy] = useState(() => policyDraft());
-  const emptyFilter =
+  const emptyManaged =
     policy.mode === "filtered" &&
     ![policy.node_ids, policy.inbound_ids, policy.tags, policy.protocols].some(
       (values) => values.length > 0,
     );
+  const emptyExternal =
+    policy.external_mode === "subscriptions" &&
+    !policy.external_sub_ids?.length;
+  const invalidPolicy =
+    (emptyManaged && !hasExternalAccess(policy)) || emptyExternal;
   function apply() {
-    const { mode, deny_nodes, deny_inbounds } = policy;
+    const { mode, deny_nodes, deny_inbounds, external_mode, external_sub_ids } =
+      policy;
     onApply(
       mode === "filtered"
         ? policy
-        : { ...policyDraft(), mode, deny_nodes, deny_inbounds },
+        : {
+            ...policyDraft(),
+            mode,
+            deny_nodes,
+            deny_inbounds,
+            external_mode,
+            external_sub_ids,
+          },
     );
   }
   return (
@@ -53,7 +70,7 @@ function BatchPolicyDialog({
         <PolicyFields policy={policy} set={setPolicy} />
         <footer>
           <Button onClick={onClose}>{t("cancel")}</Button>
-          <Button className="primary" onClick={apply} disabled={emptyFilter}>
+          <Button className="primary" onClick={apply} disabled={invalidPolicy}>
             {t("save")}
           </Button>
         </footer>

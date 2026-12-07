@@ -28,6 +28,12 @@
   background: var(--muted);
   font-size: 13px;
 }
+.portalLinkFieldRow {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 6px;
+}
 .portalLinkField {
   position: relative;
   display: grid;
@@ -138,6 +144,28 @@
 }
 .portalClientSection h3 {
   font-size: 13px;
+  margin: 0;
+}
+.portalClientHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.portalClientTitle {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+.badge.portalDeviceBadge {
+  gap: 4px;
+  font-weight: 500;
+}
+.portalClientLinks .btn.portalRecommendedClient {
+  border-color: color-mix(in oklch, var(--info) 45%, var(--border));
+  background: color-mix(in oklch, var(--info) 8%, var(--background));
 }
 .portalClientLinks {
   display: grid;

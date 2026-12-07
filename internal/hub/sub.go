@@ -120,6 +120,19 @@ func (s *Server) endpoints(u model.User, now time.Time) ([]sub.Endpoint, error) 
 	if e != nil {
 		return nil, e
 	}
+	if len(exts) > 0 && u.Policy.ExternalMode != "" && u.Policy.ExternalMode != "none" {
+		if subs, err := s.store.ListExternalSubscriptions(); err == nil && len(subs) > 0 {
+			subNames := make(map[int64]string, len(subs))
+			for _, subItem := range subs {
+				subNames[subItem.ID] = subItem.Name
+			}
+			for i := range exts {
+				if exts[i].SubscriptionID != nil {
+					exts[i].SubscriptionName = subNames[*exts[i].SubscriptionID]
+				}
+			}
+		}
+	}
 	relays, e := s.store.ListRelays()
 	if e != nil {
 		return nil, e
@@ -273,6 +286,9 @@ func (s *Server) subscription(w http.ResponseWriter, r *http.Request, token stri
 				"online": online, "uri": uri, "source": ep.Source, "dialer_proxy": ep.DialerProxy,
 				"node_role": ep.NodeRole, "access_mode": ep.AccessMode, "relay_required": ep.RelayRequired,
 				"block_cn_inbound": ep.BlockCNInbound,
+			}
+			if ep.SubscriptionName != "" {
+				item["subscription_name"] = ep.SubscriptionName
 			}
 			if ep.RelayRequired {
 				item["snippets"] = ep.Snippets()

@@ -91,20 +91,21 @@ type NodeRouting struct {
 }
 
 type ExternalNode struct {
-	ID             int64     `json:"id"`
-	SubscriptionID *int64    `json:"subscription_id,omitempty"`
-	Name           string    `json:"name"`
-	Protocol       string    `json:"protocol"`
-	Host           string    `json:"host"`
-	Port           int       `json:"port"`
-	ConfigJSON     string    `json:"config_json"`
-	RawURI         string    `json:"raw_uri"`
-	Tags           []string  `json:"tags"`
-	Enabled        bool      `json:"enabled"`
-	SortOrder      int       `json:"sort_order"`
-	Remark         string    `json:"remark"`
-	CreatedAt      time.Time `json:"created_at"`
-	UpdatedAt      time.Time `json:"updated_at"`
+	ID               int64     `json:"id"`
+	SubscriptionID   *int64    `json:"subscription_id,omitempty"`
+	SubscriptionName string    `json:"-"`
+	Name             string    `json:"name"`
+	Protocol         string    `json:"protocol"`
+	Host             string    `json:"host"`
+	Port             int       `json:"port"`
+	ConfigJSON       string    `json:"config_json"`
+	RawURI           string    `json:"raw_uri"`
+	Tags             []string  `json:"tags"`
+	Enabled          bool      `json:"enabled"`
+	SortOrder        int       `json:"sort_order"`
+	Remark           string    `json:"remark"`
+	CreatedAt        time.Time `json:"created_at"`
+	UpdatedAt        time.Time `json:"updated_at"`
 }
 
 type ExternalSubscription struct {
@@ -306,6 +307,10 @@ type AccessPolicy struct {
 	// when pruning the last ID instead leaves a required filter empty.
 	RequireNodeID    bool `json:"require_node_id,omitempty"`
 	RequireInboundID bool `json:"require_inbound_id,omitempty"`
+	// ExternalMode controls external / airport node visibility independently of
+	// managed nodes: "" / "none" (default private isolation), "all", or "subscriptions".
+	ExternalMode   string  `json:"external_mode,omitempty"`
+	ExternalSubIDs []int64 `json:"external_sub_ids,omitempty"`
 }
 type TrafficHourly struct {
 	BucketHour int64 `json:"bucket_hour"`
@@ -474,7 +479,31 @@ func (p AccessPolicy) MarshalJSON() ([]byte, error) {
 	if p.Protocols == nil {
 		p.Protocols = []string{}
 	}
+	if p.ExternalMode == "none" {
+		p.ExternalMode = ""
+	}
+	if p.ExternalMode != "subscriptions" {
+		p.ExternalSubIDs = nil
+	}
 	return json.Marshal(plain(p))
+}
+
+func ValidExternalMode(mode string) bool {
+	return mode == "" || mode == "none" || mode == "all" || mode == "subscriptions"
+}
+
+func PolicyAllowsExternal(p AccessPolicy, n ExternalNode) bool {
+	if !n.Enabled {
+		return false
+	}
+	switch p.ExternalMode {
+	case "all":
+		return true
+	case "subscriptions":
+		return n.SubscriptionID != nil && slices.Contains(p.ExternalSubIDs, *n.SubscriptionID)
+	default:
+		return false
+	}
 }
 func PolicyAllows(p AccessPolicy, n Node, i Inbound) bool {
 	if slices.Contains(p.DenyNodes, n.ID) || slices.Contains(p.DenyInbounds, i.ID) {
@@ -532,6 +561,12 @@ func (p *AccessPolicy) UnmarshalJSON(b []byte) error {
 	*p = AccessPolicy(v.plain)
 	if p.Mode == "" {
 		p.Mode = "all"
+	}
+	if p.ExternalMode == "none" {
+		p.ExternalMode = ""
+	}
+	if p.ExternalMode != "subscriptions" {
+		p.ExternalSubIDs = nil
 	}
 	return nil
 }
