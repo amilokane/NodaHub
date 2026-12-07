@@ -11,6 +11,7 @@ import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import type { Node } from "../../api";
+import { copyText } from "../../clipboard";
 import { StatusBadge } from "../../components/common";
 import { ActionMenu } from "../../components/common/ManagementTools";
 import { Badge, Button } from "../../components/ui";
@@ -51,7 +52,10 @@ function CopyAddress({ address }: { address: string }) {
       title={t("hostDetail.copyAddress", { address })}
       onClick={async () => {
         try {
-          await navigator.clipboard.writeText(address);
+          if (!(await copyText(address))) {
+            toast.error(t("failed"));
+            return;
+          }
           setCopied(true);
           toast.success(t("copied"));
         } catch {

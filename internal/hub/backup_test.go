@@ -102,11 +102,11 @@ func TestBackupRoundTrip(t *testing.T) {
 	if original.Format != "nodahub-backup" || original.SchemaVersion != db.SchemaVersion || original.AppVersion != version.Version || original.ExportedAt.IsZero() || original.ExportedAt.Location() != time.UTC {
 		t.Fatal("invalid backup metadata")
 	}
-	if len(original.Counts) != 8 {
+	if n, ok := original.Counts["external_subscriptions"]; !ok || n != 0 || len(original.Counts) != 9 {
 		t.Fatal(original.Counts)
 	}
 	for table, n := range original.Counts {
-		if n != 1 {
+		if table != "external_subscriptions" && n != 1 {
 			t.Fatalf("count %s = %d", table, n)
 		}
 	}

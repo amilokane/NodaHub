@@ -22,7 +22,13 @@ import {
   client,
   useResource,
 } from "../../api";
-import { CopyButton, ErrorState, TrafficBar } from "../../components/common";
+import {
+  ConfirmDialog,
+  CopyButton,
+  EmptyState,
+  ErrorState,
+  TrafficBar,
+} from "../../components/common";
 import { SearchBox } from "../../components/common/ManagementTools";
 import { QRCodeSvg } from "../../components/common/QRCodeSvg";
 import {
@@ -406,6 +412,12 @@ export function ExternalNodesTab() {
     (count, n) => count + (selectedIds.has(n.id) ? 1 : 0),
     0,
   );
+  const hiddenSelectedCount = selectedIds.size - visibleSelectedCount;
+  const hiddenWarning = hiddenSelectedCount > 0 && (
+    <span className="externalHiddenSelection">
+      {t("usersUI.batch.hidden", { count: hiddenSelectedCount })}
+    </span>
+  );
   const allVisibleSelected =
     matches.length > 0 && visibleSelectedCount === matches.length;
 
@@ -511,24 +523,26 @@ export function ExternalNodesTab() {
         </div>
       </div>
 
-      {matches.length > 0 && (
+      {(matches.length > 0 || selectedIds.size > 0) && (
         <div className="externalBatchBar">
           <label className="externalSelectToggle">
             <input
               type="checkbox"
               className="externalCheckbox"
+              disabled={!matches.length}
               checked={allVisibleSelected}
               onChange={toggleSelectAllVisible}
             />
             <span>
               {selectedIds.size > 0
                 ? t("externalNodes.selectedCount", {
-                    selected: selectedIds.size,
+                    selected: visibleSelectedCount,
                     total: matches.length,
                   })
                 : t("externalNodes.selectAll", { n: matches.length })}
             </span>
           </label>
+          {hiddenWarning}
           {selectedIds.size > 0 && (
             <div className="toolbarGroup">
               <Button onClick={() => setSelectedIds(new Set())}>
@@ -568,7 +582,35 @@ export function ExternalNodesTab() {
           ))}
         </div>
       ) : (
-        <Card className="empty">{t("externalNodes.empty")}</Card>
+        <EmptyState
+          title={t("externalNodes.empty")}
+          desc={t(
+            nodes.data?.length
+              ? "portalUI.noMatchesHint"
+              : "externalNodes.emptyHint",
+          )}
+        >
+          {nodes.data?.length ? (
+            <Button
+              onClick={() => {
+                setSearch("");
+                setProtocol("");
+                setSourceFilter("");
+              }}
+            >
+              {t("usersUI.clear")}
+            </Button>
+          ) : (
+            <>
+              <Button onClick={() => open({ kind: "add" })}>
+                {t("externalNodes.add")}
+              </Button>
+              <Button onClick={() => open({ kind: "import" })}>
+                {t("externalNodes.import")}
+              </Button>
+            </>
+          )}
+        </EmptyState>
       )}
 
       {modal?.kind === "import" && <ImportExternalModal onClose={close} />}
@@ -596,62 +638,44 @@ export function ExternalNodesTab() {
         </Dialog>
       )}
       {modal?.kind === "delete" && (
-        <Dialog title={t("externalNodes.remove")} onClose={close}>
-          <div className="stack">
-            <p>{t("confirmInbound", { name: modal.item.name })}</p>
-            <div className="externalFooter">
-              <Button onClick={close}>{t("cancel")}</Button>
-              <Button
-                className="danger"
-                disabled={remove.isPending}
-                onClick={() => remove.mutate(modal.item.id)}
-              >
-                {t("delete")}
-              </Button>
-            </div>
-          </div>
-        </Dialog>
+        <ConfirmDialog
+          variant="danger"
+          title={t("externalNodes.remove")}
+          confirmLabel={t("delete")}
+          onClose={close}
+          message={t("confirmInbound", { name: modal.item.name })}
+          onConfirm={() => remove.mutate(modal.item.id)}
+          busy={remove.isPending}
+        />
       )}
       {modal?.kind === "batchDelete" && (
-        <Dialog title={t("externalNodes.batchDeleteTitle")} onClose={close}>
-          <div className="stack">
-            <p>
-              {t("externalNodes.batchDeleteConfirm", { n: selectedIds.size })}
-            </p>
-            <div className="externalFooter">
-              <Button onClick={close}>{t("cancel")}</Button>
-              <Button
-                className="danger"
-                disabled={batchRemove.isPending}
-                onClick={() => batchRemove.mutate([...selectedIds])}
-              >
-                {t("delete")}
-              </Button>
-            </div>
-          </div>
-        </Dialog>
+        <ConfirmDialog
+          variant="danger"
+          title={t("externalNodes.batchDeleteTitle")}
+          confirmLabel={t("delete")}
+          onClose={close}
+          message={t("externalNodes.batchDeleteConfirm", {
+            n: selectedIds.size,
+          })}
+          onConfirm={() => batchRemove.mutate([...selectedIds])}
+          busy={batchRemove.isPending}
+          detail={hiddenWarning}
+          disabled={!selectedIds.size}
+        />
       )}
       {modal?.kind === "deleteSub" && (
-        <Dialog title={t("externalNodes.deleteSub")} onClose={close}>
-          <div className="stack">
-            <p>
-              {t("externalNodes.deleteSubConfirm", {
-                name: modal.sub.name,
-                n: modal.sub.node_count,
-              })}
-            </p>
-            <div className="externalFooter">
-              <Button onClick={close}>{t("cancel")}</Button>
-              <Button
-                className="danger"
-                disabled={removeSub.isPending}
-                onClick={() => removeSub.mutate(modal.sub.id)}
-              >
-                {t("delete")}
-              </Button>
-            </div>
-          </div>
-        </Dialog>
+        <ConfirmDialog
+          variant="danger"
+          title={t("externalNodes.deleteSub")}
+          confirmLabel={t("delete")}
+          onClose={close}
+          message={t("externalNodes.deleteSubConfirm", {
+            name: modal.sub.name,
+            n: modal.sub.node_count,
+          })}
+          onConfirm={() => removeSub.mutate(modal.sub.id)}
+          busy={removeSub.isPending}
+        />
       )}
     </>
   );

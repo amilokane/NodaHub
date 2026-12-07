@@ -613,7 +613,9 @@ export default function UserForm({
                     <button
                       key={gb}
                       type="button"
-                      aria-pressed={Number(limitGb) === gb}
+                      aria-pressed={
+                        limitGb.trim() !== "" && Number(limitGb) === gb
+                      }
                       onClick={() => setLimitGb(String(gb))}
                     >
                       {gb === 0

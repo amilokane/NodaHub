@@ -115,23 +115,26 @@ func TestSubscriptionPullAudit(t *testing.T) {
 	if h.Range != "7d" || h.TotalPulls != 4 || h.UniqueIPs != 3 || len(h.Logs) != 1 || h.Logs[0].Format != "uri" {
 		t.Fatalf("7d limited audit: %+v", h)
 	}
+	if err := f.store.RecordSubPull(model.SubPullLog{UserID: u.ID, Format: "portal", UserAgent: "Browser", PulledAt: now.Add(time.Minute).Unix()}, u.SubToken); err != nil {
+		t.Fatal(err)
+	}
 	var users []model.User
 	f.request("GET", "/api/users", "", 200, &users)
-	if len(users) != 2 || users[0].PullCount24h != 3 || users[0].UniqueIPs24h != 2 ||
+	if len(users) != 2 || users[0].LastPullUA != "Stash" || users[0].LastPullFormat != "uri" || users[1].LastPullFormat != "uri" || users[0].PullCount24h != 3 || users[0].UniqueIPs24h != 2 ||
 		users[1].PullCount24h != 0 || users[1].UniqueIPs24h != 0 || users[0].LastPullAt == nil ||
 		users[1].LastPullAt == nil || *users[1].LastPullAt != now.Add(-48*time.Hour).Unix() {
 		t.Fatalf("list summaries: %+v", users)
 	}
 	var detail model.User
 	f.request("GET", path, "", 200, &detail)
-	if detail.PullCount24h != 3 || detail.UniqueIPs24h != 2 {
+	if detail.LastPullUA != "Stash" || detail.LastPullFormat != "uri" || detail.PullCount24h != 3 || detail.UniqueIPs24h != 2 {
 		t.Fatalf("user summary: %+v", detail)
 	}
 	if err := f.store.PruneSubPullLogs(now.Add(-30 * 24 * time.Hour).Unix()); err != nil {
 		t.Fatal(err)
 	}
 	var remaining int
-	if err := f.store.DB.QueryRow("SELECT count(*) FROM sub_pull_logs WHERE user_id=?", u.ID).Scan(&remaining); err != nil || remaining != 4 {
+	if err := f.store.DB.QueryRow("SELECT count(*) FROM sub_pull_logs WHERE user_id=?", u.ID).Scan(&remaining); err != nil || remaining != 5 {
 		t.Fatal(remaining, err)
 	}
 }

@@ -6,7 +6,14 @@ import {
   CheckCircle2,
   X,
 } from "lucide-react";
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import {
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router-dom";
 import type { Dashboard, NotificationLog } from "../../api";
@@ -216,6 +223,13 @@ export function OverviewNotificationBell({
 }) {
   const { t } = useTranslation();
   const wrapRef = useRef<HTMLDivElement>(null);
+  const bell = useRef<HTMLButtonElement>(null);
+  const panel = useRef<HTMLElement>(null);
+  const [position, setPosition] = useState<{
+    top: number;
+    left: number;
+    maxWidth: number;
+  }>();
   const [seenId, setSeenId] = useState(readLastSeenId);
   const viewedAlertsRef = useRef(false);
 
@@ -234,21 +248,47 @@ export function OverviewNotificationBell({
       : unreadAlerts > 0
         ? "info"
         : undefined;
-  const badgeCount = todos.length > 0 ? todos.length : unreadAlerts;
+  const badgeCount = todos.length + unreadAlerts;
 
-  function markAllRead() {
+  const markAllRead = useCallback(() => {
     if (latestNotificationId <= seenId) return;
     setSeenId(latestNotificationId);
     writeLastSeenId(latestNotificationId);
-  }
+  }, [latestNotificationId, seenId]);
 
-  function closePopover() {
+  const closePopover = useCallback(() => {
     if (viewedAlertsRef.current) {
       viewedAlertsRef.current = false;
       markAllRead();
     }
     setOpen(false);
-  }
+  }, [markAllRead, setOpen]);
+
+  useLayoutEffect(() => {
+    if (!open) return;
+    function place() {
+      if (!bell.current || !panel.current) return;
+      const anchor = bell.current.getBoundingClientRect();
+      const maxWidth = window.innerWidth - 24;
+      const width = panel.current.offsetWidth || Math.min(410, maxWidth);
+      setPosition({
+        top: anchor.bottom + 8,
+        left: Math.max(
+          12,
+          Math.min(anchor.right - width, window.innerWidth - width - 12),
+        ),
+        maxWidth,
+      });
+    }
+    place();
+    panel.current?.focus({ preventScroll: true });
+    window.addEventListener("resize", place);
+    window.addEventListener("scroll", place, true);
+    return () => {
+      window.removeEventListener("resize", place);
+      window.removeEventListener("scroll", place, true);
+    };
+  }, [open]);
 
   useEffect(() => {
     if (open && tab === "alerts" && unreadAlerts > 0) {
@@ -265,26 +305,13 @@ export function OverviewNotificationBell({
         target instanceof Node &&
         !wrapRef.current.contains(target)
       ) {
-        if (viewedAlertsRef.current) {
-          viewedAlertsRef.current = false;
-          if (latestNotificationId > seenId) {
-            setSeenId(latestNotificationId);
-            writeLastSeenId(latestNotificationId);
-          }
-        }
-        setOpen(false);
+        closePopover();
       }
     }
     function onKeyDown(event: KeyboardEvent) {
       if (event.key === "Escape") {
-        if (viewedAlertsRef.current) {
-          viewedAlertsRef.current = false;
-          if (latestNotificationId > seenId) {
-            setSeenId(latestNotificationId);
-            writeLastSeenId(latestNotificationId);
-          }
-        }
-        setOpen(false);
+        closePopover();
+        bell.current?.focus();
       }
     }
     document.addEventListener("pointerdown", onPointerDown);
@@ -293,19 +320,21 @@ export function OverviewNotificationBell({
       document.removeEventListener("pointerdown", onPointerDown);
       document.removeEventListener("keydown", onKeyDown);
     };
-  }, [open, latestNotificationId, seenId, setOpen]);
+  }, [open, closePopover]);
 
+  const counts = [
+    todos.length > 0 && t("dashboard.needsAttention", { count: todos.length }),
+    unreadAlerts > 0 && t("dashboard.unreadAlerts", { count: unreadAlerts }),
+  ]
+    .filter(Boolean)
+    .join(t("management.separator"));
   const bellLabel =
-    todos.length > 0
-      ? `${t("dashboard.healthEventsTitle")} (${t("dashboard.needsAttention", { count: todos.length })})`
-      : unreadAlerts > 0
-        ? `${t("dashboard.healthEventsTitle")} (${t("dashboard.unreadAlerts", { count: unreadAlerts })})`
-        : t("dashboard.healthEventsTitle");
-
+    t("dashboard.healthEventsTitle") + (counts ? ` (${counts})` : "");
   return (
     <div className="notifyBellWrap" ref={wrapRef}>
       <button
         type="button"
+        ref={bell}
         className="btn sm iconBtn notifyBellBtn"
         data-open={open || undefined}
         data-tone={badgeTone}
@@ -332,6 +361,9 @@ export function OverviewNotificationBell({
 
       {open && (
         <section
+          ref={panel}
+          tabIndex={-1}
+          style={position}
           id="overview-activity"
           aria-labelledby="health-events-heading"
           className="card notifyPopover"
@@ -345,7 +377,10 @@ export function OverviewNotificationBell({
                 type="button"
                 className="shellIcon notifyPopoverClose"
                 aria-label={t("close")}
-                onClick={closePopover}
+                onClick={() => {
+                  closePopover();
+                  bell.current?.focus();
+                }}
               >
                 <X size={14} aria-hidden="true" />
               </button>
@@ -412,7 +447,7 @@ export function OverviewNotificationBell({
             </span>
             <Link
               className="overviewViewAll"
-              to="/settings?tab=telegram"
+              to="/settings?tab=notifications"
               onClick={closePopover}
             >
               {t("dashboard.telegramSettingsLink")}

@@ -34,7 +34,8 @@ function localDate(s?: string | null) {
 export function NodeForm({
   node: n,
   done,
-}: { node?: Node; done: (n: Node) => Promise<void> }) {
+  onCancel,
+}: { node?: Node; onCancel?: () => void; done: (n: Node) => Promise<void> }) {
   const { t } = useTranslation();
   const [initialDate] = useState(() => localDate(n?.expire_at));
   const {
@@ -63,6 +64,7 @@ export function NodeForm({
   const mode = watch("access_mode");
   return (
     <form
+      noValidate
       className="formGrid"
       onSubmit={handleSubmit(
         async ({ limit, multiplier, tags, expire_at, ...rest }) => {
@@ -121,7 +123,12 @@ export function NodeForm({
               {...register(k, { valueAsNumber: numeric })}
               aria-invalid={!!errors[k]}
             />
-            {errors[k] && <em>{t("invalid")}</em>}
+            {errors[k] &&
+              k !== "tags" &&
+              k !== "remark" &&
+              k !== "expire_at" && (
+                <span role="alert">{t(`validation.${k}`)}</span>
+              )}
           </Label>
         );
       })}
@@ -164,9 +171,16 @@ export function NodeForm({
         <Switch {...register("enabled")} />
         {t("enabled")}
       </Label>
-      <Button type="submit" className="primary" disabled={isSubmitting}>
-        {t("save")}
-      </Button>
+      <footer className="formActions">
+        {onCancel && (
+          <Button disabled={isSubmitting} onClick={onCancel}>
+            {t("cancel")}
+          </Button>
+        )}
+        <Button type="submit" className="primary" disabled={isSubmitting}>
+          {t("save")}
+        </Button>
+      </footer>
     </form>
   );
 }

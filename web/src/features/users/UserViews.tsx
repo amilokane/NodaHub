@@ -9,12 +9,7 @@ import {
   TriangleAlert,
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import {
-  type AccessPolicy,
-  type DashboardPullLog,
-  type User,
-  bytes,
-} from "../../api";
+import { type AccessPolicy, type User, bytes } from "../../api";
 import { TrafficBar } from "../../components/common";
 import { Badge, Card } from "../../components/ui";
 import { relativeTime } from "../../relativeTime";
@@ -32,14 +27,13 @@ type PolicyNames = {
 type UserListProps = Omit<UserActionsProps, "user"> &
   PolicyNames & {
     users: User[];
-    recentPulls?: DashboardPullLog[];
     selected: ReadonlySet<number>;
     onSelect: (id: number) => void;
     onSelectAll: () => void;
   };
 type RowProps = UserActionsProps &
   PolicyNames &
-  Pick<UserListProps, "onSelect" | "recentPulls"> & { checked: boolean };
+  Pick<UserListProps, "onSelect"> & { checked: boolean };
 
 function Identity({
   user,
@@ -316,10 +310,7 @@ function AuditChip({
   );
 }
 
-function LastPull({
-  user,
-  recentPulls,
-}: Pick<RowProps, "user" | "recentPulls">) {
+function LastPull({ user }: Pick<RowProps, "user">) {
   const { t, i18n } = useTranslation();
   const raw = user.last_pull_at;
   const timestamp =
@@ -330,12 +321,6 @@ function LastPull({
       <small className="userLastPull">{t("usersUI.display.neverPulled")}</small>
     );
   const relative = relativeTime(timestamp, i18n.language);
-  const pull = recentPulls?.find(
-    (log) =>
-      log.user_id === user.id &&
-      log.format !== "portal" &&
-      log.pulled_at * 1000 === timestamp,
-  );
   return (
     <time
       className="userLastPull"
@@ -346,9 +331,9 @@ function LastPull({
         <Clock3 size={11} aria-hidden="true" />
         {t("usersUI.display.lastPull", { time: relative })}
       </span>
-      {pull && (
-        <Badge title={pull.user_agent}>
-          {detectClientLabel(pull.user_agent, t)}
+      {user.last_pull_ua && (
+        <Badge title={user.last_pull_ua}>
+          {detectClientLabel(user.last_pull_ua, t)}
         </Badge>
       )}
     </time>
@@ -483,7 +468,7 @@ function UserRow(props: RowProps) {
       </td>
       <td data-label={t("usersUI.display.audit")}>
         <AuditChip user={user} onAudit={onAudit} />
-        <LastPull user={user} recentPulls={props.recentPulls} />
+        <LastPull user={user} />
       </td>
       <td>
         <UserActions placement="table" {...props} />
@@ -552,7 +537,7 @@ function UserCard(props: RowProps) {
             subNames={props.subNames}
           />
           <AuditChip user={user} onAudit={onAudit} />
-          <LastPull user={user} recentPulls={props.recentPulls} />
+          <LastPull user={user} />
         </div>
       </div>
       <footer className="userCardFooter">

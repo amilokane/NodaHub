@@ -85,6 +85,7 @@ func (d *BackupData) Counts() map[string]int {
 	for _, table := range d.tables() {
 		counts[table.name] = len(*table.rows)
 	}
+	counts["external_subscriptions"] = len(d.ExternalSubscriptions)
 	return counts
 }
 func (s *Store) ExportBackup(ctx context.Context) (*Backup, error) {

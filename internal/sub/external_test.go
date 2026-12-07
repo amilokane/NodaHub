@@ -118,6 +118,19 @@ func TestExternalEndpointFromLegacyBackup(t *testing.T) {
 	}
 }
 
+func TestExportAllSkipsInvalidExternalNode(t *testing.T) {
+	user := model.User{Enabled: true, UUID: "user", Policy: model.AccessPolicy{ExternalMode: "all"}}
+	nodes := []model.Node{{ID: 1, Enabled: true, Host: "managed.example"}}
+	inbounds := []model.Inbound{{ID: 1, NodeID: 1, Enabled: true, KernelType: "xray", Protocol: "vless", Port: 443}}
+	good := model.ExternalNode{ID: 2, Enabled: true, Name: "good", Protocol: "trojan", Host: "good.example", Port: 443, ConfigJSON: `{"password":"ok"}`}
+	bad := good
+	bad.ID, bad.ConfigJSON = 1, "{"
+	eps, err := ExportAll(user, nodes, inbounds, []model.ExternalNode{bad, good}, nil, time.Now())
+	if err != nil || len(eps) != 2 || eps[0].Host != "managed.example" || eps[1].Host != good.Host || eps[1].Name != good.Name {
+		t.Fatalf("endpoints %+v, error %v", eps, err)
+	}
+}
+
 func TestExportAllPoliciesAndClientChain(t *testing.T) {
 	now := time.Now()
 	u := model.User{Enabled: true, UUID: "u"}

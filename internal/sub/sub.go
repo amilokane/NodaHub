@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"net"
 	"net/url"
 	"strconv"
@@ -116,7 +117,8 @@ func ExportAll(u model.User, ns []model.Node, ins []model.Inbound, exts []model.
 		}
 		ep, err := ExternalNodeToEndpoint(n)
 		if err != nil {
-			return nil, fmt.Errorf("external node %d: %w", n.ID, err)
+			log.Printf("skip invalid external node %d: %v", n.ID, err)
+			continue
 		}
 		external[n.ID] = add(ep, ep.Name)
 	}

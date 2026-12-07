@@ -139,6 +139,30 @@ func FetchLatestRelease(ctx context.Context, client *http.Client, githubProxy st
 		client = safeClient()
 	}
 	endpoint := "https://api.github.com/repos/" + ReleaseRepo + "/releases/latest"
+	directCtx := ctx
+	useProxy := githubProxy != "" && model.ValidGitHubProxy(githubProxy)
+	if useProxy {
+		var cancel context.CancelFunc
+		directCtx, cancel = context.WithTimeout(ctx, 6*time.Second)
+		defer cancel()
+	}
+	info, err := fetchRelease(directCtx, client, endpoint)
+	if err != nil && useProxy {
+		info, err = fetchRelease(ctx, client, strings.TrimRight(githubProxy, "/")+"/"+endpoint)
+	}
+	if err != nil {
+		return ReleaseInfo{}, err
+	}
+	cacheMu.Lock()
+	copyInfo := info
+	cachedInfo = &copyInfo
+	cachedAt = time.Now()
+	cachedProxy = githubProxy
+	cacheMu.Unlock()
+	return info, nil
+}
+
+func fetchRelease(ctx context.Context, client *http.Client, endpoint string) (ReleaseInfo, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
 		return ReleaseInfo{}, err
@@ -160,12 +184,6 @@ func FetchLatestRelease(ctx context.Context, client *http.Client, githubProxy st
 	if info.TagName == "" {
 		return ReleaseInfo{}, errors.New("empty tag_name in release metadata")
 	}
-	cacheMu.Lock()
-	copyInfo := info
-	cachedInfo = &copyInfo
-	cachedAt = time.Now()
-	cachedProxy = githubProxy
-	cacheMu.Unlock()
 	return info, nil
 }
 
@@ -214,7 +232,13 @@ func DownloadAndReplaceSelf(ctx context.Context, client *http.Client, targetVers
 	base := "https://github.com/" + ReleaseRepo + "/releases/download/" + targetVersion
 
 	// Fetch official SHA256SUMS.txt (prefer direct GitHub, fallback to proxy if configured).
-	sumsRaw, err := fetchBytes(ctx, client, base+"/SHA256SUMS.txt", 1<<20)
+	directCtx := ctx
+	if prefix != "" {
+		var cancel context.CancelFunc
+		directCtx, cancel = context.WithTimeout(ctx, 8*time.Second)
+		defer cancel()
+	}
+	sumsRaw, err := fetchBytes(directCtx, client, base+"/SHA256SUMS.txt", 1<<20)
 	if err != nil && prefix != "" {
 		sumsRaw, err = fetchBytes(ctx, client, prefix+base+"/SHA256SUMS.txt", 1<<20)
 	}

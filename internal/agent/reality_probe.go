@@ -9,7 +9,9 @@ import (
 	"math"
 	"net"
 	"net/http"
+	"net/http/httptrace"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -212,6 +214,7 @@ func probeRealitySNIs(ctx context.Context, req p.ProbeRealitySNIPayload, allowLo
 
 	timeout := time.Duration(timeoutMs) * time.Millisecond
 	results := make([]p.RealitySNIProbeResult, len(jobs))
+	completed := make([]bool, len(jobs))
 	work := make(chan int, len(jobs))
 	for i := range jobs {
 		work <- i
@@ -228,13 +231,21 @@ func probeRealitySNIs(ctx context.Context, req p.ProbeRealitySNIPayload, allowLo
 					return
 				}
 				results[i] = probeSingleRealitySNI(ctx, jobs[i], timeout, req.CheckHTTP, allowLocal)
+				completed[i] = ctx.Err() == nil
 			}
 		}()
 	}
 	wg.Wait()
 	if err := ctx.Err(); err != nil {
-		ack.Error = err.Error()
-		return ack
+		if !slices.Contains(completed, true) {
+			ack.Error = err.Error()
+			return ack
+		}
+		for i, done := range completed {
+			if !done {
+				results[i] = p.RealitySNIProbeResult{Domain: jobs[i].domain, Group: jobs[i].group, Error: "timeout"}
+			}
+		}
 	}
 	ack.OK = true
 	ack.ProbedAt = time.Now().Unix()
@@ -267,6 +278,12 @@ func probeSingleRealitySNI(ctx context.Context, job sniProbeJob, timeout time.Du
 		return res
 	}
 
+	if checkHTTP {
+		probeRealityHTTPHead(ctx, &res, min(timeout, 2500*time.Millisecond), allowLocal)
+		if res.TLSVersion != "" {
+			return res
+		}
+	}
 	dialer := &net.Dialer{Timeout: timeout}
 	if !allowLocal {
 		dialer.Control = checkProbeAddress
@@ -310,16 +327,15 @@ func probeSingleRealitySNI(ctx context.Context, job sniProbeJob, timeout time.Du
 	state := tlsConn.ConnectionState()
 	tlsConn.Close()
 
+	setRealityTLS(&res, state, elapsed)
+	return res
+}
+
+func setRealityTLS(res *p.RealitySNIProbeResult, state tls.ConnectionState, elapsed time.Duration) {
 	res.RTTMs = max(1, int64(math.Round(float64(elapsed)/float64(time.Millisecond))))
 	res.TLSVersion = tlsVersionName(state.Version)
 	res.ALPN = state.NegotiatedProtocol
 	res.OK = state.Version == tls.VersionTLS13 && res.ALPN == "h2"
-
-	if checkHTTP {
-		httpTimeout := min(timeout, 2500*time.Millisecond)
-		probeRealityHTTPHead(ctx, &res, httpTimeout, allowLocal)
-	}
-	return res
 }
 
 func probeRealityHTTPHead(ctx context.Context, res *p.RealitySNIProbeResult, timeout time.Duration, allowLocal bool) {
@@ -328,20 +344,19 @@ func probeRealityHTTPHead(ctx context.Context, res *p.RealitySNIProbeResult, tim
 		dialer.Control = checkProbeAddress
 	}
 	tr := &http.Transport{
-		DisableKeepAlives: true,
-		ForceAttemptHTTP2: true,
-		TLSClientConfig: &tls.Config{
-			RootCAs: realityProbeRootCAs,
-		},
-		DialContext: func(dctx context.Context, network, address string) (net.Conn, error) {
-			if realityProbeDialPort != "443" {
-				if h, _, err := net.SplitHostPort(address); err == nil {
-					address = net.JoinHostPort(h, realityProbeDialPort)
-				}
-			}
-			return dialer.DialContext(dctx, network, address)
-		},
+		DisableKeepAlives: true, ForceAttemptHTTP2: true,
+		TLSClientConfig:     &tls.Config{RootCAs: realityProbeRootCAs, MinVersion: tls.VersionTLS12},
+		DialContext:         dialer.DialContext,
 		TLSHandshakeTimeout: timeout,
+	}
+	if port := realityProbeDialPort; port != "443" {
+		tr.DialContext = func(ctx context.Context, network, address string) (net.Conn, error) {
+			host, _, err := net.SplitHostPort(address)
+			if err != nil {
+				return nil, err
+			}
+			return dialer.DialContext(ctx, network, net.JoinHostPort(host, port))
+		}
 	}
 	defer tr.CloseIdleConnections()
 
@@ -359,7 +374,42 @@ func probeRealityHTTPHead(ctx context.Context, res *p.RealitySNIProbeResult, tim
 		return
 	}
 	req.Header.Set("User-Agent", "Mozilla/5.0")
-	resp, err := client.Do(req)
+	// Trace callbacks may outlive Do when a dial is canceled.
+	var mu sync.Mutex
+	var state tls.ConnectionState
+	var elapsed time.Duration
+	var remoteIP string
+	start := time.Now()
+	trace := &httptrace.ClientTrace{
+		TLSHandshakeDone: func(cs tls.ConnectionState, err error) {
+			if err == nil {
+				mu.Lock()
+				state = cs
+				elapsed = time.Since(start)
+				mu.Unlock()
+			}
+		},
+		GotConn: func(info httptrace.GotConnInfo) {
+			if addr, ok := info.Conn.RemoteAddr().(*net.TCPAddr); ok {
+				mu.Lock()
+				remoteIP = addr.IP.String()
+				mu.Unlock()
+			}
+		},
+	}
+	resp, err := client.Do(req.WithContext(httptrace.WithClientTrace(req.Context(), trace)))
+	mu.Lock()
+	if resp != nil && resp.TLS != nil {
+		state = *resp.TLS
+		if elapsed <= 0 {
+			elapsed = time.Since(start)
+		}
+	}
+	if state.HandshakeComplete {
+		setRealityTLS(res, state, elapsed)
+		res.ResolvedIP = remoteIP
+	}
+	mu.Unlock()
 	if err != nil {
 		return
 	}

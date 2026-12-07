@@ -265,7 +265,7 @@ func (s *Server) probeRealitySNI(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Region string `json:"region"`
 	}
-	if r.ContentLength != 0 && !body(w, r, &in) {
+	if !optionalBody(w, r, &in) {
 		return
 	}
 	region, valid := normalizeRegionArg(in.Region)
@@ -323,6 +323,12 @@ func (s *Server) probeRealitySNI(w http.ResponseWriter, r *http.Request) {
 
 	ctx, cancel := context.WithTimeout(r.Context(), 25*time.Second)
 	defer cancel()
+	release, err := s.realityProbes.acquire(ctx, id)
+	if err != nil {
+		fail(w, http.StatusRequestTimeout, err.Error())
+		return
+	}
+	defer release()
 	env, err := s.WS.SendCommand(ctx, id, p.ProbeRealitySNI, reqPayload)
 	if err != nil {
 		fail(w, http.StatusBadGateway, "agent probe failed: "+err.Error())
@@ -500,6 +506,12 @@ func (s *Server) verifyRealitySNI(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 18*time.Second)
 	defer cancel()
 
+	release, err := s.realityProbes.acquire(ctx, id)
+	if err != nil {
+		fail(w, http.StatusRequestTimeout, err.Error())
+		return
+	}
+	defer release()
 	var (
 		wg       sync.WaitGroup
 		probeRes p.RealitySNIProbeResult

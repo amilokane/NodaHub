@@ -198,7 +198,9 @@ export function OverviewStats({
   const hosts = data.nodes ?? [];
   const enabledHosts = hosts.filter((n) => n.enabled);
   const offlineCount = enabledHosts.filter((n) => !n.online).length;
-  const kernelErrCount = hosts.filter((n) => kernelIssues(n).length > 0).length;
+  const kernelErrCount = hosts.filter(
+    (n) => n.online && kernelIssues(n).length > 0,
+  ).length;
   const kernels = kernelTotals(hosts);
   const quotaPool = clusterQuotaPool(hosts);
 
@@ -209,7 +211,6 @@ export function OverviewStats({
 
   const certsFailed = data.certs_failed ?? 0;
   const certsDue = data.certs_expiring_14d ?? 0;
-  const certIssue = certsFailed > 0 || certsDue > 0;
 
   const usersExpiring = data.users_expiring_14d ?? 0;
   const usersExhausted = data.users_exhausted ?? 0;
@@ -432,9 +433,7 @@ export function OverviewStats({
                 <small>/ {number.format(data.users_total)}</small>
               </strong>
             </Link>
-            {certIssue ? null : (
-              <span className="kpiSubCount">{t("dashboard.activeUsers")}</span>
-            )}
+            <span className="kpiSubCount">{t("dashboard.activeUsers")}</span>
           </div>
           <TrafficBar
             size="sm"

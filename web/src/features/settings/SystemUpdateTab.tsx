@@ -6,12 +6,12 @@ import {
   RefreshCw,
   Server,
 } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import { api, client } from "../../api";
 import { appPath } from "../../appPath";
-import { CopyButton, ErrorState } from "../../components/common";
+import { ConfirmDialog, CopyButton, ErrorState } from "../../components/common";
 import { Badge, Button, Card, Skeleton } from "../../components/ui";
 
 interface AgentUpgradeStatus {
@@ -40,29 +40,54 @@ interface SystemUpdateInfo {
   agents: AgentUpgradeStatus[];
 }
 
-async function waitForRestart(expectedVersion?: string) {
-  for (let i = 0; i < 45; i++) {
-    await new Promise((r) => setTimeout(r, 2000));
-    try {
-      const res = await fetch(appPath("/healthz"), { cache: "no-store" });
-      if (res.ok) {
-        const body = (await res.json()) as { version?: string };
-        if (!expectedVersion || body.version === expectedVersion || i > 8) {
-          location.reload();
-          return;
-        }
-      }
-    } catch {
-      // Server is restarting; keep polling.
-    }
-  }
-  location.reload();
-}
-
 export function SystemUpdateTab() {
   const { t } = useTranslation();
   const [restarting, setRestarting] = useState(false);
-  const [upgradingNodeId, setUpgradingNodeId] = useState<number | null>(null);
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+  const [batchProgress, setBatchProgress] = useState<{
+    current: number;
+    total: number;
+  } | null>(null);
+  const [pending, setPending] = useState<"hub" | "agents">();
+  async function waitForRestart(expectedVersion?: string) {
+    const deadline = Date.now() + 90000;
+    for (let i = 0; i < 45 && mounted.current; i++) {
+      await new Promise((resolve) =>
+        setTimeout(resolve, Math.max(0, Math.min(2000, deadline - Date.now()))),
+      );
+      if (!mounted.current) return;
+      try {
+        const res = await fetch(appPath("/healthz"), {
+          cache: "no-store",
+          signal: AbortSignal.timeout(
+            Math.max(1, Math.min(2000, deadline - Date.now())),
+          ),
+        });
+        if (
+          res.ok &&
+          (!expectedVersion ||
+            (await res.json()).version === expectedVersion) &&
+          mounted.current
+        ) {
+          location.reload();
+          return;
+        }
+      } catch {
+        /* The Hub may still be restarting. */
+      }
+      if (Date.now() >= deadline) break;
+    }
+    if (mounted.current) {
+      setRestarting(false);
+      toast.error(t("systemUpdate.restartTimeout"));
+    }
+  }
 
   const info = useQuery({
     queryKey: ["system-update"],
@@ -93,6 +118,7 @@ export function SystemUpdateTab() {
         version: target || "latest",
       }),
     onSuccess: (res) => {
+      if (!mounted.current) return;
       setRestarting(true);
       toast.success(t("systemUpdate.restarting", { version: res.version }));
       void waitForRestart(res.version);
@@ -105,7 +131,6 @@ export function SystemUpdateTab() {
       api<{ status: string }>(`nodes/${id}/upgrade`, "POST", {
         version: version || "latest",
       }),
-    onMutate: ({ id }) => setUpgradingNodeId(id),
     onSuccess: () => {
       toast.success(t("systemUpdate.agentUpgrading"));
       setTimeout(() => {
@@ -114,7 +139,6 @@ export function SystemUpdateTab() {
       }, 4000);
     },
     onError: (err) => toast.error(err.message),
-    onSettled: () => setUpgradingNodeId(null),
   });
 
   if (info.isPending) return <Skeleton />;
@@ -133,7 +157,12 @@ export function SystemUpdateTab() {
   );
 
   async function upgradeAllOutdated() {
-    for (const agent of upgradeableOutdated) {
+    for (const [index, agent] of upgradeableOutdated.entries()) {
+      if (!mounted.current) return;
+      setBatchProgress({
+        current: index + 1,
+        total: upgradeableOutdated.length,
+      });
       try {
         await upgradeAgent.mutateAsync({
           id: agent.id,
@@ -143,6 +172,7 @@ export function SystemUpdateTab() {
         // Error toast already shown per node.
       }
     }
+    if (mounted.current) setBatchProgress(null);
   }
 
   return (
@@ -157,7 +187,7 @@ export function SystemUpdateTab() {
           <span className="settingsRowLabel">
             {t("systemUpdate.currentVersion")}
           </span>
-          <div className="row" style={{ gap: "0.5rem", alignItems: "center" }}>
+          <div className="row updateVersion">
             <code>v{data.current_version}</code>
             <Badge>{data.deployment_mode}</Badge>
           </div>
@@ -167,7 +197,7 @@ export function SystemUpdateTab() {
           <span className="settingsRowLabel">
             {t("systemUpdate.latestVersion")}
           </span>
-          <div className="row" style={{ gap: "0.5rem", alignItems: "center" }}>
+          <div className="row updateVersion">
             {data.latest_version ? (
               <>
                 <code>v{data.latest_version}</code>
@@ -189,7 +219,7 @@ export function SystemUpdateTab() {
                     className="btn sm ghost"
                   >
                     <ExternalLink size={13} aria-hidden="true" />
-                    Release
+                    {t("systemUpdate.releaseLink")}
                   </a>
                 )}
               </>
@@ -204,9 +234,7 @@ export function SystemUpdateTab() {
             <span className="settingsRowLabel">
               {t("systemUpdate.releaseNotes")}
             </span>
-            <pre style={{ maxHeight: "12rem", overflow: "auto", margin: 0 }}>
-              {data.release_notes}
-            </pre>
+            <pre className="updateNotes">{data.release_notes}</pre>
           </div>
         )}
 
@@ -216,8 +244,8 @@ export function SystemUpdateTab() {
               <strong>{t("systemUpdate.hostUpgradeCmd")}</strong>
               <p>{t("systemUpdate.hostUpgradeHint")}</p>
             </div>
-            <div className="stack" style={{ flex: 1 }}>
-              <pre style={{ margin: 0 }}>{data.upgrade_command}</pre>
+            <div className="stack updateCommand">
+              <pre>{data.upgrade_command}</pre>
               <CopyButton value={data.upgrade_command} />
             </div>
           </div>
@@ -225,7 +253,7 @@ export function SystemUpdateTab() {
 
         <footer className="settingsActions">
           <Button
-            disabled={checkNow.isPending || restarting}
+            disabled={!!batchProgress || checkNow.isPending || restarting}
             onClick={() => checkNow.mutate()}
           >
             <RefreshCw size={14} aria-hidden="true" />
@@ -238,8 +266,8 @@ export function SystemUpdateTab() {
           {data.can_self_upgrade && data.update_available && (
             <Button
               className="primary"
-              disabled={upgradeHub.isPending || restarting}
-              onClick={() => upgradeHub.mutate(data.release_tag)}
+              disabled={!!batchProgress || upgradeHub.isPending || restarting}
+              onClick={() => setPending("hub")}
             >
               <ArrowUpCircle size={14} aria-hidden="true" />
               {t(
@@ -255,24 +283,21 @@ export function SystemUpdateTab() {
       </Card>
 
       <Card className="settingsCard">
-        <header
-          className="settingsCardHeader"
-          style={{
-            display: "flex",
-            justifyContent: "space-between",
-            alignItems: "center",
-            gap: "0.75rem",
-          }}
-        >
+        <header className="settingsCardHeader updateAgentsHeader">
           <div>
             <h2>{t("systemUpdate.agentsTitle")}</h2>
             <p>{t("systemUpdate.agentsDesc")}</p>
           </div>
-          {upgradeableOutdated.length > 0 && (
+          {batchProgress && (
+            <output>
+              {batchProgress.current}/{batchProgress.total}
+            </output>
+          )}
+          {(batchProgress || upgradeableOutdated.length > 0) && (
             <Button
               className="sm primary"
-              disabled={upgradeAgent.isPending}
-              onClick={() => void upgradeAllOutdated()}
+              disabled={!!batchProgress || upgradeAgent.isPending}
+              onClick={() => setPending("agents")}
             >
               <ArrowUpCircle size={14} aria-hidden="true" />
               {t("systemUpdate.upgradeAllAgents", {
@@ -283,15 +308,12 @@ export function SystemUpdateTab() {
         </header>
 
         {data.agents.length === 0 ? (
-          <p style={{ opacity: 0.7 }}>{t("systemUpdate.noAgents")}</p>
+          <p className="updateHint">{t("systemUpdate.noAgents")}</p>
         ) : (
           <div className="stack">
             {data.agents.map((agent) => (
               <div key={agent.id} className="settingsRow">
-                <div
-                  className="row"
-                  style={{ gap: "0.5rem", alignItems: "center" }}
-                >
+                <div className="row updateVersion">
                   <Server size={15} aria-hidden="true" />
                   <strong>{agent.name}</strong>
                   <code>{agent.agent_version || t("hostsUI.unknown")}</code>
@@ -308,7 +330,7 @@ export function SystemUpdateTab() {
                   {agent.online && agent.supports_upgrade ? (
                     <Button
                       className={agent.outdated ? "sm primary" : "sm"}
-                      disabled={upgradeAgent.isPending}
+                      disabled={!!batchProgress || upgradeAgent.isPending}
                       onClick={() =>
                         upgradeAgent.mutate({
                           id: agent.id,
@@ -318,13 +340,14 @@ export function SystemUpdateTab() {
                     >
                       <ArrowUpCircle size={13} aria-hidden="true" />
                       {t(
-                        upgradingNodeId === agent.id
+                        upgradeAgent.isPending &&
+                          upgradeAgent.variables?.id === agent.id
                           ? "systemUpdate.upgrading"
                           : "systemUpdate.upgradeAgent",
                       )}
                     </Button>
                   ) : (
-                    <small style={{ opacity: 0.7 }}>
+                    <small className="updateHint">
                       {t(
                         agent.online
                           ? "systemUpdate.agentManualHint"
@@ -338,6 +361,35 @@ export function SystemUpdateTab() {
           </div>
         )}
       </Card>
+      {pending && (
+        <ConfirmDialog
+          variant="danger"
+          title={t(
+            pending === "hub"
+              ? "systemUpdate.upgradeHub"
+              : "systemUpdate.agentsTitle",
+          )}
+          message={t(
+            pending === "hub"
+              ? "systemUpdate.confirmHub"
+              : "systemUpdate.confirmAgents",
+            { version: data.latest_version, count: upgradeableOutdated.length },
+          )}
+          confirmLabel={
+            pending === "hub"
+              ? t("systemUpdate.upgradeHub")
+              : t("systemUpdate.upgradeAllAgents", {
+                  count: upgradeableOutdated.length,
+                })
+          }
+          onClose={() => setPending(undefined)}
+          onConfirm={() => {
+            setPending(undefined);
+            if (pending === "hub") upgradeHub.mutate(data.release_tag);
+            else void upgradeAllOutdated();
+          }}
+        />
+      )}
     </div>
   );
 }

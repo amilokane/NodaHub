@@ -135,8 +135,31 @@ if [[ $action == upgrade ]]; then
       systemctl daemon-reload
     fi
     systemctl restart nodahub-hub.service
-    sleep 1
-    curl -fsS http://127.0.0.1:8080/healthz && echo
+    check_host=127.0.0.1
+    check_port=8080
+    if [[ -r /etc/nodahub-hub.env ]]; then
+      while IFS='=' read -r key value || [[ -n $key ]]; do
+        value=${value%$'\r'}
+        case "$value" in \"*\"|\'*\') value=${value:1:-1} ;; esac
+        case "$key" in
+          NODAHUB_HOST) check_host=${value:-127.0.0.1} ;;
+          NODAHUB_PORT) check_port=${value:-8080} ;;
+        esac
+      done < /etc/nodahub-hub.env
+    fi
+    case "$check_host" in
+      0.0.0.0|::|'[::]') check_host=127.0.0.1 ;;
+      '['*']') ;;
+      *:*) check_host="[$check_host]" ;;
+    esac
+    for ((attempt=1; attempt<=15; attempt++)); do
+      if curl -fsS --max-time 2 "http://${check_host}:${check_port}/healthz"; then
+        echo
+        break
+      fi
+      (( attempt < 15 )) || die 'NodaHub health check failed after 15 attempts.'
+      sleep 1
+    done
     printf 'NodaHub (systemd) upgraded successfully.\n'
   else
     [[ -f $install_dir/.env && -f $install_dir/deploy/docker-compose.quickstart.yml ]] ||
@@ -240,13 +263,21 @@ UNIT
       die 'Install caddy (or configure your reverse proxy manually to 127.0.0.1:8080).'
     fi
   fi
-  install -d /etc/caddy
-  cat > /etc/caddy/Caddyfile <<EOF
+  install -d /etc/caddy/conf.d
+  if [[ -s /etc/caddy/Caddyfile ]]; then
+    cp -p /etc/caddy/Caddyfile "/etc/caddy/Caddyfile.bak.$(date +%Y%m%d-%H%M%S)"
+  fi
+  cat > /etc/caddy/conf.d/nodahub.caddy <<EOF
 ${domain}:${https_port} {
 	encode zstd gzip
 	reverse_proxy 127.0.0.1:8080
 }
 EOF
+  if [[ ! -s /etc/caddy/Caddyfile ]]; then
+    printf '%s\n' 'import /etc/caddy/conf.d/*.caddy' > /etc/caddy/Caddyfile
+  elif ! grep -Eq '^import[[:space:]]+/etc/caddy/conf\.d/\*\.caddy[[:space:]]*(#.*)?$' /etc/caddy/Caddyfile; then
+    printf '\n%s\n' 'import /etc/caddy/conf.d/*.caddy' >> /etc/caddy/Caddyfile
+  fi
   systemctl enable --now caddy.service
   systemctl reload caddy.service || systemctl restart caddy.service
 else

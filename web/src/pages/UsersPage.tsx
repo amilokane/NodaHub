@@ -14,7 +14,6 @@ import { useTranslation } from "react-i18next";
 import { useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
 import {
-  type Dashboard,
   type ExternalSubscription,
   type Node,
   type Settings,
@@ -22,14 +21,19 @@ import {
   api,
   useResource,
 } from "../api";
-import { EmptyState, ErrorState, PageHeader } from "../components/common";
+import {
+  ConfirmDialog,
+  EmptyState,
+  ErrorState,
+  PageHeader,
+} from "../components/common";
 import {
   ActionMenu,
   type ListView,
   SearchBox,
   ViewSwitch,
 } from "../components/common/ManagementTools";
-import { Button, Dialog, Skeleton } from "../components/ui";
+import { Button, Skeleton } from "../components/ui";
 import { MULTI_IP_ALERT_THRESHOLD } from "../features/clientDetect";
 import type { Inbound } from "../features/kernels/types";
 import { status } from "../features/subscription";
@@ -88,7 +92,6 @@ export default function UsersPage() {
   const externalSubs = useResource<ExternalSubscription[]>(
     "external-subscriptions",
   );
-  const dashboard = useResource<Dashboard>("dashboard", 30000);
   const nodeNames = new Map(nodes.data?.map((node) => [node.id, node.name]));
   const subNames = new Map(externalSubs.data?.map((sub) => [sub.id, sub.name]));
   const inboundNames = new Map(
@@ -147,7 +150,7 @@ export default function UsersPage() {
               name: user.username,
               defaultValue: "Connection credentials reset for {{name}}.",
             })
-          : t("saved"),
+          : t(action === "delete" ? "deleted" : "saved"),
       );
     },
     onError: (error) => toast.error(error.message),
@@ -305,7 +308,6 @@ export default function UsersPage() {
     nodeNames,
     inboundNames,
     subNames,
-    recentPulls: dashboard.data?.recent_pulls,
     settings: settings.data,
     onEdit: (user: User) => setLinkedView("edit", user),
     onAudit: (user: User) => setLinkedView("audit", user),
@@ -536,9 +538,15 @@ export default function UsersPage() {
         />
       )}
       {pending && (
-        <Dialog title={actionLabel} onClose={() => setPending(undefined)}>
-          <p>
-            {pending.action === "reset-credentials"
+        <ConfirmDialog
+          variant="danger"
+          title={actionLabel}
+          confirmLabel={actionLabel}
+          busy={confirm.isPending}
+          onConfirm={() => confirm.mutate(pending)}
+          onClose={() => setPending(undefined)}
+          message={
+            pending.action === "reset-credentials"
               ? t("confirmResetCredentials", {
                   name: pending.user.username,
                   defaultValue:
@@ -547,19 +555,9 @@ export default function UsersPage() {
               : t("confirmAction", {
                   action: actionLabel,
                   name: pending.user.username,
-                })}
-          </p>
-          <div className="row">
-            <Button onClick={() => setPending(undefined)}>{t("cancel")}</Button>
-            <Button
-              className="danger"
-              disabled={confirm.isPending}
-              onClick={() => confirm.mutate(pending)}
-            >
-              {actionLabel}
-            </Button>
-          </div>
-        </Dialog>
+                })
+          }
+        />
       )}
     </div>
   );

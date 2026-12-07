@@ -28,6 +28,8 @@ import (
 )
 
 type Server struct {
+	updateInFlight atomic.Bool
+	realityProbes  nodeProbeLock
 	http.Handler
 	webMount              atomic.Pointer[url.URL]
 	subPath               atomic.Pointer[string]
@@ -180,8 +182,18 @@ func result(w http.ResponseWriter, v any, e error) {
 var ok = map[string]string{"status": "ok"}
 
 func body(w http.ResponseWriter, r *http.Request, v any) bool {
+	return decodeBody(w, r, v, false)
+}
+func optionalBody(w http.ResponseWriter, r *http.Request, v any) bool {
+	return decodeBody(w, r, v, true)
+}
+func decodeBody(w http.ResponseWriter, r *http.Request, v any, optional bool) bool {
 	d := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20))
-	if d.Decode(v) != nil || d.Decode(new(any)) != io.EOF {
+	err := d.Decode(v)
+	if optional && err == io.EOF {
+		return true
+	}
+	if err != nil || d.Decode(new(any)) != io.EOF {
 		fail(w, 400, "invalid JSON")
 		return false
 	}

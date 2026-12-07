@@ -264,26 +264,28 @@ type Certificate struct {
 	UpdatedAt     time.Time `json:"updated_at"`
 }
 type User struct {
-	LastPullAt   *int64       `json:"last_pull_at,omitempty"`
-	PullCount24h int          `json:"pull_count_24h"`
-	UniqueIPs24h int          `json:"unique_ips_24h"`
-	ID           int64        `json:"id"`
-	Username     string       `json:"username"`
-	SubToken     string       `json:"sub_token"`
-	UUID         string       `json:"uuid"`
-	Password     string       `json:"password"`
-	Enabled      bool         `json:"enabled"`
-	TrafficLimit int64        `json:"traffic_limit"`
-	TrafficUsed  int64        `json:"traffic_used"`
-	UploadUsed   int64        `json:"upload_used"`
-	DownloadUsed int64        `json:"download_used"`
-	ResetDay     int          `json:"reset_day"`
-	LastResetAt  *time.Time   `json:"last_reset_at"`
-	ExpireAt     int64        `json:"expire_at"`
-	Policy       AccessPolicy `json:"policy"`
-	Remark       string       `json:"remark"`
-	CreatedAt    time.Time    `json:"created_at"`
-	UpdatedAt    time.Time    `json:"updated_at"`
+	LastPullUA     string       `json:"last_pull_ua,omitempty"`
+	LastPullFormat string       `json:"last_pull_format,omitempty"`
+	LastPullAt     *int64       `json:"last_pull_at,omitempty"`
+	PullCount24h   int          `json:"pull_count_24h"`
+	UniqueIPs24h   int          `json:"unique_ips_24h"`
+	ID             int64        `json:"id"`
+	Username       string       `json:"username"`
+	SubToken       string       `json:"sub_token"`
+	UUID           string       `json:"uuid"`
+	Password       string       `json:"password"`
+	Enabled        bool         `json:"enabled"`
+	TrafficLimit   int64        `json:"traffic_limit"`
+	TrafficUsed    int64        `json:"traffic_used"`
+	UploadUsed     int64        `json:"upload_used"`
+	DownloadUsed   int64        `json:"download_used"`
+	ResetDay       int          `json:"reset_day"`
+	LastResetAt    *time.Time   `json:"last_reset_at"`
+	ExpireAt       int64        `json:"expire_at"`
+	Policy         AccessPolicy `json:"policy"`
+	Remark         string       `json:"remark"`
+	CreatedAt      time.Time    `json:"created_at"`
+	UpdatedAt      time.Time    `json:"updated_at"`
 }
 type SubPullLog struct {
 	ID            int64  `json:"id"`

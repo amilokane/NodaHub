@@ -72,6 +72,7 @@ export function InboundForm({
   initial,
   preferred,
   done,
+  onCancel,
   onNavigate,
 }: {
   caps: KernelCapabilities[];
@@ -82,6 +83,7 @@ export function InboundForm({
   initial: InboundConfig;
   preferred: string;
   done: () => void;
+  onCancel?: () => void;
   onNavigate?: () => void;
 }) {
   const { t } = useTranslation();
@@ -611,13 +613,20 @@ export function InboundForm({
           {validation}
         </p>
       )}
-      <Button
-        type="submit"
-        className="primary"
-        disabled={!targetNodeId || !sec || generating || save.isPending}
-      >
-        {t(item ? "save" : "newInbound")}
-      </Button>
+      <div className="formActions">
+        {onCancel && (
+          <Button type="button" onClick={onCancel} disabled={save.isPending}>
+            {t("cancel")}
+          </Button>
+        )}
+        <Button
+          type="submit"
+          className="primary"
+          disabled={!targetNodeId || !sec || generating || save.isPending}
+        >
+          {t(item ? "save" : "newInbound")}
+        </Button>
+      </div>
     </form>
   );
 }

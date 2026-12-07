@@ -1,5 +1,12 @@
 import { X } from "lucide-react";
-import { type ComponentProps, type ReactNode, useEffect, useRef } from "react";
+import {
+  type ComponentProps,
+  type ReactNode,
+  useId,
+  useLayoutEffect,
+  useRef,
+} from "react";
+import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 export function Button({
   className = "",
@@ -28,34 +35,102 @@ export function Select(p: ComponentProps<"select">) {
   return <select {...p} />;
 }
 export function Switch(p: ComponentProps<"input">) {
-  return <input {...p} type="checkbox" className="switch" />;
+  return (
+    <input
+      {...p}
+      type="checkbox"
+      role={p.role ?? "switch"}
+      className={`switch ${p.className ?? ""}`.trim()}
+    />
+  );
 }
 export function Skeleton() {
   const { t } = useTranslation();
   return <output className="skeleton">{t("loading")}</output>;
 }
+const dialogStack: string[] = [];
+
 export function Dialog({
   title,
   onClose,
   children,
-}: { title: string; onClose: () => void; children: ReactNode }) {
+  className,
+}: {
+  title: string;
+  onClose: () => void;
+  children: ReactNode;
+  className?: string;
+}) {
   const ref = useRef<HTMLDialogElement>(null);
+  const close = useRef(onClose);
+  const titleId = useId();
   const { t } = useTranslation();
-  useEffect(() => {
-    const el = ref.current;
-    el?.showModal();
-    return () => el?.close();
-  }, []);
-  return (
-    <dialog ref={ref} aria-label={title} onCancel={onClose}>
-      <div className="row spread">
-        <h2>{title}</h2>
-        <Button aria-label={t("close")} onClick={onClose}>
-          <X size={16} />
-        </Button>
-      </div>
-      {children}
-    </dialog>
+  useLayoutEffect(() => {
+    close.current = onClose;
+  }, [onClose]);
+  useLayoutEffect(() => {
+    const dialog = ref.current;
+    if (!dialog) return;
+    const previous = document.activeElement;
+    dialogStack.push(titleId);
+    dialog.focus();
+    function onKey(event: KeyboardEvent) {
+      if (!dialog || dialogStack[dialogStack.length - 1] !== titleId) return;
+      if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
+        close.current();
+      } else if (event.key === "Tab") {
+        const stops = Array.from(
+          dialog.querySelectorAll<HTMLElement>(
+            'a[href], button, input, select, textarea, [tabindex], [contenteditable="true"]',
+          ),
+        ).filter(
+          (el) =>
+            el.tabIndex >= 0 &&
+            !el.matches(":disabled") &&
+            el.getClientRects().length,
+        );
+        const index = stops.indexOf(document.activeElement as HTMLElement);
+        if (
+          index === -1 ||
+          (event.shiftKey ? index === 0 : index === stops.length - 1)
+        ) {
+          event.preventDefault();
+          (stops[event.shiftKey ? stops.length - 1 : 0] ?? dialog).focus();
+        }
+      }
+    }
+    document.addEventListener("keydown", onKey, true);
+    return () => {
+      document.removeEventListener("keydown", onKey, true);
+      const wasTop = dialogStack[dialogStack.length - 1] === titleId;
+      const idx = dialogStack.indexOf(titleId);
+      if (idx >= 0) dialogStack.splice(idx, 1);
+      if (wasTop && previous instanceof HTMLElement && previous.isConnected)
+        previous.focus();
+    };
+  }, [titleId]);
+  return createPortal(
+    <div className="modalBackdrop" role="presentation">
+      <dialog
+        ref={ref}
+        open
+        aria-modal="true"
+        aria-labelledby={titleId}
+        className={className}
+        tabIndex={-1}
+      >
+        <div className="row spread">
+          <h2 id={titleId}>{title}</h2>
+          <Button aria-label={t("close")} onClick={onClose}>
+            <X size={16} />
+          </Button>
+        </div>
+        {children}
+      </dialog>
+    </div>,
+    document.body,
   );
 }
 export function Tabs<T extends string>({
@@ -70,12 +145,29 @@ export function Tabs<T extends string>({
   label: (v: T) => string;
 }) {
   return (
-    <div className="row tabs">
-      {items.map((i) => (
+    <div className="row tabs" role="tablist">
+      {items.map((i, index) => (
         <Button
           className={i === value ? "selected" : ""}
           key={i}
-          aria-pressed={i === value}
+          role="tab"
+          aria-selected={i === value}
+          tabIndex={i === value ? 0 : -1}
+          onKeyDown={(event) => {
+            const destinations: Record<string, number> = {
+              Home: 0,
+              End: items.length - 1,
+              ArrowLeft: (index + items.length - 1) % items.length,
+              ArrowRight: (index + 1) % items.length,
+            };
+            const next = destinations[event.key];
+            if (typeof next !== "number") return;
+            event.preventDefault();
+            set(items[next]);
+            event.currentTarget.parentElement
+              ?.querySelectorAll<HTMLButtonElement>('[role="tab"]')
+              [next]?.focus();
+          }}
           onClick={() => set(i)}
         >
           {label(i)}

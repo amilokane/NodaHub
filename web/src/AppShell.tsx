@@ -24,10 +24,11 @@ import {
   type Admin,
   type Settings as HubSettings,
   logout,
+  safeReturnPath,
   useResource,
 } from "./api";
 import { Controls } from "./components/Controls";
-import { Brand } from "./components/common";
+import { Brand, ConfirmDialog } from "./components/common";
 
 const routes = [
   ["home", "/", LayoutDashboard],
@@ -51,11 +52,13 @@ function Sidebar({
   settings,
   onToggle,
   onNavigate,
+  onLogout,
 }: {
   collapsed?: boolean;
   username: string;
   settings?: HubSettings;
   onToggle?: () => void;
+  onLogout: () => void;
   onNavigate?: () => void;
 }) {
   const { t } = useTranslation();
@@ -138,7 +141,7 @@ function Sidebar({
             className="shellIcon sidebarLogout"
             title={t("logout")}
             aria-label={t("logout")}
-            onClick={logout}
+            onClick={onLogout}
           >
             <LogOut size={15} strokeWidth={1.75} aria-hidden="true" />
           </button>
@@ -179,10 +182,15 @@ function NavigationDrawer({
 }
 
 export default function AppShell() {
+  const { pathname, search, hash } = useLocation();
+  const next = safeReturnPath(pathname + search + hash);
   return localStorage.getItem("token") ? (
     <Shell />
   ) : (
-    <Navigate to="/login" replace />
+    <Navigate
+      to={next === "/" ? "/login" : `/login?next=${encodeURIComponent(next)}`}
+      replace
+    />
   );
 }
 
@@ -194,6 +202,7 @@ function Shell() {
   const [collapsed, setCollapsed] = useState(
     () => localStorage.getItem("sidebarCollapsed") === "1",
   );
+  const [confirmLogout, setConfirmLogout] = useState(false);
   const [drawer, setDrawer] = useState(false);
   const mobile = useSyncExternalStore(
     subscribeViewport,
@@ -212,6 +221,7 @@ function Shell() {
       {(!mobile || !drawer) && (
         <aside className={collapsed ? "sidebar collapsed" : "sidebar"}>
           <Sidebar
+            onLogout={() => setConfirmLogout(true)}
             collapsed={collapsed}
             username={username}
             settings={settings.data}
@@ -248,9 +258,23 @@ function Shell() {
           <Sidebar
             username={username}
             settings={settings.data}
+            onLogout={() => {
+              setDrawer(false);
+              setConfirmLogout(true);
+            }}
             onNavigate={() => setDrawer(false)}
           />
         </NavigationDrawer>
+      )}
+      {confirmLogout && (
+        <ConfirmDialog
+          title={t("logout")}
+          message={t("logoutConfirmMessage")}
+          variant="danger"
+          confirmLabel={t("logout")}
+          onClose={() => setConfirmLogout(false)}
+          onConfirm={() => logout()}
+        />
       )}
     </div>
   );

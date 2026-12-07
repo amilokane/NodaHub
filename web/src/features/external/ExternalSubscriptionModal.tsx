@@ -41,6 +41,17 @@ export function ExternalSubscriptionModal({
   );
   const [enabled, setEnabled] = useState(item?.enabled ?? true);
 
+  const [syncOverride, setSyncOverride] = useState<boolean>();
+  const syncNow =
+    syncOverride ??
+    Boolean(
+      item &&
+        (url.trim() !== item.url ||
+          filterInfo !== item.filter_info ||
+          forceInsecure !== item.force_insecure ||
+          JSON.stringify(splitTags(tags)) !== JSON.stringify(item.tags ?? []) ||
+          userAgent !== item.user_agent),
+    );
   const save = useMutation<
     ExternalSubscription | ExternalSubscriptionSyncResult
   >({
@@ -59,7 +70,7 @@ export function ExternalSubscriptionModal({
         return api<ExternalSubscription>(
           `external-subscriptions/${item.id}`,
           "PUT",
-          payload,
+          { ...payload, sync_now: syncNow },
         );
       }
       return api<ExternalSubscriptionSyncResult>(
@@ -70,7 +81,11 @@ export function ExternalSubscriptionModal({
     },
     onSuccess: async (res) => {
       await invalidateExternalNodes();
-      if (isEdit || !("synced" in res)) {
+      if (isEdit && syncNow && "last_error" in res && res.last_error) {
+        toast.warning(
+          t("externalNodes.subSavedSyncError", { reason: res.last_error }),
+        );
+      } else if (!("synced" in res)) {
         toast.success(t("externalNodes.subSaved"));
       } else if (res.sync_error) {
         toast.warning(
@@ -196,6 +211,17 @@ export function ExternalSubscriptionModal({
           />
           <span>{t("externalNodes.subEnabled")}</span>
         </label>
+        {isEdit && (
+          <label className="externalSelectToggle">
+            <input
+              type="checkbox"
+              className="externalCheckbox"
+              checked={syncNow}
+              onChange={(e) => setSyncOverride(e.target.checked)}
+            />
+            {t("externalNodes.syncAfterSave")}
+          </label>
+        )}
         {save.error && <p role="alert">{save.error.message}</p>}
         <div className="externalFooter">
           <Button onClick={onClose}>{t("cancel")}</Button>

@@ -14,6 +14,7 @@ const tables = [
   "users",
   "sub_templates",
   "external_nodes",
+  "external_subscriptions",
   "relays",
 ] as const;
 
@@ -55,6 +56,7 @@ async function previewBackup(file: File): Promise<BackupPreview | FileError> {
         rows == null
       )
         continue;
+      if (table === "external_subscriptions" && rows == null) continue;
       if (!Array.isArray(rows)) return "format";
       counts.push({ table, total: rows.length });
     }

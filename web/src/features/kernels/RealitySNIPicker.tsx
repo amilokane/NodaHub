@@ -10,7 +10,7 @@ import {
   Sparkles,
   XCircle,
 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import {
@@ -87,12 +87,19 @@ export function RealitySNIPicker({
     null,
   );
 
-  // Clear host-scoped probe/verify output when switching target host.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: reset when target nodeId changes
-  useEffect(() => {
+  const nodeIdRef = useRef(nodeId);
+  const probeSeqRef = useRef(0);
+  const verifySeqRef = useRef(0);
+  useLayoutEffect(() => {
+    nodeIdRef.current = nodeId;
+    probeSeqRef.current++;
+    verifySeqRef.current++;
     setProbeData(null);
     setVerifyData(null);
     setRegion("auto");
+    return () => {
+      nodeIdRef.current = undefined;
+    };
   }, [nodeId]);
 
   const currentPrimary = primaryDomain(serverNames);
@@ -122,15 +129,20 @@ export function RealitySNIPicker({
   }
 
   const probe = useMutation({
-    mutationFn: (targetRegion: RegionChoice) =>
+    mutationFn: ({
+      targetNodeId,
+      targetRegion,
+    }: { targetNodeId: number; seq: number; targetRegion: RegionChoice }) =>
       api<RealitySNIProbeResponse>(
-        `nodes/${nodeId}/reality-sni/probe`,
+        `nodes/${targetNodeId}/reality-sni/probe`,
         "POST",
         {
           region: targetRegion,
         },
       ),
-    onSuccess: (res) => {
+    onSuccess: (res, { seq, targetNodeId }) => {
+      if (seq !== probeSeqRef.current || targetNodeId !== nodeIdRef.current)
+        return;
       setProbeData(res);
       setVerifyData(null);
       if (res.probed && res.recommended) {
@@ -156,26 +168,61 @@ export function RealitySNIPicker({
         toast.warning(t("wizard.realitySni.noCleanMatch"));
       }
     },
-    onError: (err) => {
+    onError: (err, { seq, targetNodeId }) => {
+      if (seq !== probeSeqRef.current || targetNodeId !== nodeIdRef.current)
+        return;
       toast.error(t("wizard.realitySni.probeError", { reason: err.message }));
     },
   });
 
   const verify = useMutation({
-    mutationFn: (domain: string) =>
+    mutationFn: ({
+      targetNodeId,
+      domain,
+    }: { targetNodeId: number; seq: number; domain: string }) =>
       api<RealitySNIVerifyResponse>(
-        `nodes/${nodeId}/reality-sni/verify`,
+        `nodes/${targetNodeId}/reality-sni/verify`,
         "POST",
         { domain, check_cn: true },
       ),
-    onSuccess: (res) => {
+    onSuccess: (res, { seq, targetNodeId }) => {
+      if (seq !== verifySeqRef.current || targetNodeId !== nodeIdRef.current)
+        return;
       setVerifyData(res);
     },
-    onError: (err) => {
+    onError: (err, { seq, targetNodeId }) => {
+      if (seq !== verifySeqRef.current || targetNodeId !== nodeIdRef.current)
+        return;
       toast.error(t("wizard.realitySni.verifyError", { reason: err.message }));
     },
   });
 
+  function runProbe(targetRegion: RegionChoice) {
+    if (nodeId)
+      probe.mutate({
+        seq: ++probeSeqRef.current,
+        targetNodeId: nodeId,
+        targetRegion,
+      });
+  }
+
+  const probePending =
+    probe.isPending &&
+    probe.variables.targetNodeId === nodeId &&
+    probe.variables.seq === probeSeqRef.current;
+  function runVerify(domain: string) {
+    if (nodeId)
+      verify.mutate({
+        seq: ++verifySeqRef.current,
+        targetNodeId: nodeId,
+        domain,
+      });
+  }
+
+  const verifyPending =
+    verify.isPending &&
+    verify.variables.targetNodeId === nodeId &&
+    verify.variables.seq === verifySeqRef.current;
   function candidateLabel(c: RealitySNICandidate) {
     return (isZh ? c.label_zh : c.label_en) || c.label_en || c.label_zh || "";
   }
@@ -261,34 +308,51 @@ export function RealitySNIPicker({
       <div className="realitySniHead">
         <h3>{t("wizard.realitySni.title")}</h3>
         <div className="realitySniActions">
+          <Select
+            aria-label={t("wizard.realitySni.regionLabel")}
+            value={region}
+            disabled={probePending}
+            onChange={(e) => {
+              const next = e.target.value as RegionChoice;
+              setRegion(next);
+              if (probeData) runProbe(next);
+            }}
+          >
+            {REGIONS.map((code) => (
+              <option key={code} value={code}>
+                {t(`wizard.realitySni.regions.${code}`)}
+              </option>
+            ))}
+          </Select>
+
           <Button
             className="sm"
-            disabled={!nodeId || probe.isPending}
-            onClick={() => probe.mutate(region)}
+            disabled={!nodeId || probePending}
+            onClick={() => runProbe(region)}
           >
-            {probe.isPending ? (
+            {probePending ? (
               <Loader2 size={13} className="realitySpin" aria-hidden="true" />
             ) : (
               <Sparkles size={13} aria-hidden="true" />
             )}
             {t(
-              probe.isPending
+              probePending
                 ? "wizard.realitySni.probing"
                 : "wizard.realitySni.autoSelect",
             )}
           </Button>
           <Button
             className="sm"
-            disabled={!nodeId || !currentPrimary || verify.isPending}
-            onClick={() => verify.mutate(currentPrimary)}
+            disabled={!nodeId || !currentPrimary || verifyPending}
+            onClick={() => runVerify(currentPrimary)}
           >
-            {verify.isPending ? (
+            {verifyPending ? (
               <Loader2 size={13} className="realitySpin" aria-hidden="true" />
             ) : (
               <ShieldCheck size={13} aria-hidden="true" />
             )}
             {t(
-              verify.isPending
+              verifyPending
                 ? "wizard.realitySni.verifying"
                 : "wizard.realitySni.verify",
             )}
@@ -413,22 +477,6 @@ export function RealitySNIPicker({
         <div className="realitySniPanel">
           <div className="realitySniPanelBar">
             <div className="realitySniRegionInfo">
-              <Select
-                aria-label={t("wizard.realitySni.regionLabel")}
-                value={region}
-                disabled={probe.isPending}
-                onChange={(e) => {
-                  const next = e.target.value as RegionChoice;
-                  setRegion(next);
-                  probe.mutate(next);
-                }}
-              >
-                {REGIONS.map((code) => (
-                  <option key={code} value={code}>
-                    {t(`wizard.realitySni.regions.${code}`)}
-                  </option>
-                ))}
-              </Select>
               {probeData.probed && (probeData.country || probeData.region) && (
                 <small>
                   {t("wizard.realitySni.detectedLocation", {
@@ -439,12 +487,12 @@ export function RealitySNIPicker({
             </div>
             <Button
               className="wizardTextButton"
-              disabled={!nodeId || probe.isPending}
-              onClick={() => probe.mutate(region)}
+              disabled={!nodeId || probePending}
+              onClick={() => runProbe(region)}
             >
               <RefreshCw
                 size={12}
-                className={probe.isPending ? "realitySpin" : undefined}
+                className={probePending ? "realitySpin" : undefined}
                 aria-hidden="true"
               />
               {t("wizard.realitySni.reprobe")}

@@ -15,7 +15,8 @@ type Challenge = keyof typeof credentials;
 export function CertificateForm({
   item,
   done,
-}: { item?: Certificate; done: () => void }) {
+  onCancel,
+}: { item?: Certificate; done: () => void; onCancel?: () => void }) {
   const { t } = useTranslation();
   const [provider, setProvider] = useState(item?.provider ?? "acme");
   const storedChallenge = item?.dns_provider || item?.acme_challenge;
@@ -157,10 +158,17 @@ export function CertificateForm({
             {item?.provider === "manual" && <small>{t("retainSecret")}</small>}
           </>
         )}
-        <Button type="submit" className="primary">
+      </fieldset>
+      <div className="formActions">
+        {onCancel && (
+          <Button type="button" onClick={onCancel} disabled={save.isPending}>
+            {t("cancel")}
+          </Button>
+        )}
+        <Button type="submit" className="primary" disabled={save.isPending}>
           {t(save.isPending ? "loading" : "save")}
         </Button>
-      </fieldset>
+      </div>
     </form>
   );
 }

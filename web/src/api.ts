@@ -1,5 +1,5 @@
 import { QueryClient, useQuery } from "@tanstack/react-query";
-import { appPath } from "./appPath";
+import { appBase, appPath } from "./appPath";
 import i18n from "./i18n";
 export const client = new QueryClient({
   defaultOptions: { queries: { retry: 1, staleTime: 3000 } },
@@ -361,10 +361,45 @@ export interface Install {
   binary_cmd: string;
   docker_compose: string;
 }
-export function logout() {
+export function safeReturnPath(raw?: string | null): string {
+  if (
+    !raw?.startsWith("/") ||
+    raw.startsWith("//") ||
+    raw.includes("\\") ||
+    raw.trim() !== raw
+  )
+    return "/";
+  if (Array.from(raw).some((char) => char.charCodeAt(0) < 32)) return "/";
+  try {
+    const { pathname } = new URL(raw, location.origin);
+    const decoded = decodeURIComponent(pathname);
+    if (
+      decoded.startsWith("//") ||
+      decoded.includes("\\") ||
+      /^\/login\/*$/i.test(decoded)
+    )
+      return "/";
+    return raw;
+  } catch {
+    return "/";
+  }
+}
+
+export function logout(preserveReturn = false) {
   localStorage.removeItem("token");
   client.clear();
-  location.replace(appPath("/login"));
+  const next = safeReturnPath(
+    (location.pathname.slice(appBase.length) || "/") +
+      location.search +
+      location.hash,
+  );
+  location.replace(
+    appPath(
+      preserveReturn && next !== "/"
+        ? `/login?next=${encodeURIComponent(next)}`
+        : "/login",
+    ),
+  );
 }
 export class ApiError extends Error {
   constructor(
@@ -381,7 +416,7 @@ async function authenticatedFetch(path: string, init?: RequestInit) {
   const res = await fetch(appPath(`/api/${path}`), { ...init, headers });
   if (res.status === 401) {
     localStorage.removeItem("token");
-    if (location.pathname !== appPath("/login")) logout();
+    if (location.pathname !== appPath("/login")) logout(true);
   }
   if (!res.ok) {
     const err = await res.json().catch(() => ({}));
@@ -506,6 +541,8 @@ interface Quota {
   expire_at: number;
 }
 export interface User extends Quota {
+  last_pull_ua?: string;
+  last_pull_format?: string;
   last_pull_at?: number | string | null;
   pull_count_24h: number;
   unique_ips_24h: number;

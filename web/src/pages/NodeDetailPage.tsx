@@ -12,8 +12,8 @@ import {
 import { toast } from "sonner";
 import { type Node, type Settings, api, client, useResource } from "../api";
 import { NodeForm } from "../components/NodeForm";
-import { ErrorState } from "../components/common";
-import { Button, Card, Dialog, Skeleton } from "../components/ui";
+import { ConfirmDialog, ErrorState } from "../components/common";
+import { Card, Dialog, Skeleton } from "../components/ui";
 import { Deployment } from "../features/hosts/Deployment";
 import type { HostAction } from "../features/hosts/HostActions";
 import { HostDetailHeader } from "../features/hosts/HostDetailHeader";
@@ -254,7 +254,7 @@ function Detail({ id }: { id: number }) {
           )}
           {modal === "edit" && (
             <Dialog title={t("edit")} onClose={close}>
-              <NodeForm node={n} done={saved} />
+              <NodeForm node={n} done={saved} onCancel={close} />
             </Dialog>
           )}
           {modal === "targets" && settings.data && (
@@ -265,25 +265,18 @@ function Detail({ id }: { id: number }) {
             />
           )}
           {(modal === "remove" || modal === "reset") && (
-            <Dialog
+            <ConfirmDialog
+              variant="danger"
               title={t(modal === "reset" ? "hostDetail.resetToken" : "remove")}
+              confirmLabel={t(
+                modal === "reset" ? "hostDetail.resetToken" : "remove",
+              )}
+              message={t(modal === "reset" ? "resetDesc" : "removeDesc")}
+              detail={<strong>{n.name}</strong>}
               onClose={close}
-            >
-              <div className="detailConfirm">
-                <strong>{n.name}</strong>
-                <p>{t(modal === "reset" ? "resetDesc" : "removeDesc")}</p>
-                <footer>
-                  <Button onClick={close}>{t("cancel")}</Button>
-                  <Button
-                    className="danger"
-                    disabled={mutation.isPending}
-                    onClick={() => mutation.mutate(modal)}
-                  >
-                    {t(modal === "reset" ? "hostDetail.resetToken" : "remove")}
-                  </Button>
-                </footer>
-              </div>
-            </Dialog>
+              busy={mutation.isPending}
+              onConfirm={() => mutation.mutate(modal)}
+            />
           )}
         </>
       )}

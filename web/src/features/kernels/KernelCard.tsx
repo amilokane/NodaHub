@@ -19,6 +19,7 @@ import {
   client,
   useResource,
 } from "../../api";
+import { copyText } from "../../clipboard";
 import { CopyButton, ErrorState } from "../../components/common";
 import {
   Badge,
@@ -125,10 +126,14 @@ export function KernelCard({
     state?.installed ? "install" : "hostDetail.kernel.install",
   );
   const hash = state?.config_hash;
+  const [refreshingReleases, setRefreshingReleases] = useState(false);
   async function copyHash() {
     if (!hash) return;
     try {
-      await navigator.clipboard.writeText(hash);
+      if (!(await copyText(hash))) {
+        toast.error(t("failed"));
+        return;
+      }
       toast.success(t("copied"));
     } catch {
       toast.error(t("failed"));
@@ -297,22 +302,39 @@ export function KernelCard({
                   </Select>
                   <Button
                     className="sm ghost"
-                    disabled={releases.isFetching}
+                    disabled={releases.isFetching || refreshingReleases}
+                    aria-label={t("refresh")}
                     title={t("refresh")}
                     onClick={async () => {
-                      const fresh = await api<{
-                        kernel_type: string;
-                        releases: {
-                          tag: string;
-                          name: string;
-                          published_at: string;
-                        }[];
-                        error?: string;
-                      }>(`kernels/${cap.type}/releases?force=1`);
-                      client.setQueryData(["kernel-releases", cap.type], fresh);
+                      setRefreshingReleases(true);
+                      try {
+                        const fresh = await api<{
+                          kernel_type: string;
+                          releases: {
+                            tag: string;
+                            name: string;
+                            published_at: string;
+                          }[];
+                          error?: string;
+                        }>(`kernels/${cap.type}/releases?force=1`);
+                        client.setQueryData(
+                          ["kernel-releases", cap.type],
+                          fresh,
+                        );
+                      } catch (err) {
+                        toast.error(
+                          err instanceof Error ? err.message : String(err),
+                        );
+                      } finally {
+                        setRefreshingReleases(false);
+                      }
                     }}
                   >
-                    <RefreshCw size={14} aria-hidden="true" />
+                    <RefreshCw
+                      size={14}
+                      className={refreshingReleases ? "realitySpin" : undefined}
+                      aria-hidden="true"
+                    />
                   </Button>
                 </div>
               </Label>

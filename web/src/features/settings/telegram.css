@@ -136,3 +136,9 @@
 .telegramLogEmpty p {
   margin: 0;
 }
+
+.telegramUnsaved {
+  margin-inline-end: auto;
+  color: var(--foreground);
+  font-weight: 600;
+}

@@ -1,8 +1,10 @@
-﻿import { Box, Copy, TriangleAlert } from "lucide-react";
-import type { ReactNode } from "react";
+﻿import { Box, Check, Copy, TriangleAlert } from "lucide-react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
+import { copyText } from "../../clipboard";
 import { Badge, Button, Card } from "../ui";
+export { ConfirmDialog } from "./ConfirmDialog";
 export function Brand() {
   const { t } = useTranslation();
   return (
@@ -45,12 +47,17 @@ export function PageHeader({
     </header>
   );
 }
-export function EmptyState({ title, desc }: { title: string; desc: string }) {
+export function EmptyState({
+  title,
+  desc,
+  children,
+}: { title: string; desc: string; children?: ReactNode }) {
   return (
     <Card className="empty">
       <Box />
       <h2>{title}</h2>
       <p>{desc}</p>
+      {children && <div className="row wrap">{children}</div>}
     </Card>
   );
 }
@@ -80,20 +87,25 @@ export function CopyButton({
   "aria-label"?: string;
 }) {
   const { t } = useTranslation();
+  const [copied, setCopied] = useState(false);
+  const timer = useRef<number>(undefined);
+  useEffect(() => () => window.clearTimeout(timer.current), []);
   return (
     <Button
       className={className}
       aria-label={ariaLabel}
       onClick={async () => {
-        try {
-          await navigator.clipboard.writeText(value);
+        if (await copyText(value)) {
+          setCopied(true);
+          window.clearTimeout(timer.current);
+          timer.current = window.setTimeout(() => setCopied(false), 1500);
           toast.success(t("copied"));
-        } catch {
+        } else {
           toast.error(t("failed"));
         }
       }}
     >
-      <Copy size={14} />
+      {copied ? <Check size={14} /> : <Copy size={14} />}
       {label ?? t("copy")}
     </Button>
   );

@@ -18,6 +18,7 @@ import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import type { Settings, User } from "../../api";
+import { copyText } from "../../clipboard";
 import { ActionMenu } from "../../components/common/ManagementTools";
 import { Button } from "../../components/ui";
 import {
@@ -55,7 +56,10 @@ function CopySubscription({ url }: { url?: string }) {
   async function copy() {
     if (!url) return;
     try {
-      await navigator.clipboard.writeText(url);
+      if (!(await copyText(url))) {
+        toast.error(t("failed"));
+        return;
+      }
       setCopiedUrl(url);
       window.clearTimeout(timeout.current);
       timeout.current = window.setTimeout(() => setCopiedUrl(""), 1800);

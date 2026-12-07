@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/nodahub/nodahub/internal/model"
 	p "github.com/nodahub/nodahub/internal/protocol"
 	"github.com/nodahub/nodahub/internal/updater"
 	"github.com/nodahub/nodahub/internal/version"
@@ -81,7 +82,7 @@ func (s *Server) systemUpdateStatus(w http.ResponseWriter, r *http.Request) {
 		"published_at":     rel.PublishedAt,
 		"release_url":      rel.HTMLURL,
 		"update_available": updateAvailable,
-		"upgrade_command":  "curl -fsSL https://raw.githubusercontent.com/amilokane/NodaHub/main/deploy/install.sh | sudo bash -s -- --upgrade",
+		"upgrade_command":  systemUpgradeCommand(settings.GitHubProxy),
 		"agents":           agents,
 	}
 	if checkErr != nil {
@@ -90,7 +91,27 @@ func (s *Server) systemUpdateStatus(w http.ResponseWriter, r *http.Request) {
 	reply(w, http.StatusOK, resp)
 }
 
+func systemUpgradeCommand(proxy string) string {
+	const script = "https://raw.githubusercontent.com/amilokane/NodaHub/main/deploy/install.sh"
+	const upgrade = " | sudo bash -s -- --upgrade"
+	if proxy == "" || !model.ValidGitHubProxy(proxy) {
+		return "curl -fsSL " + script + upgrade
+	}
+	quote := func(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
+	return "curl -fsSL " + quote(strings.TrimRight(proxy, "/")+"/"+script) + upgrade + " --github-proxy " + quote(proxy)
+}
+
 func (s *Server) triggerSystemUpdate(w http.ResponseWriter, r *http.Request) {
+	if !s.updateInFlight.CompareAndSwap(false, true) {
+		fail(w, http.StatusConflict, "system upgrade already in progress")
+		return
+	}
+	restarting := false
+	defer func() {
+		if !restarting {
+			s.updateInFlight.Store(false)
+		}
+	}()
 	canSelf, mode := updater.CanSelfUpgrade()
 	if !canSelf {
 		fail(w, http.StatusBadRequest, "in-place self-upgrade is unavailable in "+mode+" mode; run the upgrade command on the host")
@@ -99,7 +120,7 @@ func (s *Server) triggerSystemUpdate(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Version string `json:"version"`
 	}
-	if r.ContentLength != 0 && !body(w, r, &in) {
+	if !optionalBody(w, r, &in) {
 		return
 	}
 	settings, err := s.store.GetAll()
@@ -119,6 +140,7 @@ func (s *Server) triggerSystemUpdate(w http.ResponseWriter, r *http.Request) {
 		"version": strings.TrimPrefix(target, "v"),
 	})
 	updater.RequestRestart()
+	restarting = true
 	if s.OnRestart != nil {
 		time.AfterFunc(400*time.Millisecond, s.OnRestart)
 	}
@@ -133,7 +155,7 @@ func (s *Server) upgradeNodeAgent(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Version string `json:"version"`
 	}
-	if r.ContentLength != 0 && !body(w, r, &in) {
+	if !optionalBody(w, r, &in) {
 		return
 	}
 	online, sup := s.WS.agentUpgradeCapabilities(id)

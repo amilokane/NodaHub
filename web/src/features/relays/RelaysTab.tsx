@@ -11,13 +11,12 @@ import {
   client,
   useResource,
 } from "../../api";
-import { ErrorState } from "../../components/common";
+import { ConfirmDialog, ErrorState } from "../../components/common";
 import { SearchBox } from "../../components/common/ManagementTools";
 import {
   Badge,
   Button,
   Card,
-  Dialog,
   Select,
   Skeleton,
   Switch,
@@ -109,7 +108,7 @@ export function RelaysTab() {
           : current,
       );
       await refreshRelays();
-      toast.success(t("saved"));
+      toast.success(t("deleted"));
     },
     onError: (err) =>
       toast.error(t("relayUI.changeError", { reason: err.message })),
@@ -185,6 +184,16 @@ export function RelaysTab() {
       {!routes.length && (
         <Card className="empty">
           {t(records.length ? "relayUI.noMatch" : "relayUI.empty")}
+          {records.length > 0 && (
+            <Button
+              onClick={() => {
+                setSearch("");
+                setMode("");
+              }}
+            >
+              {t("usersUI.clear")}
+            </Button>
+          )}
         </Card>
       )}
       <div className="stack">
@@ -229,7 +238,10 @@ export function RelaysTab() {
                   <Pencil size={13} />
                   {t("relayUI.edit")}
                 </Button>
-                <Button onClick={() => open({ type: "delete", relay })}>
+                <Button
+                  className="danger"
+                  onClick={() => open({ type: "delete", relay })}
+                >
                   <Trash2 size={13} />
                   {t("delete")}
                 </Button>
@@ -255,21 +267,15 @@ export function RelaysTab() {
         />
       )}
       {modal?.type === "delete" && (
-        <Dialog title={t("relayUI.delete")} onClose={() => open(null)}>
-          <div className="stack">
-            <p>{t("relayUI.deleteConfirm", { name: modal.relay.name })}</p>
-            <div className="relayActions">
-              <Button onClick={() => open(null)}>{t("cancel")}</Button>
-              <Button
-                className="primary"
-                disabled={remove.isPending}
-                onClick={() => remove.mutate(modal.relay)}
-              >
-                {t("delete")}
-              </Button>
-            </div>
-          </div>
-        </Dialog>
+        <ConfirmDialog
+          variant="danger"
+          title={t("relayUI.delete")}
+          confirmLabel={t("delete")}
+          onClose={() => open(null)}
+          message={t("relayUI.deleteConfirm", { name: modal.relay.name })}
+          onConfirm={() => remove.mutate(modal.relay)}
+          busy={remove.isPending}
+        />
       )}
     </>
   );

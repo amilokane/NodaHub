@@ -153,7 +153,7 @@ func (s *Server) externalSubscriptions(w http.ResponseWriter, r *http.Request) {
 		result(w, nil, err)
 		return
 	}
-	updated, _, err := editExternalSubscription(raw, existing, false)
+	updated, syncNow, err := editExternalSubscription(raw, existing, false)
 	if err != nil {
 		s.gate.Unlock()
 		fail(w, http.StatusBadRequest, err.Error())
@@ -169,6 +169,14 @@ func (s *Server) externalSubscriptions(w http.ResponseWriter, r *http.Request) {
 		updated, err = s.store.GetExternalSubscription(id)
 	}
 	s.gate.Unlock()
+	if err == nil && syncNow {
+		synced, syncErr := s.syncExternalSubscription(r.Context(), id)
+		if syncErr == nil {
+			updated = synced.Subscription
+		} else {
+			updated, err = s.store.GetExternalSubscription(id)
+		}
+	}
 	result(w, updated, err)
 }
 

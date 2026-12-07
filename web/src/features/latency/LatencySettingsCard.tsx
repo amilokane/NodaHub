@@ -6,6 +6,7 @@ import {
   Plus,
   Trash2,
 } from "lucide-react";
+import { useEffect } from "react";
 import { useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { useTranslation } from "react-i18next";
@@ -59,9 +60,17 @@ function validHost(host: string) {
 
 type TargetDraft = Omit<LatencyTarget, "port"> & { id: string; port: string };
 
-export function LatencySettingsCard({ saved }: { saved: LatencyTarget[] }) {
+export function LatencySettingsCard({
+  saved,
+  onDirtyChange,
+}: { saved: LatencyTarget[]; onDirtyChange?: (dirty: boolean) => void }) {
   const { t } = useTranslation();
   const [draft, setDraft] = useState<TargetDraft[] | null>(null);
+  const isDirty = draft !== null;
+  useEffect(() => {
+    onDirtyChange?.(isDirty);
+    return () => onDirtyChange?.(false);
+  }, [isDirty, onDirtyChange]);
   const [saving, setSaving] = useState(false);
   const [attempted, setAttempted] = useState(false);
   const formRef = useRef<HTMLFormElement>(null);

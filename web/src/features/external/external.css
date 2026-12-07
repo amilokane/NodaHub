@@ -186,3 +186,8 @@
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+.externalHiddenSelection {
+  color: var(--warning);
+  font-weight: 600;
+}

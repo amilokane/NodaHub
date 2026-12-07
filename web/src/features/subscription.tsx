@@ -2,7 +2,8 @@ import { useMutation } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import { type PublicSubInfo, type User, api, client } from "../api";
-import { Badge, Button, Dialog } from "../components/ui";
+import { ConfirmDialog } from "../components/common";
+import { Badge } from "../components/ui";
 export function useWrite(resource: string, done: () => void) {
   const { t } = useTranslation();
   return useMutation({
@@ -13,9 +14,9 @@ export function useWrite(resource: string, done: () => void) {
     }: { suffix?: string; method: string; body?: unknown }) =>
       api(resource + suffix, method, body),
     onError: (e) => toast.error(e.message),
-    onSuccess: async () => {
+    onSuccess: async (_, vars) => {
       await client.invalidateQueries({ queryKey: [resource] });
-      toast.success(t("saved"));
+      toast.success(t(vars.method === "DELETE" ? "deleted" : "saved"));
       done();
     },
   });
@@ -35,15 +36,15 @@ export function Confirm({
 }) {
   const { t } = useTranslation();
   return (
-    <Dialog title={t(action)} onClose={onClose}>
-      <p>{t("confirmAction", { action: t(action), name })}</p>
-      <div className="row">
-        <Button onClick={onClose}>{t("cancel")}</Button>
-        <Button className="danger" disabled={busy} onClick={onConfirm}>
-          {t(action)}
-        </Button>
-      </div>
-    </Dialog>
+    <ConfirmDialog
+      variant="danger"
+      title={t(action)}
+      message={t("confirmAction", { action: t(action), name })}
+      confirmLabel={t(action)}
+      busy={busy}
+      onConfirm={onConfirm}
+      onClose={onClose}
+    />
   );
 }
 export function status(u: User): PublicSubInfo["status"] {

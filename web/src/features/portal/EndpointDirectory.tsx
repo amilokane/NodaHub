@@ -700,17 +700,18 @@ export function EndpointDirectory({
                 : "portalUI.noNodesHint",
             )}
           </p>
-          <Button
-            className="sm"
-            disabled={!query && activeFilter === "all"}
-            onClick={() => {
-              setQuery("");
-              setFilter("all");
-            }}
-          >
-            <RotateCcw size={14} aria-hidden="true" />
-            {t("usersUI.clear")}
-          </Button>
+          {Boolean(query || activeFilter !== "all") && (
+            <Button
+              className="sm"
+              onClick={() => {
+                setQuery("");
+                setFilter("all");
+              }}
+            >
+              <RotateCcw size={14} aria-hidden="true" />
+              {t("usersUI.clear")}
+            </Button>
+          )}
         </Card>
       )}
     </section>

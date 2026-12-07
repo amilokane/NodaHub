@@ -1,5 +1,6 @@
 import { zodResolver } from "@hookform/resolvers/zod";
 import { Monitor, Moon, Sun } from "lucide-react";
+import { useEffect } from "react";
 import { useForm } from "react-hook-form";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
@@ -63,7 +64,10 @@ function values(settings: Settings) {
   };
 }
 
-export function GeneralSettingsTab({ settings }: { settings: Settings }) {
+export function GeneralSettingsTab({
+  settings,
+  onDirtyChange,
+}: { settings: Settings; onDirtyChange?: (dirty: boolean) => void }) {
   const { t } = useTranslation();
   const {
     register,
@@ -76,6 +80,10 @@ export function GeneralSettingsTab({ settings }: { settings: Settings }) {
     values: values(settings),
     resetOptions: { keepDirtyValues: true },
   });
+  useEffect(() => {
+    onDirtyChange?.(isDirty);
+    return () => onDirtyChange?.(false);
+  }, [isDirty, onDirtyChange]);
   return (
     <Card className="settingsCard">
       <header className="settingsCardHeader">

@@ -17,7 +17,14 @@ import {
 } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { type Node, api, bytes, client } from "../../api";
+import {
+  type Node,
+  type Settings,
+  api,
+  bytes,
+  client,
+  useResource,
+} from "../../api";
 import { appPath } from "../../appPath";
 import { CopyButton } from "../../components/common";
 import { Badge, Button, Card, Dialog, Skeleton } from "../../components/ui";
@@ -76,8 +83,6 @@ export function hostTuningStatusOptions(node: Node) {
     staleTime: 30000,
   });
 }
-
-const installCommand = `curl -fsSL ${location.origin}${appPath("/install/tuning.sh")} | sudo bash`;
 
 const stateTone: Record<JobState, string> = {
   queued: "info",
@@ -245,6 +250,11 @@ function TuningSpecs({
 }
 
 export function HostTuningCard({ node }: { node: Node }) {
+  const settings = useResource<Settings>("settings");
+  const base =
+    settings.data?.hub_public_url?.trim().replace(/\/+$/, "") ||
+    `${location.origin}${appPath("")}`;
+  const installCommand = `curl -fsSL ${base}/install/tuning.sh | sudo bash`;
   const { t } = useTranslation();
   const [showHistory, setShowHistory] = useState(false);
   const path = `nodes/${node.id}/tuning`;

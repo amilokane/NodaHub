@@ -57,8 +57,7 @@
   padding: 15px 16px;
 }
 .portalEndpoint h3,
-.portalEndpointTags .badge,
-.portalDirectory dialog h2 {
+.portalEndpointTags .badge {
   min-width: 0;
   overflow-wrap: anywhere;
 }

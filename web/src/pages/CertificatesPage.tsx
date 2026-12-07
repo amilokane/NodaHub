@@ -1,16 +1,22 @@
 import { useMutation } from "@tanstack/react-query";
+import { Plus } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
 import { type Certificate, api, client, useResource } from "../api";
-import { EmptyState, ErrorState, PageHeader } from "../components/common";
+import {
+  ConfirmDialog,
+  EmptyState,
+  ErrorState,
+  PageHeader,
+} from "../components/common";
+import { SearchBox } from "../components/common/ManagementTools";
 import {
   Badge,
   Button,
   Card,
   Dialog,
-  Input,
   Label,
   Select,
   Skeleton,
@@ -22,7 +28,7 @@ type Modal = { kind: "form" | "delete"; item?: Certificate };
 export default function CertificatesPage() {
   const { t } = useTranslation();
   const q = useResource<Certificate[]>("certificates");
-  const [params] = useSearchParams();
+  const [params, setParams] = useSearchParams();
   const focused = q.data?.find(
     (cert) => String(cert.id) === params.get("certificate"),
   );
@@ -35,10 +41,10 @@ export default function CertificatesPage() {
     void client.invalidateQueries({ queryKey: ["certificates"] });
     void client.invalidateQueries({ queryKey: ["dashboard"] });
   };
-  const done = () => {
+  const done = (message: "saved" | "deleted" = "saved") => {
     refresh();
     setModal(undefined);
-    toast.success(t("saved"));
+    toast.success(t(message));
   };
   const renew = useMutation({
     mutationFn: (id: number) =>
@@ -58,7 +64,7 @@ export default function CertificatesPage() {
         `certificates/${id}${force ? "?force=1" : ""}`,
         "DELETE",
       ),
-    onSuccess: done,
+    onSuccess: () => done("deleted"),
     onError: (e) => {
       refresh();
       toast.error(e.message);
@@ -77,17 +83,12 @@ export default function CertificatesPage() {
     <>
       <PageHeader title={t("certificates")} desc={t("certificatesDesc")}>
         <Button className="primary" onClick={() => setModal({ kind: "form" })}>
+          <Plus size={15} aria-hidden="true" />
           {t("newCert")}
         </Button>
       </PageHeader>
-      <div className="toolbar">
-        <Input
-          type="search"
-          aria-label={t("certSearch")}
-          placeholder={t("certSearch")}
-          value={term}
-          onChange={(e) => setSearch(e.target.value)}
-        />
+      <div className="managementToolbar">
+        <SearchBox label={t("certSearch")} value={term} onChange={setSearch} />
         <Select
           aria-label={t("source")}
           value={source}
@@ -106,7 +107,26 @@ export default function CertificatesPage() {
       ) : q.isLoading ? (
         <Skeleton />
       ) : !items?.length ? (
-        <EmptyState title={t("noCert")} desc={t("certHint")} />
+        q.data?.length ? (
+          <EmptyState
+            title={t("noMatchingCertificates")}
+            desc={t("filterHint")}
+          >
+            <Button
+              onClick={() => {
+                setSearch(undefined);
+                setSource("");
+                const next = new URLSearchParams(params);
+                next.delete("certificate");
+                setParams(next, { replace: true });
+              }}
+            >
+              {t("usersUI.clear")}
+            </Button>
+          </EmptyState>
+        ) : (
+          <EmptyState title={t("noCert")} desc={t("certHint")} />
+        )
       ) : (
         <div className="nodeGrid">
           {items.map((c) => {
@@ -174,13 +194,30 @@ export default function CertificatesPage() {
           title={t(modal.item ? "editCert" : "newCert")}
           onClose={() => setModal(undefined)}
         >
-          <CertificateForm item={modal.item} done={done} />
+          <CertificateForm
+            item={modal.item}
+            done={() => done()}
+            onCancel={() => setModal(undefined)}
+          />
         </Dialog>
       )}
       {modal?.kind === "delete" && target && (
-        <Dialog title={t("deleteCert")} onClose={() => setModal(undefined)}>
+        <ConfirmDialog
+          variant="danger"
+          title={t("deleteCert")}
+          confirmLabel={t("deleteCert")}
+          message={t("confirmCert", { name: target.name })}
+          busy={remove.isPending}
+          disabled={target.in_use_count > 0 && !force}
+          onConfirm={() =>
+            remove.mutate({
+              id: target.id,
+              force: force && target.in_use_count > 0,
+            })
+          }
+          onClose={() => setModal(undefined)}
+        >
           <div className="stack">
-            <p>{t("confirmCert", { name: target.name })}</p>
             {target.in_use_count > 0 && (
               <>
                 <p className="certAlert">
@@ -195,20 +232,8 @@ export default function CertificatesPage() {
                 </Label>
               </>
             )}
-            <Button
-              className="danger"
-              disabled={remove.isPending || (target.in_use_count > 0 && !force)}
-              onClick={() =>
-                remove.mutate({
-                  id: target.id,
-                  force: force && target.in_use_count > 0,
-                })
-              }
-            >
-              {t(remove.isPending ? "loading" : "deleteCert")}
-            </Button>
           </div>
-        </Dialog>
+        </ConfirmDialog>
       )}
     </>
   );

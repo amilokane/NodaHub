@@ -300,7 +300,11 @@
     "agentUpgrading": "Upgrade dispatched; agent is restarting…",
     "agentManualHint": "Host upgrade required (Docker or read-only binary)",
     "outdated": "Outdated",
-    "noAgents": "No hosts created yet"
+    "noAgents": "No hosts created yet",
+    "releaseLink": "Release",
+    "restartTimeout": "Could not verify the Hub version within 90 seconds. Check the Hub status and version.",
+    "confirmHub": "Upgrade the Hub to {{version}} and restart it?",
+    "confirmAgents": "Send the upgrade request to all {{count}} outdated agents?"
   },
   "telegramSettings": {
     "bot": "Telegram bot",
@@ -387,7 +391,8 @@
       "users": "Users",
       "sub_templates": "Subscription templates",
       "external_nodes": "External nodes",
-      "relays": "Relays"
+      "relays": "Relays",
+      "external_subscriptions": "External subscriptions"
     }
   },
   "console": "Operations console",
@@ -440,7 +445,9 @@
     "probeLibrary": "Probe configuration",
     "currentAdmin": "Signed-in administrator",
     "created": "Account created on {{date}}",
-    "passwordHint": "Enter your current password and choose a new one with at least 8 characters."
+    "passwordHint": "Enter your current password and choose a new one with at least 8 characters.",
+    "unsaved": "Unsaved changes",
+    "discardPrompt": "Discard your unsaved changes and switch tabs?"
   },
   "planned": "Planned module",
   "certificatesDesc": "Centralized certificate inventory, renewal and expiry monitoring.",
@@ -472,6 +479,22 @@
   "change": "Change password",
   "current_password": "Current password",
   "new_password": "New password",
+  "logoutConfirmMessage": "Sign out of this console?",
+  "confirmNewPassword": "Confirm new password",
+  "showPassword": "Show {{field}}",
+  "hidePassword": "Hide {{field}}",
+  "validation": {
+    "username": "Enter your username.",
+    "currentPassword": "Enter your current password.",
+    "password": "Enter your password.",
+    "passwordLength": "Use a password between 8 and 72 UTF-8 bytes.",
+    "passwordMatch": "Enter the same new password in both fields.",
+    "name": "Enter a node name.",
+    "host": "Enter a host address.",
+    "limit": "Enter a traffic limit of zero or greater.",
+    "multiplier": "Enter a multiplier greater than zero.",
+    "reset_day": "Enter a whole number from 0 to 31."
+  },
   "logout": "Sign out",
   "admin": "Administrator",
   "theme": "Appearance",
@@ -495,6 +518,7 @@
   "retry": "Try again",
   "failed": "Request failed",
   "invalid": "Please check this value.",
+  "deleted": "Deleted",
   "saved": "Changes saved",
   "empty": "No matching hosts",
   "emptyDesc": "Add a host or adjust your filters.",
@@ -1389,6 +1413,8 @@
     "agentPlatform": "{{version}} ({{platform}})"
   },
   "externalNodes": {
+    "syncAfterSave": "Sync immediately after saving",
+    "emptyHint": "Add a node or import a subscription link.",
     "search": "Search name, address, protocol or tag",
     "add": "Add manually",
     "edit": "Edit external node",
@@ -1495,5 +1521,11 @@
     "trafficTitle": "Traffic details · {{name}}",
     "audit24h": "24-hour pull audit",
     "accountStatus": "Account status"
-  }
+  },
+  "templateSearch": "Search template names or content",
+  "filterHint": "Try another search or clear the filters.",
+  "noMatchingCertificates": "No matching certificates",
+  "noMatchingTemplates": "No matching templates",
+  "invalidJsonObject": "Enter a valid JSON object for sing-box.",
+  "invalidYaml": "Use spaces for YAML indentation and include a key: value mapping."
 }

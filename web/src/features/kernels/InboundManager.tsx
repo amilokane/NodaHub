@@ -5,21 +5,19 @@ import { useTranslation } from "react-i18next";
 import { Link, useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
 import { ApiError, type Node, api } from "../../api";
-import { CopyButton, PageHeader } from "../../components/common";
+import {
+  ConfirmDialog,
+  CopyButton,
+  EmptyState,
+  PageHeader,
+} from "../../components/common";
 import {
   type ListView,
   SearchBox,
   ViewSwitch,
 } from "../../components/common/ManagementTools";
 import { QRCodeSvg } from "../../components/common/QRCodeSvg";
-import {
-  Badge,
-  Button,
-  Card,
-  Dialog,
-  Input,
-  Select,
-} from "../../components/ui";
+import { Badge, Button, Dialog, Input, Select } from "../../components/ui";
 import { InboundForm } from "./InboundForm";
 import { InboundRow } from "./InboundRow";
 import { invalidateInbounds } from "./invalidateInbounds";
@@ -58,7 +56,11 @@ export function InboundManager({
   const [kernel, setKernel] = useState("");
   const [protocol, setProtocol] = useState("");
   const [search, setSearch] = useState("");
-  const [view, setView] = useState<ListView>("cards");
+  const [view, setView] = useState<ListView>(() =>
+    localStorage.getItem("nodahub.inbounds.view") === "table"
+      ? "table"
+      : "cards",
+  );
   const [modal, open] = useState<Modal | null>(null);
   const hostDetail = nodeId !== undefined;
   const byId = new Map(hosts.map((h) => [h.id, h]));
@@ -91,7 +93,8 @@ export function InboundManager({
     mutationFn: (item: Inbound) => api(`inbounds/${item.id}`, "DELETE"),
     onSuccess: (_, item) => {
       invalidateInbounds(item.node_id);
-      saved();
+      dismiss();
+      toast.success(t("deleted"));
     },
     onError: (err) =>
       toast.error(t("management.changeError", { reason: err.message })),
@@ -218,7 +221,13 @@ export function InboundManager({
               </option>
             ))}
           </Select>
-          <ViewSwitch value={view} onChange={setView} />
+          <ViewSwitch
+            value={view}
+            onChange={(next) => {
+              setView(next);
+              localStorage.setItem("nodahub.inbounds.view", next);
+            }}
+          />
           <Button
             className="primary"
             disabled={!hosts.length || !kernels.length}
@@ -230,7 +239,34 @@ export function InboundManager({
         </div>
       </div>
       {!items.length ? (
-        <Card className="empty">{t("noInbounds")}</Card>
+        <EmptyState
+          title={t("noInbounds")}
+          desc={t(records.length ? "portalUI.noMatchesHint" : "inboundsDesc")}
+        >
+          {records.length ? (
+            <Button
+              onClick={() => {
+                setSearch("");
+                setKernel("");
+                setProtocol("");
+                if (!hostDetail) selectHost();
+              }}
+            >
+              {t("usersUI.clear")}
+            </Button>
+          ) : (
+            hosts.length > 0 && (
+              <Button
+                className="primary"
+                disabled={!kernels.length}
+                onClick={() => open({ action: "newInbound" })}
+              >
+                <Plus size={15} />
+                {t("newInbound")}
+              </Button>
+            )
+          )}
+        </EmptyState>
       ) : view === "cards" ? (
         <div className="managementGrid">{rows}</div>
       ) : (
@@ -252,7 +288,18 @@ export function InboundManager({
           </table>
         </div>
       )}
-      {modal && (
+      {modal?.action === "deleteInbound" && (
+        <ConfirmDialog
+          variant="danger"
+          title={t("deleteInbound")}
+          confirmLabel={t("deleteInbound")}
+          message={t("confirmInbound", { name: modal.item.name })}
+          busy={remove.isPending}
+          onClose={dismiss}
+          onConfirm={() => remove.mutate(modal.item)}
+        />
+      )}
+      {modal && modal.action !== "deleteInbound" && (
         <Dialog title={t(modal.action)} onClose={dismiss}>
           {modal.action === "management.share" ? (
             <div className="stack inboundShare">
@@ -278,20 +325,6 @@ export function InboundManager({
                 <output>{t("loading")}</output>
               )}
             </div>
-          ) : modal.action === "deleteInbound" ? (
-            <div className="stack">
-              <p>{t("confirmInbound", { name: modal.item.name })}</p>
-              <div className="row">
-                <Button onClick={dismiss}>{t("cancel")}</Button>
-                <Button
-                  className="danger"
-                  disabled={remove.isPending}
-                  onClick={() => remove.mutate(modal.item)}
-                >
-                  {t("deleteInbound")}
-                </Button>
-              </div>
-            </div>
           ) : (
             <InboundForm
               nodes={hosts}
@@ -302,6 +335,7 @@ export function InboundManager({
               initial={modal.action === "editInbound" ? modal.initial : {}}
               item={modal.action === "editInbound" ? modal.item : undefined}
               onNavigate={dismiss}
+              onCancel={dismiss}
               done={saved}
             />
           )}

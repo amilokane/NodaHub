@@ -472,7 +472,7 @@ dialog {
 }
 .collapsed .sidebarAccount {
   flex-direction: column;
-  gap: 2px;
+  gap: 6px;
 }
 .shellBody {
   flex: 1;
@@ -629,6 +629,13 @@ details {
   overflow-wrap: anywhere;
   font-size: 13px;
 }
+.empty .row {
+  justify-content: center;
+  margin-top: 8px;
+}
+.empty .row .btn {
+  margin-top: 0;
+}
 .empty .btn {
   margin-top: 8px;
 }
@@ -656,12 +663,28 @@ dialog {
   padding: 22px;
   overflow: auto;
 }
+.modalBackdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+}
+.modalBackdrop > dialog {
+  z-index: 51;
+}
+html:has(.modalBackdrop) {
+  overflow: hidden;
+}
+.modalBackdrop,
 dialog::backdrop {
   background: #1116;
   backdrop-filter: blur(3px);
 }
 dialog > .row:first-child {
   margin-bottom: 18px;
+}
+dialog > .row:first-child h2 {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 .formGrid {
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -786,6 +809,7 @@ pre {
   cursor: pointer;
 }
 .switch:before {
+  transition: left 140ms ease, background-color 140ms ease;
   content: "";
   position: absolute;
   top: 2px;
@@ -858,4 +882,38 @@ pre {
   border-radius: 8px;
   padding: 10px;
   resize: vertical;
+}
+
+.formActions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  grid-column: 1 / -1;
+}
+.credentialsField {
+  display: grid;
+  gap: 6px;
+  align-content: start;
+}
+form span[role="alert"] {
+  color: var(--destructive);
+  font-size: 12px;
+  font-weight: 450;
+  line-height: 1.4;
+}
+.credentialsInput {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.credentialsInput input {
+  flex: 1;
+  min-width: 0;
+}
+@media (max-width: 760px) {
+  .btn.iconBtn,
+  .shellIcon {
+    min-width: 36px;
+    min-height: 36px;
+  }
 }

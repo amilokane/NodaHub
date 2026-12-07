@@ -9,11 +9,11 @@ export default function TemplateForm({
 }: { item?: SubTemplate; onClose: () => void }) {
   const { t } = useTranslation();
   const write = useWrite("templates", onClose);
-  const [invalid, setInvalid] = useState(false);
+  const [invalid, setInvalid] = useState<"invalidJsonObject" | "invalidYaml">();
   return (
     <Dialog title={t(item ? "editTemplate" : "newTemplate")} onClose={onClose}>
       <form
-        onChange={() => setInvalid(false)}
+        onChange={() => setInvalid(undefined)}
         onSubmit={(e) => {
           e.preventDefault();
           const f = new FormData(e.currentTarget);
@@ -21,11 +21,23 @@ export default function TemplateForm({
           const format = f.get("format");
           if (format === "singbox") {
             try {
-              JSON.parse(content);
+              const value = JSON.parse(content);
+              if (!value || typeof value !== "object" || Array.isArray(value)) {
+                setInvalid("invalidJsonObject");
+                return;
+              }
             } catch {
-              setInvalid(true);
+              setInvalid("invalidJsonObject");
               return;
             }
+          }
+          if (
+            format === "mihomo" &&
+            (/^ *\t/m.test(content) ||
+              !/^ *[^\s#:][^\n]*?:(?:\s|$)/m.test(content))
+          ) {
+            setInvalid("invalidYaml");
+            return;
           }
           write.mutate({
             method: item ? "PUT" : "POST",
@@ -74,18 +86,35 @@ export default function TemplateForm({
             spellCheck={false}
             rows={14}
             name="content"
-            aria-invalid={invalid}
+            aria-invalid={!!invalid}
+            onKeyDown={(event) => {
+              if (event.key !== "Tab" || event.shiftKey) return;
+              event.preventDefault();
+              const field = event.currentTarget;
+              field.setRangeText(
+                "  ",
+                field.selectionStart,
+                field.selectionEnd,
+                "end",
+              );
+              setInvalid(undefined);
+            }}
             defaultValue={item?.content}
           />
         </label>
         {invalid && (
           <p className="danger" role="alert">
-            {t("invalidJson")}
+            {t(invalid)}
           </p>
         )}
-        <Button className="primary" type="submit" disabled={write.isPending}>
-          {t("save")}
-        </Button>
+        <div className="formActions">
+          <Button type="button" disabled={write.isPending} onClick={onClose}>
+            {t("cancel")}
+          </Button>
+          <Button className="primary" type="submit" disabled={write.isPending}>
+            {t("save")}
+          </Button>
+        </div>
       </form>
     </Dialog>
   );

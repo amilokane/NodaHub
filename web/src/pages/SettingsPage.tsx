@@ -6,11 +6,11 @@ import {
   ShieldCheck,
   SlidersHorizontal,
 } from "lucide-react";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, Navigate, useSearchParams } from "react-router-dom";
 import { type Settings, useResource } from "../api";
-import { ErrorState } from "../components/common";
+import { ConfirmDialog, ErrorState } from "../components/common";
 import { Skeleton } from "../components/ui";
 import { LatencySettingsCard } from "../features/latency/LatencySettingsCard";
 import { BackupSettingsTab } from "../features/settings/BackupSettingsTab";
@@ -32,7 +32,18 @@ const tabs = [
 export default function SettingsPage() {
   const { t } = useTranslation();
   const settings = useResource<Settings>("settings");
-  const [params] = useSearchParams();
+  const [params, setParams] = useSearchParams();
+  const [dirty, setDirty] = useState(false);
+  const [target, setTarget] = useState<(typeof tabs)[number][0]>();
+  useEffect(() => {
+    if (!dirty) return;
+    const warn = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = "";
+    };
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [dirty]);
   const active = tabs.find(([key]) => key === params.get("tab"))?.[0];
   const activeLink = useRef<HTMLAnchorElement>(null);
   useEffect(() => {
@@ -61,6 +72,19 @@ export default function SettingsPage() {
             key={tab}
             ref={active === tab ? activeLink : undefined}
             to={search(tab)}
+            onClick={(event) => {
+              if (
+                dirty &&
+                tab !== active &&
+                !event.ctrlKey &&
+                !event.metaKey &&
+                !event.shiftKey &&
+                !event.altKey
+              ) {
+                event.preventDefault();
+                setTarget(tab);
+              }
+            }}
             aria-current={active === tab ? "page" : undefined}
           >
             <Icon size={15} strokeWidth={1.75} aria-hidden="true" />
@@ -68,6 +92,19 @@ export default function SettingsPage() {
           </Link>
         ))}
       </nav>
+      {target && (
+        <ConfirmDialog
+          variant="danger"
+          title={t("settingsUI.unsaved")}
+          message={t("settingsUI.discardPrompt")}
+          confirmLabel={t("settingsUI.discard")}
+          onClose={() => setTarget(undefined)}
+          onConfirm={() => {
+            setParams(search(target).search);
+            setTarget(undefined);
+          }}
+        />
+      )}
       <div className="settingsCanvas">
         {active === "backup" ? (
           <BackupSettingsTab />
@@ -82,11 +119,14 @@ export default function SettingsPage() {
             <Skeleton />
           )
         ) : active === "general" ? (
-          <GeneralSettingsTab settings={data} />
+          <GeneralSettingsTab onDirtyChange={setDirty} settings={data} />
         ) : active === "latency" ? (
-          <LatencySettingsCard saved={data.latency_targets} />
+          <LatencySettingsCard
+            onDirtyChange={setDirty}
+            saved={data.latency_targets}
+          />
         ) : (
-          <TelegramSettingsTab settings={data} />
+          <TelegramSettingsTab onDirtyChange={setDirty} settings={data} />
         )}
       </div>
     </div>

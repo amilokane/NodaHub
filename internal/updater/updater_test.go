@@ -1,6 +1,13 @@
 package updater
 
-import "testing"
+import (
+	"errors"
+	"io"
+	"net/http"
+	"strings"
+	"testing"
+	"time"
+)
 
 func TestCompareVersions(t *testing.T) {
 	cases := []struct {
@@ -32,5 +39,35 @@ func TestParseChecksum(t *testing.T) {
 	}
 	if got := parseChecksum(sums, "missing"); got != "" {
 		t.Fatalf("unexpected checksum %q", got)
+	}
+}
+
+type releaseTransport func(*http.Request) (*http.Response, error)
+
+func (f releaseTransport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+func TestUpdateReleaseProxyFallback(t *testing.T) {
+	const endpoint = "https://api.github.com/repos/" + ReleaseRepo + "/releases/latest"
+	attempts := 0
+	client := &http.Client{Transport: releaseTransport(func(r *http.Request) (*http.Response, error) {
+		attempts++
+		switch attempts {
+		case 1:
+			deadline, ok := r.Context().Deadline()
+			if !ok || time.Until(deadline) > 6*time.Second || r.URL.String() != endpoint {
+				t.Errorf("direct attempt %s deadline %v", r.URL, deadline)
+			}
+			return nil, errors.New("direct unavailable")
+		case 2:
+			if r.URL.String() != "https://proxy.example/"+endpoint {
+				t.Errorf("fallback URL %s", r.URL)
+			}
+			return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"tag_name":"v1"}`))}, nil
+		default:
+			return nil, errors.New("unexpected retry")
+		}
+	})}
+	info, err := FetchLatestRelease(t.Context(), client, "https://proxy.example/", true)
+	if err != nil || info.TagName != "v1" || attempts != 2 {
+		t.Fatalf("release %+v, attempts %d, err %v", info, attempts, err)
 	}
 }

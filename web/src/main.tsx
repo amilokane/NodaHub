@@ -17,6 +17,20 @@ import { client, logout } from "./api";
 import { appBase, appPath } from "./appPath";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { Skeleton } from "./components/ui";
+import { useResolvedDarkTheme } from "./theme";
+
+function ThemedToaster() {
+  const dark = useResolvedDarkTheme();
+  return (
+    <Toaster
+      theme={dark ? "dark" : "light"}
+      position="top-right"
+      richColors
+      closeButton
+    />
+  );
+}
+
 const Login = lazy(() => import("./pages/LoginPage"));
 const Shell = lazy(() => import("./AppShell"));
 const Dashboard = lazy(() => import("./pages/DashboardPage"));
@@ -75,6 +89,6 @@ if (root)
           </Suspense>
         </ErrorBoundary>
       </BrowserRouter>
-      <Toaster />
+      <ThemedToaster />
     </QueryClientProvider>,
   );

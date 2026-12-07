@@ -1,4 +1,5 @@
 import { Bell, Eye, EyeOff, RefreshCw, Send } from "lucide-react";
+import { useEffect } from "react";
 import { useState } from "react";
 import { useForm } from "react-hook-form";
 import { useTranslation } from "react-i18next";
@@ -142,7 +143,10 @@ function NotificationLogs() {
   );
 }
 
-export function TelegramSettingsTab({ settings }: { settings: Settings }) {
+export function TelegramSettingsTab({
+  settings,
+  onDirtyChange,
+}: { settings: Settings; onDirtyChange?: (dirty: boolean) => void }) {
   const { t } = useTranslation();
   const [visible, setVisible] = useState(false);
   const [testing, setTesting] = useState(false);
@@ -157,12 +161,28 @@ export function TelegramSettingsTab({ settings }: { settings: Settings }) {
     values: settings.telegram,
     resetOptions: { keepDirtyValues: true },
   });
+  useEffect(() => {
+    onDirtyChange?.(isDirty);
+    return () => onDirtyChange?.(false);
+  }, [isDirty, onDirtyChange]);
   const enabled = watch("enabled");
   const tokenConfigured = !!settings.telegram.bot_token_configured;
   const canTest =
     (!!watch("bot_token")?.trim() || tokenConfigured) &&
     !!watch("chat_id")?.trim();
 
+  const unsavedNotice = isDirty && (
+    <output className="telegramUnsaved">{t("settingsUI.unsaved")}</output>
+  );
+  const saveButton = (
+    <Button
+      type="submit"
+      className={isDirty ? "primary" : undefined}
+      disabled={!isDirty || isSubmitting || testing}
+    >
+      {t(isSubmitting ? "loading" : "telegramSettings.save")}
+    </Button>
+  );
   async function test() {
     const { bot_token, chat_id, api_base } = getValues();
     setTesting(true);
@@ -273,6 +293,7 @@ export function TelegramSettingsTab({ settings }: { settings: Settings }) {
             />
           </Label>
           <footer className="settingsActions">
+            {unsavedNotice}
             <Button
               disabled={!canTest || testing || isSubmitting}
               onClick={test}
@@ -282,6 +303,7 @@ export function TelegramSettingsTab({ settings }: { settings: Settings }) {
                 testing ? "telegramSettings.testing" : "telegramSettings.test",
               )}
             </Button>
+            {isDirty && saveButton}
           </footer>
         </Card>
         <Card className="settingsCard">
@@ -320,13 +342,8 @@ export function TelegramSettingsTab({ settings }: { settings: Settings }) {
             ))}
           </div>
           <footer className="settingsActions">
-            <Button
-              type="submit"
-              className={isDirty ? "primary" : undefined}
-              disabled={!isDirty || isSubmitting || testing}
-            >
-              {t(isSubmitting ? "loading" : "telegramSettings.save")}
-            </Button>
+            {unsavedNotice}
+            {saveButton}
           </footer>
         </Card>
       </form>

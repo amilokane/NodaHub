@@ -300,7 +300,11 @@
     "agentUpgrading": "已触发节点更新，Agent 正在重启重连…",
     "agentManualHint": "需宿主机升级（Docker 或只读目录）",
     "outdated": "可更新",
-    "noAgents": "暂无已创建的节点主机"
+    "noAgents": "暂无已创建的节点主机",
+    "releaseLink": "发布说明",
+    "restartTimeout": "90 秒内未能验证 Hub 版本，请检查 Hub 状态和版本。",
+    "confirmHub": "将 Hub 升级到 {{version}} 并重启？",
+    "confirmAgents": "向全部 {{count}} 个待升级的 Agent 发送升级请求？"
   },
   "telegramSettings": {
     "bot": "Telegram Bot 配置",
@@ -387,7 +391,8 @@
       "users": "用户",
       "sub_templates": "订阅模板",
       "external_nodes": "外部节点",
-      "relays": "链式中转"
+      "relays": "链式中转",
+      "external_subscriptions": "外部订阅"
     }
   },
   "console": "运维控制台",
@@ -440,7 +445,9 @@
     "probeLibrary": "测试点配置",
     "currentAdmin": "当前登录管理员",
     "created": "账号创建于 {{date}}",
-    "passwordHint": "输入当前密码，并设置至少 8 位的新密码。"
+    "passwordHint": "输入当前密码，并设置至少 8 位的新密码。",
+    "unsaved": "有未保存的更改",
+    "discardPrompt": "放弃未保存的更改并切换标签页？"
   },
   "planned": "规划中",
   "certificatesDesc": "集中管理证书清单、续签与到期提醒。",
@@ -472,6 +479,22 @@
   "change": "修改密码",
   "current_password": "当前密码",
   "new_password": "新密码",
+  "logoutConfirmMessage": "确定退出控制台吗？",
+  "confirmNewPassword": "确认新密码",
+  "showPassword": "显示{{field}}",
+  "hidePassword": "隐藏{{field}}",
+  "validation": {
+    "username": "请输入用户名。",
+    "currentPassword": "请输入当前密码。",
+    "password": "请输入密码。",
+    "passwordLength": "新密码的 UTF-8 长度须为 8 至 72 字节。",
+    "passwordMatch": "两次输入的新密码须一致。",
+    "name": "请输入节点名称。",
+    "host": "请输入主机地址。",
+    "limit": "流量限额须大于或等于零。",
+    "multiplier": "倍率须大于零。",
+    "reset_day": "请输入 0 至 31 之间的整数。"
+  },
   "logout": "退出登录",
   "admin": "管理员",
   "theme": "外观",
@@ -495,6 +518,7 @@
   "retry": "重试",
   "failed": "请求失败",
   "invalid": "请检查此项输入。",
+  "deleted": "已删除",
   "saved": "更改已保存",
   "empty": "暂无匹配主机",
   "emptyDesc": "请添加主机或调整筛选条件。",
@@ -1389,6 +1413,8 @@
     "agentPlatform": "{{version}} ({{platform}})"
   },
   "externalNodes": {
+    "syncAfterSave": "保存后立即同步",
+    "emptyHint": "添加节点或导入订阅链接。",
     "search": "搜索名称、地址、协议或标签",
     "add": "手动添加",
     "edit": "编辑外部节点",
@@ -1495,5 +1521,11 @@
     "trafficTitle": "流量明细 · {{name}}",
     "audit24h": "24 小时拉取审计",
     "accountStatus": "账户状态"
-  }
+  },
+  "templateSearch": "搜索模板名称或内容",
+  "filterHint": "请尝试其他关键词或清除筛选条件。",
+  "noMatchingCertificates": "没有匹配的证书",
+  "noMatchingTemplates": "没有匹配的模板",
+  "invalidJsonObject": "请输入有效的 sing-box JSON 对象。",
+  "invalidYaml": "请使用空格缩进 YAML，并包含“键: 值”映射。"
 }

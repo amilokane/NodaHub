@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"context"
 	"crypto/tls"
 	"crypto/x509"
 	"fmt"
@@ -75,6 +76,9 @@ func TestProbeRealitySNIs(t *testing.T) {
 
 	// 1. Clean TLS 1.3 + H2 + Non-CF HTTP 200
 	port, roots := startLocalH2Server(t, tls.VersionTLS13, func(w http.ResponseWriter, r *http.Request) {
+		if r.Host != "127.0.0.1" {
+			t.Errorf("HEAD request host = %q, want 127.0.0.1", r.Host)
+		}
 		w.Header().Set("Server", "nginx")
 		w.WriteHeader(http.StatusOK)
 	})
@@ -162,5 +166,26 @@ func TestProbeRealitySNIs(t *testing.T) {
 	}
 	if bad := probeRealitySNIs(t.Context(), p.ProbeRealitySNIPayload{Domains: tooMany}, false); bad.OK || bad.Error == "" {
 		t.Fatalf("expected too-many-domains error, got %+v", bad)
+	}
+}
+
+func TestRealityPartialTimeout(t *testing.T) {
+	listener, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	oldPort := realityProbeDialPort
+	_, realityProbeDialPort, err = net.SplitHostPort(listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { realityProbeDialPort = oldPort }()
+	// One invalid address fails immediately while the listener stalls the TLS handshake.
+	ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
+	defer cancel()
+	ack := probeRealitySNIs(ctx, p.ProbeRealitySNIPayload{Domains: []string{"fe80::zz%", "127.0.0.1"}}, true)
+	if !ack.OK || len(ack.Results) != 2 || ack.Results[0].Error == "" || ack.Results[0].Error == "timeout" || ack.Results[1].Error != "timeout" || ack.Results[1].Domain != "127.0.0.1" || ack.Results[1].Group != "custom" {
+		t.Fatalf("partial ack: %+v", ack)
 	}
 }

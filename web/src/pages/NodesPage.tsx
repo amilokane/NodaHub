@@ -13,7 +13,7 @@ import {
   useResource,
 } from "../api";
 import { NodeForm } from "../components/NodeForm";
-import { EmptyState, ErrorState } from "../components/common";
+import { ConfirmDialog, EmptyState, ErrorState } from "../components/common";
 import {
   type ListView,
   SearchBox,
@@ -70,7 +70,7 @@ export default function NodesPage() {
   );
   const chooseView = (next: ListView) => {
     setView(next);
-    localStorage.setItem(storageKey, next === "cards" ? "card" : "table");
+    localStorage.setItem(storageKey, next);
   };
   const hosts = q.data ?? [];
   const targets = settings.data?.latency_targets ?? [];
@@ -124,7 +124,7 @@ export default function NodesPage() {
         await removeNodeCaches(id);
         void client.invalidateQueries({ queryKey: ["dashboard"] });
         open(null);
-        toast.success(t("saved"));
+        toast.success(t("hostDetail.deleted"));
       }
     },
     onError: (e) => toast.error(e.message),
@@ -225,7 +225,21 @@ export default function NodesPage() {
       ) : tab === "kernels" ? (
         <KernelsOverviewTab nodes={hosts} />
       ) : !visible.length ? (
-        <EmptyState title={t("empty")} desc={t("emptyDesc")} />
+        <EmptyState title={t("empty")} desc={t("emptyDesc")}>
+          {hosts.length > 0 && (
+            <Button
+              onClick={() => {
+                find("");
+                filter("all");
+                const next = new URLSearchParams(params);
+                next.delete("node");
+                setParams(next);
+              }}
+            >
+              {t("usersUI.clear")}
+            </Button>
+          )}
+        </EmptyState>
       ) : view === "cards" ? (
         <div className="managementGrid hostGrid">
           {visible.map((n) => (
@@ -304,45 +318,37 @@ export default function NodesPage() {
           onClose={() => open(null)}
         />
       )}
-      {modal &&
-        modal.action !== "targets" &&
-        (modal.action === "create" || node) && (
-          <Dialog title={t(modal.action)} onClose={() => open(null)}>
-            {modal.action === "create" || modal.action === "edit" ? (
-              <NodeForm node={node} done={saved} />
-            ) : (
-              node &&
-              (modal.action === "deploy" ? (
-                <Deployment id={node.id} />
-              ) : (
-                <div className="stack">
-                  <strong>{node.name}</strong>
-                  <code>
-                    {modal.action === "reset" ? node.token : node.host}
-                  </code>
-                  <p>
-                    {t(modal.action === "reset" ? "resetDesc" : "removeDesc")}
-                  </p>
-                  <div className="row">
-                    <Button onClick={() => open(null)}>{t("cancel")}</Button>
-                    <Button
-                      className="danger"
-                      disabled={mutation.isPending}
-                      onClick={() =>
-                        mutation.mutate({
-                          action: modal.action === "reset" ? "reset" : "remove",
-                          id: node.id,
-                        })
-                      }
-                    >
-                      {t(modal.action)}
-                    </Button>
-                  </div>
-                </div>
-              ))
-            )}
-          </Dialog>
-        )}
+      {(modal?.action === "create" || (modal?.action === "edit" && node)) && (
+        <Dialog title={t(modal.action)} onClose={() => open(null)}>
+          <NodeForm node={node} done={saved} onCancel={() => open(null)} />
+        </Dialog>
+      )}
+      {modal?.action === "deploy" && node && (
+        <Dialog title={t("deploy")} onClose={() => open(null)}>
+          <Deployment id={node.id} />
+        </Dialog>
+      )}
+      {(modal?.action === "reset" || modal?.action === "remove") && node && (
+        <ConfirmDialog
+          variant="danger"
+          title={t(modal.action)}
+          confirmLabel={t(modal.action)}
+          message={t(modal.action === "reset" ? "resetDesc" : "removeDesc")}
+          busy={mutation.isPending}
+          onClose={() => open(null)}
+          onConfirm={() =>
+            mutation.mutate({
+              action: modal.action === "reset" ? "reset" : "remove",
+              id: node.id,
+            })
+          }
+        >
+          <div className="stack">
+            <strong>{node.name}</strong>
+            <code>{modal.action === "reset" ? node.token : node.host}</code>
+          </div>
+        </ConfirmDialog>
+      )}
     </>
   );
 }

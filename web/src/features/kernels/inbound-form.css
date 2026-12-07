@@ -167,7 +167,8 @@ dialog:has(.inboundWizard) {
   flex-wrap: wrap;
   gap: 8px;
 }
-.realitySniRegionInfo select {
+.realitySniActions select {
+  width: auto;
   min-height: 28px;
   padding: 2px 8px;
   font-size: 12px;

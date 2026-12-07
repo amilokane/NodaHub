@@ -10,31 +10,43 @@ import (
 
 const userCols = `id,username,sub_token,uuid,password,enabled,traffic_limit,traffic_used,upload_used,download_used,reset_day,last_reset_at,expire_at,policy_json,remark,created_at,updated_at`
 
-const usersWithPulls = `SELECT users.` + userCols + `, count(p.user_id), count(DISTINCT p.client_ip),
-	(SELECT max(pulled_at) FROM sub_pull_logs WHERE user_id=users.id AND format<>'portal')
-	FROM users LEFT JOIN sub_pull_logs p ON p.user_id = users.id AND p.format <> 'portal'
+const pullSummaryCols = `SELECT users.` + userCols + `, count(p.user_id), count(DISTINCT p.client_ip), latest.pulled_at`
+
+const pullSummaryJoins = ` FROM users LEFT JOIN sub_pull_logs latest ON latest.id=(
+ SELECT id FROM sub_pull_logs WHERE user_id=users.id AND format<>'portal' ORDER BY pulled_at DESC, id DESC LIMIT 1
+ ) LEFT JOIN sub_pull_logs p ON p.user_id = users.id AND p.format <> 'portal'
 	AND p.pulled_at >= unixepoch('now','-24 hours')`
+
+const usersWithPulls = pullSummaryCols + pullSummaryJoins
+const usersWithPullDetails = pullSummaryCols + `,coalesce(latest.user_agent,''),coalesce(latest.format,'')` + pullSummaryJoins
 
 type scanner interface{ Scan(...any) error }
 
-func scanUser(r scanner) (u model.User, e error) {
+func scanUser(r scanner, withPullDetails bool) (u model.User, e error) {
 	var p string
-	e = r.Scan(&u.ID, &u.Username, &u.SubToken, &u.UUID, &u.Password, &u.Enabled, &u.TrafficLimit, &u.TrafficUsed, &u.UploadUsed, &u.DownloadUsed, &u.ResetDay, &u.LastResetAt, &u.ExpireAt, &p, &u.Remark, &u.CreatedAt, &u.UpdatedAt, &u.PullCount24h, &u.UniqueIPs24h, &u.LastPullAt)
+	cols := []any{&u.ID, &u.Username, &u.SubToken, &u.UUID, &u.Password, &u.Enabled, &u.TrafficLimit, &u.TrafficUsed, &u.UploadUsed, &u.DownloadUsed, &u.ResetDay, &u.LastResetAt, &u.ExpireAt, &p, &u.Remark, &u.CreatedAt, &u.UpdatedAt, &u.PullCount24h, &u.UniqueIPs24h, &u.LastPullAt}
+	if withPullDetails {
+		cols = append(cols, &u.LastPullUA, &u.LastPullFormat)
+	}
+	e = r.Scan(cols...)
 	if e == nil {
 		e = json.Unmarshal([]byte(p), &u.Policy)
 	}
 	return
 }
 func (s *Store) GetUser(id int64) (model.User, error) {
-	return scanUser(s.DB.QueryRow(usersWithPulls+` WHERE users.id=? GROUP BY users.id`, id))
+	return scanUser(s.DB.QueryRow(usersWithPullDetails+` WHERE users.id=? GROUP BY users.id`, id), true)
 }
 func (s *Store) UserByToken(t string) (model.User, error) {
-	return scanUser(s.DB.QueryRow(`SELECT `+userCols+`,0,0,NULL FROM users WHERE sub_token=?`, t))
+	return scanUser(s.DB.QueryRow(`SELECT `+userCols+`,0,0,NULL FROM users WHERE sub_token=?`, t), false)
 }
 func (s *Store) ListUsers() ([]model.User, error) {
-	return s.queryUsers(usersWithPulls + ` GROUP BY users.id ORDER BY users.id`)
+	return s.queryUserRows(usersWithPullDetails+` GROUP BY users.id ORDER BY users.id`, true)
 }
 func (s *Store) queryUsers(query string) ([]model.User, error) {
+	return s.queryUserRows(query, false)
+}
+func (s *Store) queryUserRows(query string, withPullDetails bool) ([]model.User, error) {
 	r, e := s.DB.Query(query)
 	if e != nil {
 		return nil, e
@@ -42,7 +54,7 @@ func (s *Store) queryUsers(query string) ([]model.User, error) {
 	defer r.Close()
 	out := []model.User{}
 	for r.Next() {
-		u, e := scanUser(r)
+		u, e := scanUser(r, withPullDetails)
 		if e != nil {
 			return nil, e
 		}

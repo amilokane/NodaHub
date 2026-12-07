@@ -125,6 +125,9 @@ func TestExternalSubscriptionLifecycleAndBackup(t *testing.T) {
 	if err := d.Decode(&backup); err != nil {
 		t.Fatal(err)
 	}
+	if backup.Counts["external_subscriptions"] != 1 {
+		t.Fatalf("unexpected backup counts: %v", backup.Counts)
+	}
 	if len(backup.Data.ExternalSubscriptions) != 1 || backup.Data.ExternalSubscriptions[0].Name != "TestAirport" {
 		t.Fatalf("expected subscription in backup: %+v", backup.Data.ExternalSubscriptions)
 	}
@@ -146,16 +149,32 @@ func TestExternalSubscriptionLifecycleAndBackup(t *testing.T) {
 		t.Fatalf("expected 1 manual + 1 synced node, got %d: %+v", len(allNodes), allNodes)
 	}
 
+	path := fmt.Sprintf("/api/external-subscriptions/%d", sub.ID)
+	stage.Store(1)
+	var updated model.ExternalSubscription
+	f.request("PUT", path, `{"sync_now":true}`, 200, &updated)
+	if updated.ID != sub.ID || updated.NodeCount != 2 || updated.UploadBytes != 1000 {
+		t.Fatalf("PUT sync response: %+v", updated)
+	}
+	f.request("GET", "/api/external-nodes", "", 200, &allNodes)
+	if len(allNodes) != 3 {
+		t.Fatalf("expected manual node and two refreshed nodes: %+v", allNodes)
+	}
+
 	// Failing upstream records last_error without wiping existing synced nodes.
 	stage.Store(3)
+	f.request("PUT", path, `{"sync_now":true}`, 200, &updated)
+	if updated.LastError == "" || updated.NodeCount != 2 {
+		t.Fatalf("failed PUT sync response: %+v", updated)
+	}
 	f.request("POST", fmt.Sprintf("/api/external-subscriptions/%d/sync", sub.ID), "", 400, nil)
 	var subs []model.ExternalSubscription
 	f.request("GET", "/api/external-subscriptions", "", 200, &subs)
-	if len(subs) != 1 || subs[0].LastError == "" || subs[0].NodeCount != 1 {
+	if len(subs) != 1 || subs[0].LastError == "" || subs[0].NodeCount != 2 {
 		t.Fatalf("expected last_error recorded with nodes preserved: %+v", subs)
 	}
 	f.request("GET", "/api/external-nodes", "", 200, &allNodes)
-	if len(allNodes) != 2 {
+	if len(allNodes) != 3 {
 		t.Fatalf("failed sync must not delete existing nodes: %+v", allNodes)
 	}
 
