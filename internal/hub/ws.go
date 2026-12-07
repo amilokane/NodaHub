@@ -17,25 +17,26 @@ import (
 )
 
 type peer struct {
-	token             string // immutable authenticated identity
-	c                 *websocket.Conn
-	write             sync.Mutex
-	done              chan struct{}
-	pending           map[string]chan p.Envelope
-	stopRequestID     string          // guarded by WSManager.mu
-	requestedInstalls map[string]bool // installs this session may have started
-	metrics           p.HeartbeatPayload
-	hello             bool
-	stopOnly          atomic.Bool                    // transitions under write to keep shutdown the final command
-	reported          map[string]p.KernelRuntimeInfo // guarded by WSManager.mu
-	configs           map[string]kernelSyncState     // desired state for this session, guarded by WSManager.mu
-	checkingConfigs   bool
-	nextDiscovery     time.Time
-	supportsStop      bool
-	supportsTuning    bool // guarded by WSManager.mu
-	supportsTrace     bool // guarded by WSManager.mu
-	supportsUpgrade   bool // guarded by WSManager.mu
-	stopping          bool
+	token                string // immutable authenticated identity
+	c                    *websocket.Conn
+	write                sync.Mutex
+	done                 chan struct{}
+	pending              map[string]chan p.Envelope
+	stopRequestID        string          // guarded by WSManager.mu
+	requestedInstalls    map[string]bool // installs this session may have started
+	metrics              p.HeartbeatPayload
+	hello                bool
+	stopOnly             atomic.Bool                    // transitions under write to keep shutdown the final command
+	reported             map[string]p.KernelRuntimeInfo // guarded by WSManager.mu
+	configs              map[string]kernelSyncState     // desired state for this session, guarded by WSManager.mu
+	checkingConfigs      bool
+	nextDiscovery        time.Time
+	supportsStop         bool
+	supportsTuning       bool // guarded by WSManager.mu
+	supportsTrace        bool // guarded by WSManager.mu
+	supportsUpgrade      bool // guarded by WSManager.mu
+	supportsRealityProbe bool // guarded by WSManager.mu
+	stopping             bool
 }
 
 const (
@@ -116,6 +117,16 @@ func (m *WSManager) currentPeer(id int64) *peer {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.peers[id]
+}
+
+func (m *WSManager) realityProbeSupport(id int64) (online bool, supported bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	q := m.peers[id]
+	if q == nil || q.stopping || q.stopOnly.Load() {
+		return false, false
+	}
+	return true, q.supportsRealityProbe
 }
 
 func (m *WSManager) setLatency(id int64, res model.NodeLatency) {
@@ -361,7 +372,7 @@ func (s *Server) receive(id int64, q *peer, env p.Envelope) bool {
 	var os, arch, version string
 	var metrics *p.HeartbeatPayload
 	var firstHello bool
-	var supportsStop, supportsTuning, supportsTrace, supportsUpgrade bool
+	var supportsStop, supportsTuning, supportsTrace, supportsUpgrade, supportsRealityProbe bool
 	switch env.Type {
 	case p.Hello:
 		var h p.HelloPayload
@@ -373,6 +384,7 @@ func (s *Server) receive(id int64, q *peer, env p.Envelope) bool {
 		supportsTuning = h.SupportsTuning
 		supportsTrace = h.SupportsTrace
 		supportsUpgrade = h.SupportsUpgrade
+		supportsRealityProbe = h.SupportsRealityProbe
 	case p.Heartbeat:
 		var h p.HeartbeatPayload
 		if json.Unmarshal(env.Payload, &h) != nil {
@@ -409,6 +421,7 @@ func (s *Server) receive(id int64, q *peer, env p.Envelope) bool {
 		q.supportsTuning = supportsTuning
 		q.supportsTrace = supportsTrace
 		q.supportsUpgrade = supportsUpgrade
+		q.supportsRealityProbe = supportsRealityProbe
 		if firstHello && !retired {
 			s.hostHelloLocked(id)
 		}
@@ -418,7 +431,7 @@ func (s *Server) receive(id int64, q *peer, env p.Envelope) bool {
 	case p.TrafficReport:
 		m.mu.Unlock()
 		return s.traffic(id, env.Payload)
-	case p.CommandAck, p.ConfigAck, p.LogsAck, p.ProbeLatencyAck, p.TraceRouteAck, p.HostTuningAck, p.Pong:
+	case p.CommandAck, p.ConfigAck, p.LogsAck, p.ProbeLatencyAck, p.ProbeRealitySNIAck, p.TraceRouteAck, p.HostTuningAck, p.Pong:
 		if ch := q.pending[env.RequestID]; ch != nil {
 			select {
 			case ch <- env:

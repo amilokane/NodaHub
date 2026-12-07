@@ -333,6 +333,8 @@ func NewServer(cfg config.HubConfig, store *db.Store, webFS fs.FS) *Server {
 	}
 	a.Post("/api/nodes/{id}/reset-token", s.reset)
 	a.Post("/api/nodes/{id}/probe", s.probeNow)
+	a.Post("/api/nodes/{id}/reality-sni/probe", s.probeRealitySNI)
+	a.Post("/api/nodes/{id}/reality-sni/verify", s.verifyRealitySNI)
 	a.Get("/api/nodes/{id}/route", s.getNodeRoute)
 	a.Post("/api/nodes/{id}/route/probe", s.probeNodeRoute)
 	a.Put("/api/nodes/{id}/latency-targets", s.nodeLatencyTargets)

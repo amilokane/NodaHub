@@ -14,6 +14,7 @@ import { type Node, api } from "../../api";
 import { Button, Input, Label, Select, Switch } from "../../components/ui";
 import type { Key } from "../../i18n";
 import { CertificateSelect } from "../certificates/CertificateSelect";
+import { RealitySNIPicker } from "./RealitySNIPicker";
 import { invalidateInbounds } from "./invalidateInbounds";
 import {
   type Credential,
@@ -423,6 +424,17 @@ export function InboundForm({
             onServerName={item ? undefined : setCertificateName}
           />
         )}
+        {sec === "reality" && (
+          <RealitySNIPicker
+            nodeId={targetNodeId}
+            serverNames={fields.reality_server_names ?? ""}
+            dest={fields.reality_dest ?? ""}
+            onChangeServerNames={(value) =>
+              update("reality_server_names", value)
+            }
+            onChangeDest={(value) => update("reality_dest", value)}
+          />
+        )}
         <section className="credentialSection" aria-busy={generating}>
           <div className="row spread">
             <h3>{t("wizard.credentials")}</h3>
@@ -542,19 +554,14 @@ export function InboundForm({
                   {field("alpn")}
                 </>
               )}
-              {sec === "reality" && (
-                <>
-                  {field("reality_dest", { required: true })}
-                  {field("reality_server_names", { required: true })}
-                  {choices(
-                    "fingerprint",
-                    fields.fingerprint ?? "chrome",
-                    ["chrome", "firefox", "safari", "random"],
-                    (v) => update("fingerprint", v),
-                    "fingerprint",
-                  )}
-                </>
-              )}
+              {sec === "reality" &&
+                choices(
+                  "fingerprint",
+                  fields.fingerprint ?? "chrome",
+                  ["chrome", "firefox", "safari", "random"],
+                  (v) => update("fingerprint", v),
+                  "fingerprint",
+                )}
               {p === "tuic" &&
                 choices(
                   "tuic_congestion",

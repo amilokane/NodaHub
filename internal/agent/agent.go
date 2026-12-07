@@ -122,7 +122,7 @@ func (c *Client) session(parent context.Context, conn *websocket.Conn, start tim
 		status = func() map[string]p.KernelRuntimeInfo { return map[string]p.KernelRuntimeInfo{} }
 	}
 	canUpgrade, _ := updater.CanSelfUpgrade()
-	hello, _ := p.NewEnvelope(p.Hello, "", p.HelloPayload{SupportsTrace: true, SupportsStop: c.Supervisor != nil, SupportsTuning: c.Supervisor != nil, SupportsUpgrade: canUpgrade, AgentVersion: version.Version, OS: runtime.GOOS, Arch: runtime.GOARCH, Hostname: host, Kernels: status()})
+	hello, _ := p.NewEnvelope(p.Hello, "", p.HelloPayload{SupportsTrace: true, SupportsStop: c.Supervisor != nil, SupportsTuning: c.Supervisor != nil, SupportsUpgrade: canUpgrade, SupportsRealityProbe: true, AgentVersion: version.Version, OS: runtime.GOOS, Arch: runtime.GOARCH, Hostname: host, Kernels: status()})
 	if err := send(hello); err != nil {
 		log.Printf("agent hello failed: %v", err)
 		return
@@ -185,6 +185,25 @@ func (c *Client) session(parent context.Context, conn *websocket.Conn, start tim
 				default:
 					busy := p.ProbeLatencyAckPayload{CommandAckPayload: p.CommandAckPayload{Error: "probe busy"}}
 					if env, err := p.NewEnvelope(p.ProbeLatencyAck, m.RequestID, busy); err == nil && send(env) != nil {
+						return
+					}
+				}
+			case p.ProbeRealitySNI:
+				select {
+				case realityProbeSlots <- struct{}{}:
+					wg.Add(1)
+					go func(m p.Envelope) {
+						defer wg.Done()
+						defer func() { <-realityProbeSlots }()
+						ack := handleRealitySNIProbe(ctx, m.Payload, c.AllowLocalProbe)
+						env, err := p.NewEnvelope(p.ProbeRealitySNIAck, m.RequestID, ack)
+						if err != nil || send(env) != nil {
+							cancel()
+						}
+					}(m)
+				default:
+					busy := p.ProbeRealitySNIAckPayload{CommandAckPayload: p.CommandAckPayload{Error: "reality SNI probe busy"}}
+					if env, err := p.NewEnvelope(p.ProbeRealitySNIAck, m.RequestID, busy); err == nil && send(env) != nil {
 						return
 					}
 				}

@@ -894,12 +894,147 @@ button.clusterState:hover {
   color: var(--muted-foreground);
 }
 
-/* Layer 4: Usage & Audit + Health & Events */
-.usageBody {
-  display: grid;
-  gap: 4px;
+/* Notification Bell & Popover */
+.notifyBellWrap {
+  position: relative;
 }
 
+.notifyBellBtn {
+  position: relative;
+  overflow: visible;
+}
+
+.notifyBellBtn[data-open] {
+  background: var(--muted);
+  border-color: color-mix(in oklch, var(--foreground) 22%, var(--border));
+}
+
+.notifyBellBtn[data-tone="critical"] {
+  color: var(--danger-ink);
+  border-color: color-mix(in oklch, var(--destructive) 30%, var(--border));
+}
+
+.notifyBellBtn[data-tone="warning"] {
+  color: var(--warn-ink);
+  border-color: color-mix(in oklch, var(--warning) 30%, var(--border));
+}
+
+.notifyBellBadge {
+  position: absolute;
+  top: -5px;
+  right: -5px;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font: 650 10px / 1 var(--font-mono);
+  color: #fff;
+  border: 1.5px solid var(--card);
+  pointer-events: none;
+}
+
+.notifyBellBadge[data-tone="critical"] {
+  background: var(--destructive);
+}
+
+.notifyBellBadge[data-tone="warning"] {
+  background: var(--warning);
+  color: oklch(0.16 0.02 75);
+}
+
+.notifyBellBadge[data-tone="info"] {
+  background: var(--info);
+}
+
+.notifyPopover {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  z-index: 40;
+  width: min(410px, calc(100vw - 24px));
+  padding: 0;
+  display: grid;
+  overflow: hidden;
+  box-shadow: var(--shadow-popover);
+  border-color: color-mix(in oklch, var(--foreground) 12%, var(--border));
+}
+
+.notifyPopoverHeader {
+  display: grid;
+  gap: 8px;
+  padding: 12px 14px 10px;
+  border-bottom: 1px solid var(--line);
+  background: color-mix(in oklch, var(--foreground) 2%, var(--card));
+}
+
+.notifyPopoverTitleRow,
+.notifyPopoverTabRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.notifyPopoverTitleRow h2 {
+  margin: 0;
+  font-size: 13px;
+}
+
+.notifyPopoverClose {
+  width: 24px;
+  height: 24px;
+}
+
+.notifyMarkReadBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 7px;
+  border-radius: 5px;
+  border: 0;
+  background: transparent;
+  color: var(--info-ink);
+  font-size: 11px;
+  font-weight: 560;
+}
+
+.notifyMarkReadBtn:hover {
+  background: var(--soft);
+}
+
+.unreadCount {
+  padding: 0 5px;
+  border-radius: 4px;
+  font: 600 10px / 1.5 var(--font-mono);
+  color: var(--info-ink);
+  background: color-mix(in oklch, var(--info) 15%, transparent);
+}
+
+.notifyPopoverBody {
+  padding: 8px 14px;
+  min-height: 96px;
+}
+
+.notifyScrollList {
+  max-height: min(56dvh, 340px);
+}
+
+.notifyEventRow[data-unread] {
+  background: color-mix(in oklch, var(--info) 7%, transparent);
+  padding-inline: 8px;
+}
+
+.notifyPopoverFooter {
+  padding: 10px 14px;
+  border-top: 1px solid var(--line);
+  background: color-mix(in oklch, var(--foreground) 1.5%, var(--card));
+  margin-top: 0;
+}
+
+/* Health & Events */
 .overviewListEmpty {
   display: flex;
   align-items: center;
@@ -1173,8 +1308,12 @@ a.activityRow:hover {
   .healthDomainGrid {
     grid-template-columns: minmax(0, 1fr);
   }
-  .rankSplit {
-    display: none;
+  .notifyPopover {
+    position: fixed;
+    top: 64px;
+    left: 12px;
+    right: 12px;
+    width: auto;
   }
   .overviewActions,
   .overviewTitle {

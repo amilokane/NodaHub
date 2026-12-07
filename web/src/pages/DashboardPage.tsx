@@ -22,7 +22,10 @@ import {
   IncidentBanner,
   OnboardingBanner,
 } from "../features/dashboard/OverviewBanners";
-import type { HealthTab } from "../features/dashboard/OverviewLists";
+import {
+  type HealthTab,
+  OverviewNotificationBell,
+} from "../features/dashboard/OverviewLists";
 import { OverviewStats } from "../features/dashboard/OverviewStats";
 import { dashboardTodos } from "../features/dashboard/health";
 import "../features/dashboard/overview.css";
@@ -31,6 +34,7 @@ export default function DashboardPage() {
   const { t } = useTranslation();
   const [range, setRange] = useState<TrafficSummary["range"]>("24h");
   const [tab, setTab] = useState<HealthTab>("todos");
+  const [notifyOpen, setNotifyOpen] = useState(false);
   const dashboard = useResource<Dashboard>("dashboard", 5000);
   const settings = useResource<Settings>("settings");
   const traffic = useResource<TrafficSummary>(
@@ -116,16 +120,7 @@ export default function DashboardPage() {
 
   function showTodos() {
     setTab("todos");
-    requestAnimationFrame(() => {
-      const panel = document.getElementById("overview-activity");
-      panel?.focus({ preventScroll: true });
-      panel?.scrollIntoView({
-        block: "center",
-        behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches
-          ? "instant"
-          : "smooth",
-      });
-    });
+    setNotifyOpen(true);
   }
 
   const onlineProbingCount = (data?.nodes ?? []).filter(
@@ -207,6 +202,17 @@ export default function DashboardPage() {
             <Plus size={14} aria-hidden="true" />
             {t("dashboard.addHost")}
           </Link>
+          {data && (
+            <OverviewNotificationBell
+              data={data}
+              todos={todos}
+              open={notifyOpen}
+              setOpen={setNotifyOpen}
+              tab={tab}
+              setTab={setTab}
+              healthStatus={healthStatus}
+            />
+          )}
         </div>
       </header>
 
@@ -221,10 +227,6 @@ export default function DashboardPage() {
             range={range}
             status={trafficStatus}
             targets={settings.data?.latency_targets ?? []}
-            todos={todos}
-            tab={tab}
-            setTab={setTab}
-            healthStatus={healthStatus}
           />
         </>
       ) : dashboard.error ? (

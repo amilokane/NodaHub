@@ -45,6 +45,8 @@ const Ping = "ping"
 const Pong = "pong"
 const ProbeLatency = "probe_latency"
 const ProbeLatencyAck = "probe_latency_ack"
+const ProbeRealitySNI = "probe_reality_sni"
+const ProbeRealitySNIAck = "probe_reality_sni_ack"
 const TraceRoute = "trace_route"
 const TraceRouteAck = "trace_route_ack"
 
@@ -62,15 +64,16 @@ type KernelRuntimeInfo struct {
 	LastError  string `json:"last_error"`
 }
 type HelloPayload struct {
-	SupportsTrace   bool                         `json:"supports_trace,omitempty"`
-	SupportsTuning  bool                         `json:"supports_tuning,omitempty"`
-	SupportsStop    bool                         `json:"supports_stop,omitempty"`
-	SupportsUpgrade bool                         `json:"supports_upgrade,omitempty"`
-	AgentVersion    string                       `json:"agent_version"`
-	OS              string                       `json:"os"`
-	Arch            string                       `json:"arch"`
-	Hostname        string                       `json:"hostname"`
-	Kernels         map[string]KernelRuntimeInfo `json:"kernels"`
+	SupportsTrace        bool                         `json:"supports_trace,omitempty"`
+	SupportsTuning       bool                         `json:"supports_tuning,omitempty"`
+	SupportsStop         bool                         `json:"supports_stop,omitempty"`
+	SupportsUpgrade      bool                         `json:"supports_upgrade,omitempty"`
+	SupportsRealityProbe bool                         `json:"supports_reality_probe,omitempty"`
+	AgentVersion         string                       `json:"agent_version"`
+	OS                   string                       `json:"os"`
+	Arch                 string                       `json:"arch"`
+	Hostname             string                       `json:"hostname"`
+	Kernels              map[string]KernelRuntimeInfo `json:"kernels"`
 }
 
 type UpgradeAgentPayload struct {
@@ -202,6 +205,37 @@ type ProbeLatencyAckPayload struct {
 	CommandAckPayload
 	UpdatedAt int64                      `json:"updated_at"`
 	Points    []model.LatencyPointResult `json:"points"`
+}
+
+type ProbeRealitySNIPayload struct {
+	Domains       []string            `json:"domains,omitempty"`
+	RegionalPools map[string][]string `json:"regional_pools,omitempty"`
+	GlobalPool    []string            `json:"global_pool,omitempty"`
+	DetectCountry bool                `json:"detect_country,omitempty"`
+	CheckHTTP     bool                `json:"check_http,omitempty"`
+	TimeoutMs     int                 `json:"timeout_ms,omitempty"`
+}
+
+type RealitySNIProbeResult struct {
+	Domain       string `json:"domain"`
+	Group        string `json:"group,omitempty"`
+	OK           bool   `json:"ok"`
+	RTTMs        int64  `json:"rtt_ms"`
+	TLSVersion   string `json:"tls_version,omitempty"`
+	ALPN         string `json:"alpn,omitempty"`
+	HTTPStatus   int    `json:"http_status,omitempty"`
+	IsCloudflare bool   `json:"is_cloudflare,omitempty"`
+	IsRedirect   bool   `json:"is_redirect,omitempty"`
+	ResolvedIP   string `json:"resolved_ip,omitempty"`
+	Error        string `json:"error,omitempty"`
+}
+
+type ProbeRealitySNIAckPayload struct {
+	CommandAckPayload
+	Country  string                  `json:"country,omitempty"`
+	Region   string                  `json:"region,omitempty"`
+	ProbedAt int64                   `json:"probed_at"`
+	Results  []RealitySNIProbeResult `json:"results"`
 }
 
 type TraceRoutePayload struct {

@@ -12,8 +12,8 @@ interface PresetDefinition {
   fields?: Record<string, string>;
 }
 const reality = {
-  reality_dest: "www.microsoft.com:443",
-  reality_server_names: "www.microsoft.com",
+  reality_dest: "addons.mozilla.org:443",
+  reality_server_names: "addons.mozilla.org",
   fingerprint: "chrome",
 };
 export const presets = [

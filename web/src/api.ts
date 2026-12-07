@@ -563,3 +563,56 @@ export interface PublicSubInfo extends Quota {
   urls: Record<"auto" | StructuredSubFormat | "uri" | "base64", string>;
   endpoints: PublicEndpoint[];
 }
+export interface RealitySNICandidate {
+  domain: string;
+  label_zh?: string;
+  label_en?: string;
+  group: "regional" | "global" | "custom";
+  probed: boolean;
+  ok: boolean;
+  clean: boolean;
+  rtt_ms: number;
+  tls_version?: string;
+  alpn?: string;
+  http_status?: number;
+  is_cloudflare?: boolean;
+  is_redirect?: boolean;
+  warnings?: string[];
+  error?: string;
+}
+export interface RealitySNIProbeResponse {
+  node_id: number;
+  probed: boolean;
+  source: "agent" | "preset";
+  fallback_reason?: "offline" | "agent_outdated";
+  country?: string;
+  region?: string;
+  probed_at?: number;
+  recommended?: string;
+  candidates: RealitySNICandidate[];
+}
+export interface RealityCheckItem {
+  status: "pass" | "warn" | "fail" | "skipped";
+  detail?: string;
+  ip?: string;
+  reachable?: number;
+  total?: number;
+}
+export interface RealitySNIVerifyResponse {
+  domain: string;
+  source: "agent" | "hub";
+  overall: "pass" | "warn" | "fail";
+  rtt_ms: number;
+  tls_version?: string;
+  alpn?: string;
+  http_status?: number;
+  is_redirect?: boolean;
+  resolved_ip?: string;
+  checks: {
+    tls13_h2: RealityCheckItem;
+    non_cf: RealityCheckItem;
+    no_cn_cdn: RealityCheckItem;
+    cn_reachable: RealityCheckItem;
+  };
+  error?: string;
+}

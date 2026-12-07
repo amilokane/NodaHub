@@ -31,6 +31,18 @@ var mainlandSources = sync.OnceValues(func() (*netipx.IPSet, error) {
 	return set.IPSet()
 })
 
+// IsMainlandIP reports whether addr belongs to the embedded mainland China IP set.
+func IsMainlandIP(addr netip.Addr) (bool, error) {
+	if !addr.IsValid() {
+		return false, nil
+	}
+	mainland, err := mainlandSources()
+	if err != nil {
+		return false, err
+	}
+	return mainland.Contains(addr.Unmap()), nil
+}
+
 // SourceRejectRule returns a source matcher for a reject action. Exceptions fall
 // through to subsequent destination, relay and unlock rules.
 func (ctx RenderContext) SourceRejectRule(kind string) (cidrs []string, invert bool, err error) {
