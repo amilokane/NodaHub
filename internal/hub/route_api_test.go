@@ -8,10 +8,10 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/nodahub/nodahub/internal/config"
-	"github.com/nodahub/nodahub/internal/hub"
-	"github.com/nodahub/nodahub/internal/model"
-	p "github.com/nodahub/nodahub/internal/protocol"
+	"github.com/orbishub/orbishub/internal/config"
+	"github.com/orbishub/orbishub/internal/hub"
+	"github.com/orbishub/orbishub/internal/model"
+	p "github.com/orbishub/orbishub/internal/protocol"
 )
 
 func TestRouteAPIAndTargetUpdates(t *testing.T) {

@@ -13,7 +13,7 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
-	"github.com/nodahub/nodahub/internal/model"
+	"github.com/orbishub/orbishub/internal/model"
 	"golang.org/x/sync/errgroup"
 )
 

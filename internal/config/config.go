@@ -3,7 +3,7 @@ package config
 import (
 	"flag"
 	"fmt"
-	"github.com/nodahub/nodahub/internal/crypto"
+	"github.com/orbishub/orbishub/internal/crypto"
 	"gopkg.in/yaml.v3"
 	"net/netip"
 	"os"
@@ -33,7 +33,7 @@ type AgentConfig struct {
 }
 
 func layers(args []string, defaults map[string]string) (map[string]string, map[string]any, error) {
-	f := flag.NewFlagSet("nodahub", flag.ContinueOnError)
+	f := flag.NewFlagSet("orbishub", flag.ContinueOnError)
 	for k := range defaults {
 		f.String(strings.ReplaceAll(k, "_", "-"), "", k)
 	}
@@ -45,7 +45,10 @@ func layers(args []string, defaults map[string]string) (map[string]string, map[s
 	}
 	over := map[string]string{}
 	for k := range defaults {
-		if v, ok := os.LookupEnv("NODAHUB_" + strings.ToUpper(k)); ok {
+		upper := strings.ToUpper(k)
+		if v, ok := os.LookupEnv("ORBISHUB_" + upper); ok {
+			over[k] = v
+		} else if v, ok := os.LookupEnv("NODAHUB_" + upper); ok {
 			over[k] = v
 		}
 	}

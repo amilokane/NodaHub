@@ -12,8 +12,8 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
-	"github.com/nodahub/nodahub/internal/notify"
-	"github.com/nodahub/nodahub/internal/updater"
+	"github.com/orbishub/orbishub/internal/notify"
+	"github.com/orbishub/orbishub/internal/updater"
 )
 
 type KernelRelease struct {
@@ -80,7 +80,7 @@ func fetchKernelReleases(ctx context.Context, client *http.Client, repo, minVers
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("User-Agent", "NodaHub-KernelReleases")
+	req.Header.Set("User-Agent", "OrbisHub-KernelReleases")
 	req.Header.Set("Accept", "application/vnd.github+json")
 	resp, err := client.Do(req)
 	if err != nil {

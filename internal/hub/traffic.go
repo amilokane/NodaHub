@@ -8,8 +8,8 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/nodahub/nodahub/internal/db"
-	p "github.com/nodahub/nodahub/internal/protocol"
+	"github.com/orbishub/orbishub/internal/db"
+	p "github.com/orbishub/orbishub/internal/protocol"
 )
 
 func (s *Server) traffic(id int64, raw json.RawMessage) bool {

@@ -8,7 +8,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/nodahub/nodahub/internal/model"
+	"github.com/orbishub/orbishub/internal/model"
 )
 
 func TestWarpRegisterAndParseConf(t *testing.T) {

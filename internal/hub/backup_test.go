@@ -14,10 +14,10 @@ import (
 	"time"
 
 	"github.com/gorilla/websocket"
-	"github.com/nodahub/nodahub/internal/db"
-	"github.com/nodahub/nodahub/internal/model"
-	p "github.com/nodahub/nodahub/internal/protocol"
-	"github.com/nodahub/nodahub/internal/version"
+	"github.com/orbishub/orbishub/internal/db"
+	"github.com/orbishub/orbishub/internal/model"
+	p "github.com/orbishub/orbishub/internal/protocol"
+	"github.com/orbishub/orbishub/internal/version"
 )
 
 func TestBackupRoundTrip(t *testing.T) {
@@ -80,7 +80,7 @@ func TestBackupRoundTrip(t *testing.T) {
 	}
 	raw, err := io.ReadAll(res.Body)
 	res.Body.Close()
-	if err != nil || res.StatusCode != 200 || res.Header.Get("Content-Type") != "application/json" || res.Header.Get("Cache-Control") != "no-store" || !regexp.MustCompile(`^attachment; filename="nodahub-backup-[0-9]{8}-[0-9]{6}\.json"$`).MatchString(res.Header.Get("Content-Disposition")) {
+	if err != nil || res.StatusCode != 200 || res.Header.Get("Content-Type") != "application/json" || res.Header.Get("Cache-Control") != "no-store" || !regexp.MustCompile(`^attachment; filename="orbishub-backup-[0-9]{8}-[0-9]{6}\.json"$`).MatchString(res.Header.Get("Content-Disposition")) {
 		t.Fatal("invalid export response", err, res.Status, res.Header)
 	}
 	for _, secret := range []string{admin.PasswordHash, `"admins"`, `"traffic_hourly"`, `"node_latency_history"`, `"notification_logs"`, `"sub_pull_logs"`} {
@@ -99,7 +99,7 @@ func TestBackupRoundTrip(t *testing.T) {
 		return b
 	}
 	original := decode(raw)
-	if original.Format != "nodahub-backup" || original.SchemaVersion != db.SchemaVersion || original.AppVersion != version.Version || original.ExportedAt.IsZero() || original.ExportedAt.Location() != time.UTC {
+	if original.Format != "orbishub-backup" || original.SchemaVersion != db.SchemaVersion || original.AppVersion != version.Version || original.ExportedAt.IsZero() || original.ExportedAt.Location() != time.UTC {
 		t.Fatal("invalid backup metadata")
 	}
 	if n, ok := original.Counts["external_subscriptions"]; !ok || n != 0 || len(original.Counts) != 9 {

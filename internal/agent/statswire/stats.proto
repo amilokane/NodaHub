@@ -1,6 +1,6 @@
 syntax = "proto3";
-package nodahub.statswire;
-option go_package = "github.com/nodahub/nodahub/internal/agent/statswire";
+package orbishub.statswire;
+option go_package = "github.com/orbishub/orbishub/internal/agent/statswire";
 
 // Wire-compatible client subset of sing-box daemon/started_service.proto and
 // experimental/v2rayapi/stats.proto. The kernel is a separately installed executable.

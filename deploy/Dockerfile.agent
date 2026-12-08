@@ -16,12 +16,12 @@ RUN sh deploy/build-binary.sh
 
 FROM alpine:3.21
 RUN apk add --no-cache ca-certificates tzdata iproute2 setpriv \
-    && addgroup -S nodahub && adduser -S -G nodahub nodahub \
-    && mkdir -m 0700 /agent-data && chown nodahub:nodahub /agent-data
-COPY --from=build /out/nodahub /usr/local/bin/nodahub
+    && addgroup -S orbishub && adduser -S -G orbishub orbishub \
+    && mkdir -m 0700 /agent-data && chown orbishub:orbishub /agent-data
+COPY --from=build /out/orbishub /usr/local/bin/orbishub
 COPY deploy/agent-entrypoint.sh /usr/local/bin/agent-entrypoint.sh
 RUN chmod 0755 /usr/local/bin/agent-entrypoint.sh
-ENV NODAHUB_DATA_DIR=/agent-data
+ENV ORBISHUB_DATA_DIR=/agent-data
 VOLUME ["/agent-data"]
 ENTRYPOINT ["/usr/local/bin/agent-entrypoint.sh"]
 CMD ["agent"]

@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/nodahub/nodahub/internal/model"
+	"github.com/orbishub/orbishub/internal/model"
 )
 
 // Both the form's environment-style names and the older API names refer to

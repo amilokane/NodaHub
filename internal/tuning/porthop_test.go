@@ -5,7 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	p "github.com/nodahub/nodahub/internal/protocol"
+	p "github.com/orbishub/orbishub/internal/protocol"
 )
 
 type fakePortHopHost struct {

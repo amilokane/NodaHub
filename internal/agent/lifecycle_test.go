@@ -7,11 +7,11 @@ import (
 	"testing"
 	"time"
 
-	p "github.com/nodahub/nodahub/internal/protocol"
+	p "github.com/orbishub/orbishub/internal/protocol"
 )
 
 func TestSameConfigCrashRecoveryAndDurableStop(t *testing.T) {
-	t.Setenv("NODAHUB_CHILD", "1")
+	t.Setenv("ORBISHUB_CHILD", "1")
 	s := NewMultiKernelSupervisor(t.TempDir(), map[string]KernelDriver{"fake": fakeDriver{}})
 	defer s.Close()
 	s.Observe = 50 * time.Millisecond

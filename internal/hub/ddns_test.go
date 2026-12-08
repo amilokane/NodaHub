@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nodahub/nodahub/internal/model"
+	"github.com/orbishub/orbishub/internal/model"
 )
 
 func TestDDNSCloudflareUpsert(t *testing.T) {
@@ -137,7 +137,7 @@ func TestTelegramDDNSAndCertEvents(t *testing.T) {
 	if !<-s.notifyDDNSError(node, "Cloudflare API HTTP 500") {
 		t.Fatal("expected ddns_error notification to succeed")
 	}
-	if !<-s.notifyEvent("cert_renew_failed", "cert:9", "NodaHub certificate renewal failed", "renewal failed", time.Hour) {
+	if !<-s.notifyEvent("cert_renew_failed", "cert:9", "OrbisHub certificate renewal failed", "renewal failed", time.Hour) {
 		t.Fatal("expected cert_renew_failed notification to succeed")
 	}
 	if sent.Load() != 3 {

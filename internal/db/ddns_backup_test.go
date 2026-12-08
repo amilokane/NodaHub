@@ -7,7 +7,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/nodahub/nodahub/internal/model"
+	"github.com/orbishub/orbishub/internal/model"
 )
 
 func TestBackupRoundTripNodeDDNSSecrets(t *testing.T) {

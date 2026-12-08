@@ -12,15 +12,18 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/nodahub/nodahub/internal/kernel"
-	"github.com/nodahub/nodahub/internal/model"
-	"github.com/nodahub/nodahub/internal/sub"
-	"github.com/nodahub/nodahub/internal/version"
+	"github.com/orbishub/orbishub/internal/kernel"
+	"github.com/orbishub/orbishub/internal/model"
+	"github.com/orbishub/orbishub/internal/sub"
+	"github.com/orbishub/orbishub/internal/version"
 	"modernc.org/sqlite"
 	sqlite3 "modernc.org/sqlite/lib"
 )
 
-const BackupFormat = "nodahub-backup"
+const (
+	BackupFormat       = "orbishub-backup"
+	legacyBackupFormat = "nodahub-backup"
+)
 
 var ErrInvalidBackup = errors.New("invalid backup")
 
@@ -340,7 +343,7 @@ func validateBackupRow(table string, row BackupRow) error {
 }
 
 func (b *Backup) Validate() error {
-	if b == nil || b.Format != BackupFormat || b.SchemaVersion < 5 || b.SchemaVersion > SchemaVersion || b.Data == nil || b.Data.Settings == nil {
+	if b == nil || (b.Format != BackupFormat && b.Format != legacyBackupFormat) || b.SchemaVersion < 5 || b.SchemaVersion > SchemaVersion || b.Data == nil || b.Data.Settings == nil {
 		return ErrInvalidBackup
 	}
 	// Older backups omit both the optional subscription list and its count.

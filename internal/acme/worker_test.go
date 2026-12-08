@@ -14,7 +14,7 @@ import (
 // Run as a child of TestLegoWorker. Exercise the real pipes and cancellation
 // without sending credentials to a CA or requiring a public DNS zone.
 func TestLegoWorkerChild(t *testing.T) {
-	mode := os.Getenv("NODAHUB_TEST_ACME_WORKER")
+	mode := os.Getenv("ORBISHUB_TEST_ACME_WORKER")
 	if mode == "" {
 		return
 	}
@@ -45,7 +45,7 @@ func TestLegoWorker(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 			defer cancel()
 			cmd := exec.CommandContext(ctx, exe, "-test.run=^TestLegoWorkerChild$")
-			cmd.Env = append(os.Environ(), "NODAHUB_TEST_ACME_WORKER="+mode)
+			cmd.Env = append(os.Environ(), "ORBISHUB_TEST_ACME_WORKER="+mode)
 			var issuer LegoIssuer
 			done := make(chan error, 1)
 			go func() {

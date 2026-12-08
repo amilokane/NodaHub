@@ -3,8 +3,8 @@ package db
 import (
 	"encoding/json"
 	"github.com/google/uuid"
-	"github.com/nodahub/nodahub/internal/crypto"
-	"github.com/nodahub/nodahub/internal/model"
+	"github.com/orbishub/orbishub/internal/crypto"
+	"github.com/orbishub/orbishub/internal/model"
 	"time"
 )
 

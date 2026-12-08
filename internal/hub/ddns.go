@@ -12,8 +12,8 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
-	"github.com/nodahub/nodahub/internal/model"
-	p "github.com/nodahub/nodahub/internal/protocol"
+	"github.com/orbishub/orbishub/internal/model"
+	p "github.com/orbishub/orbishub/internal/protocol"
 	"golang.org/x/sync/errgroup"
 )
 
@@ -425,14 +425,14 @@ func (s *Server) notifyDDNSChange(n model.Node, oldV4, oldV6, newV4, newV6 strin
 	if n.DDNS != nil && n.DDNS.RecordDomain != "" && (n.DDNS.Mode == "dns_record" || n.DDNS.Mode == "both") {
 		msg += fmt.Sprintf(" DNS record %s synced.", n.DDNS.RecordDomain)
 	}
-	return s.notifyEvent("ddns_change", fmt.Sprintf("node:%d", n.ID), "NodaHub DDNS IP updated", msg, time.Minute)
+	return s.notifyEvent("ddns_change", fmt.Sprintf("node:%d", n.ID), "OrbisHub DDNS IP updated", msg, time.Minute)
 }
 
 func (s *Server) notifyDDNSError(n model.Node, reason string) <-chan bool {
 	return s.notifyEvent(
 		"ddns_error",
 		fmt.Sprintf("node:%d", n.ID),
-		"NodaHub DDNS sync failed",
+		"OrbisHub DDNS sync failed",
 		fmt.Sprintf("Host %s (#%d) DDNS sync failed: %s.", n.Name, n.ID, reason),
 		-1,
 	)

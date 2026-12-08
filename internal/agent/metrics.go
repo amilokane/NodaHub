@@ -8,7 +8,7 @@ import (
 	"strconv"
 	"strings"
 
-	p "github.com/nodahub/nodahub/internal/protocol"
+	p "github.com/orbishub/orbishub/internal/protocol"
 )
 
 type sampler struct{ total, idle uint64 }

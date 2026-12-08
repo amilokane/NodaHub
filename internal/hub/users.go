@@ -13,9 +13,9 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
-	"github.com/nodahub/nodahub/internal/db"
-	"github.com/nodahub/nodahub/internal/model"
-	p "github.com/nodahub/nodahub/internal/protocol"
+	"github.com/orbishub/orbishub/internal/db"
+	"github.com/orbishub/orbishub/internal/model"
+	p "github.com/orbishub/orbishub/internal/protocol"
 )
 
 func (s *Server) userRoutes(a chi.Router) {
@@ -140,7 +140,7 @@ func (s *Server) user(w http.ResponseWriter, r *http.Request) {
 			u.UUID, u.Password = req.UUID, req.Password
 		}
 		req.Apply(&u)
-		if strings.HasPrefix(u.Username, "@nodahub-relay:") && (u.ID == 0 || u.Username != old.Username) {
+		if strings.HasPrefix(u.Username, "@orbishub-relay:") && (u.ID == 0 || u.Username != old.Username) {
 			fail(w, 400, "username prefix reserved for relay identities")
 			return
 		}

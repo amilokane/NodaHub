@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 
-	p "github.com/nodahub/nodahub/internal/protocol"
+	p "github.com/orbishub/orbishub/internal/protocol"
 )
 
 // Node deletion and configuration restore invalidate a host's local operation IDs.

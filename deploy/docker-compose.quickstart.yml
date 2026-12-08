@@ -1,14 +1,14 @@
-name: nodahub-${NODAHUB_INSTALL_ID:?Set NODAHUB_INSTALL_ID in .env}
+name: orbishub-${ORBISHUB_INSTALL_ID:?Set ORBISHUB_INSTALL_ID in .env}
 
 services:
   hub:
-    image: ${NODAHUB_IMAGE:-ghcr.io/amilokane/nodahub:latest}
+    image: ${ORBISHUB_IMAGE:-ghcr.io/amilokane/orbishub:latest}
     restart: unless-stopped
     ports:
       - "127.0.0.1:8080:8080"
     environment:
-      NODAHUB_ADMIN_PASS: ${NODAHUB_ADMIN_PASS:?Set NODAHUB_ADMIN_PASS in .env}
-      NODAHUB_TRUST_PROXY: "true"
+      ORBISHUB_ADMIN_PASS: ${ORBISHUB_ADMIN_PASS:?Set ORBISHUB_ADMIN_PASS in .env}
+      ORBISHUB_TRUST_PROXY: "true"
     volumes:
       - hub-data:/data
     healthcheck:
@@ -25,14 +25,14 @@ services:
       hub:
         condition: service_healthy
     environment:
-      NODAHUB_DOMAIN: ${NODAHUB_DOMAIN:?Set NODAHUB_DOMAIN in .env}
-      NODAHUB_HTTPS_PORT: ${NODAHUB_HTTPS_PORT:-443}
+      ORBISHUB_DOMAIN: ${ORBISHUB_DOMAIN:?Set ORBISHUB_DOMAIN in .env}
+      ORBISHUB_HTTPS_PORT: ${ORBISHUB_HTTPS_PORT:-443}
     ports:
       - "80:80"
-      - "${NODAHUB_HTTPS_PORT:-443}:${NODAHUB_HTTPS_PORT:-443}"
-      - "${NODAHUB_HTTPS_PORT:-443}:${NODAHUB_HTTPS_PORT:-443}/udp"
+      - "${ORBISHUB_HTTPS_PORT:-443}:${ORBISHUB_HTTPS_PORT:-443}"
+      - "${ORBISHUB_HTTPS_PORT:-443}:${ORBISHUB_HTTPS_PORT:-443}/udp"
     volumes:
-      - ${NODAHUB_INSTALL_DIR:?Set NODAHUB_INSTALL_DIR in .env}/deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - ${ORBISHUB_INSTALL_DIR:?Set ORBISHUB_INSTALL_DIR in .env}/deploy/Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy-data:/data
       - caddy-config:/config
 

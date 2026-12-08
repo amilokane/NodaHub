@@ -22,7 +22,7 @@ import { type Todo, kernelTotals } from "./health";
 
 export type HealthTab = "todos" | "alerts";
 
-const LAST_SEEN_KEY = "nodahub.overview.lastSeenNotificationId";
+const LAST_SEEN_KEY = "orbishub.overview.lastSeenNotificationId";
 
 function readLastSeenId() {
   try {

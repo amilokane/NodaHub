@@ -6,9 +6,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nodahub/nodahub/internal/crypto"
-	"github.com/nodahub/nodahub/internal/kernel/spec"
-	"github.com/nodahub/nodahub/internal/model"
+	"github.com/orbishub/orbishub/internal/crypto"
+	"github.com/orbishub/orbishub/internal/kernel/spec"
+	"github.com/orbishub/orbishub/internal/model"
 )
 
 func TestInboundBlueprintsAndPortAllocation(t *testing.T) {

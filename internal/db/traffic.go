@@ -4,8 +4,8 @@ import (
 	"database/sql"
 	"errors"
 	"github.com/google/uuid"
-	"github.com/nodahub/nodahub/internal/model"
-	p "github.com/nodahub/nodahub/internal/protocol"
+	"github.com/orbishub/orbishub/internal/model"
+	p "github.com/orbishub/orbishub/internal/protocol"
 	"math"
 	"strconv"
 	"strings"
@@ -99,7 +99,7 @@ func (s *Store) bookTraffic(node int64, stream string, sequence int64, entries [
 		}
 		if v.UserID != 0 {
 			row = tx.QueryRow(userQuery+"id=?", v.UserID)
-		} else if v.UserIdentifier != "" && v.UserIdentifier != "default" && !strings.HasPrefix(v.UserIdentifier, "@nodahub-relay:") {
+		} else if v.UserIdentifier != "" && v.UserIdentifier != "default" && !strings.HasPrefix(v.UserIdentifier, "@orbishub-relay:") {
 			// A name-only "default" from an old config is ambiguous. Stable
 			// IDs above still book personal accounts with that username.
 			row = tx.QueryRow(userQuery+"username=?", v.UserIdentifier)

@@ -11,8 +11,8 @@ import (
 	"time"
 
 	"github.com/gorilla/websocket"
-	wire "github.com/nodahub/nodahub/internal/agent/statswire"
-	p "github.com/nodahub/nodahub/internal/protocol"
+	wire "github.com/orbishub/orbishub/internal/agent/statswire"
+	p "github.com/orbishub/orbishub/internal/protocol"
 )
 
 func pendingCount(c *TrafficCollector, identity key) (total count) {

@@ -10,7 +10,7 @@ import (
 	"sync"
 	"time"
 
-	p "github.com/nodahub/nodahub/internal/protocol"
+	p "github.com/orbishub/orbishub/internal/protocol"
 )
 
 var ipDetectSlots = make(chan struct{}, 2)

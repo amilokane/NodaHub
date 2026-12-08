@@ -13,10 +13,10 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
-	"github.com/nodahub/nodahub/internal/config"
-	"github.com/nodahub/nodahub/internal/crypto"
-	"github.com/nodahub/nodahub/internal/db"
-	"github.com/nodahub/nodahub/internal/model"
+	"github.com/orbishub/orbishub/internal/config"
+	"github.com/orbishub/orbishub/internal/crypto"
+	"github.com/orbishub/orbishub/internal/db"
+	"github.com/orbishub/orbishub/internal/model"
 )
 
 func TestRestoreProtectsUserAndTemplateMutations(t *testing.T) {

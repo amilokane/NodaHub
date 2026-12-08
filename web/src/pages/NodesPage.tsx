@@ -40,7 +40,7 @@ import {
 } from "../features/latency/latencyModel";
 import "../features/hosts/hosts.css";
 
-const storageKey = "nodahub.hosts.view";
+const storageKey = "orbishub.hosts.view";
 export default function NodesPage() {
   const { t } = useTranslation();
   const q = useResource<Node[]>("nodes", 10000);

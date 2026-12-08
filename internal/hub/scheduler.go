@@ -9,8 +9,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/nodahub/nodahub/internal/db"
-	"github.com/nodahub/nodahub/internal/model"
+	"github.com/orbishub/orbishub/internal/db"
+	"github.com/orbishub/orbishub/internal/model"
 	"golang.org/x/sync/errgroup"
 )
 
@@ -152,7 +152,7 @@ func (s *Server) renewDueCertificates(ctx context.Context, now time.Time) error 
 				s.notifyEvent(
 					"cert_renew_failed",
 					fmt.Sprintf("cert:%d", current.ID),
-					"NodaHub certificate renewal failed",
+					"OrbisHub certificate renewal failed",
 					fmt.Sprintf("Certificate %s (%s, #%d) auto-renewal failed: %s.", current.Name, current.Domain, current.ID, err.Error()),
 					12*time.Hour,
 				)

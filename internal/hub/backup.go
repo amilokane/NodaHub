@@ -9,8 +9,8 @@ import (
 	"net/http"
 	"strconv"
 
-	"github.com/nodahub/nodahub/internal/db"
-	"github.com/nodahub/nodahub/internal/model"
+	"github.com/orbishub/orbishub/internal/db"
+	"github.com/orbishub/orbishub/internal/model"
 )
 
 const maxBackupBytes = 64 << 20
@@ -36,7 +36,7 @@ func (s *Server) exportBackup(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
-	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="nodahub-backup-%s.json"`, b.ExportedAt.Format("20060102-150405")))
+	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="orbishub-backup-%s.json"`, b.ExportedAt.Format("20060102-150405")))
 	w.Write(raw)
 }
 

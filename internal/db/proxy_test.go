@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nodahub/nodahub/internal/model"
-	"github.com/nodahub/nodahub/internal/protocol"
+	"github.com/orbishub/orbishub/internal/model"
+	"github.com/orbishub/orbishub/internal/protocol"
 )
 
 func proxyStore(t *testing.T) *Store {

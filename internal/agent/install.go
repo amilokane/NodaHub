@@ -9,8 +9,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/nodahub/nodahub/internal/model"
-	p "github.com/nodahub/nodahub/internal/protocol"
+	"github.com/orbishub/orbishub/internal/model"
+	p "github.com/orbishub/orbishub/internal/protocol"
 	"io"
 	"net"
 	"net/http"
@@ -146,7 +146,7 @@ func download(ctx context.Context, client *http.Client, address string) (io.Read
 	if e != nil {
 		return nil, e
 	}
-	req.Header.Set("User-Agent", "NodaHub-Agent")
+	req.Header.Set("User-Agent", "OrbisHub-Agent")
 	resp, e := client.Do(req)
 	if e != nil {
 		return nil, e

@@ -6,8 +6,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nodahub/nodahub/internal/crypto"
-	"github.com/nodahub/nodahub/internal/model"
+	"github.com/orbishub/orbishub/internal/crypto"
+	"github.com/orbishub/orbishub/internal/model"
 )
 
 func TestSecurity2FAAndAudit(t *testing.T) {

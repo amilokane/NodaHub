@@ -169,7 +169,7 @@
     "protection": "防滥用保护",
     "sources": "入站来源访问控制（家宽防直连）",
     "block_cn_inbound": "屏蔽中国大陆直连入站",
-    "blockCnHint": "仅作用于代理入站，自动放行 NodaHub 托管中转机 IP，不影响 SSH 与 Agent 管理。",
+    "blockCnHint": "仅作用于代理入站，自动放行 OrbisHub 托管中转机 IP，不影响 SSH 与 Agent 管理。",
     "relay_whitelist_only": "严格白名单模式（仅允许中转 IP 接入）",
     "whitelistHint": "仅放行托管中转机 IP 与下方额外列出的来源地址。",
     "allowed_source_cidrs": "额外放行源 IP / CIDR",
@@ -242,7 +242,7 @@
     "extraUnlocksHint": "可将不同业务（如 AI 与流媒体）分别导向不同的落地出口。",
     "addExtraUnlock": "添加规则组"
   },
-  "brand": "NodaHub",
+  "brand": "OrbisHub",
   "relayUI": {
     "search": "搜索链路、入口、出口或标签",
     "mode": "链路模式",
@@ -404,7 +404,7 @@
     "errors": {
       "extension": "请选择 .json 备份文件。",
       "size": "备份文件超过 64 MiB。",
-      "format": "请选择数据完整、架构版本为 5、6 或 7 的 NodaHub JSON 备份文件。"
+      "format": "请选择数据完整、架构版本为 5、6 或 7 的 OrbisHub JSON 备份文件。"
     },
     "tables": {
       "nodes": "主机",
@@ -656,7 +656,7 @@
     "linuxOnly": "系统调优仅适用于 Linux 主机。",
     "cannotCancel": "任务已进入无法取消的阶段，请查看执行结果。",
     "installService": "查看服务安装方式",
-    "systemdInstall": "若已用 NodaHub 安装脚本部署 systemd Agent，请在该主机的项目根目录执行以下命令。",
+    "systemdInstall": "若已用 OrbisHub 安装脚本部署 systemd Agent，请在该主机的项目根目录执行以下命令。",
     "verified": "已回读验证并保存。",
     "buffersRetained": "未获得稳定的 TCP 速率和往返延迟样本，或主机内存不足，已保留原缓冲区。",
     "noBufferLimits": "无法读取完整的内核缓冲区设置，已保留原值。",
@@ -1141,7 +1141,7 @@
       "exit_disabled": "出口停用"
     },
     "onboarding": {
-      "title": "欢迎使用 NodaHub · 3 步完成集群初始化",
+      "title": "欢迎使用 OrbisHub · 3 步完成集群初始化",
       "subtitle": "当前尚未接入托管主机，按向导即可快速上线多协议节点与多端订阅。",
       "progress": "进度 {{done}} / {{total}}",
       "step1Title": "创建主机并安装 Agent",

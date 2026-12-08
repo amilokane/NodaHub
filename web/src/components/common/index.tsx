@@ -16,17 +16,29 @@ export function Brand() {
         aria-hidden="true"
         focusable="false"
       >
-        <path
-          d="M8 20V8l12 12V8"
+        <circle
+          cx="14"
+          cy="14"
+          r="8.2"
           stroke="currentColor"
-          strokeWidth="1.8"
-          strokeLinejoin="round"
+          strokeWidth="1.6"
           fill="none"
+          opacity="0.9"
         />
-        <circle cx="8" cy="20" r="1.8" />
-        <circle cx="8" cy="8" r="2" />
-        <circle cx="20" cy="8" r="1.8" />
-        <circle className="brandHub" cx="20" cy="20" r="2.4" />
+        <ellipse
+          cx="14"
+          cy="14"
+          rx="10.2"
+          ry="4.2"
+          transform="rotate(-28 14 14)"
+          stroke="currentColor"
+          strokeWidth="1.4"
+          fill="none"
+          opacity="0.65"
+        />
+        <circle cx="20.4" cy="9.4" r="1.7" />
+        <circle cx="7.6" cy="18.6" r="1.5" opacity="0.85" />
+        <circle className="brandHub" cx="14" cy="14" r="2.7" />
       </svg>
       <span className="brandWordmark">{t("brand")}</span>
     </strong>

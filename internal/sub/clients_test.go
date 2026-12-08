@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nodahub/nodahub/internal/kernel"
-	"github.com/nodahub/nodahub/internal/model"
+	"github.com/orbishub/orbishub/internal/kernel"
+	"github.com/orbishub/orbishub/internal/model"
 	"gopkg.in/yaml.v3"
 )
 

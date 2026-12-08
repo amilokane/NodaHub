@@ -4,15 +4,15 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/nodahub/nodahub/internal/acme"
-	"github.com/nodahub/nodahub/internal/agent"
-	"github.com/nodahub/nodahub/internal/config"
-	"github.com/nodahub/nodahub/internal/db"
-	"github.com/nodahub/nodahub/internal/hub"
-	"github.com/nodahub/nodahub/internal/tuning"
-	"github.com/nodahub/nodahub/internal/updater"
-	"github.com/nodahub/nodahub/internal/version"
-	"github.com/nodahub/nodahub/web"
+	"github.com/orbishub/orbishub/internal/acme"
+	"github.com/orbishub/orbishub/internal/agent"
+	"github.com/orbishub/orbishub/internal/config"
+	"github.com/orbishub/orbishub/internal/db"
+	"github.com/orbishub/orbishub/internal/hub"
+	"github.com/orbishub/orbishub/internal/tuning"
+	"github.com/orbishub/orbishub/internal/updater"
+	"github.com/orbishub/orbishub/internal/version"
+	"github.com/orbishub/orbishub/web"
 	"log"
 	"net"
 	"net/http"
@@ -34,10 +34,10 @@ func main() {
 }
 func run() error {
 	if len(os.Args) < 2 {
-		return errors.New("usage: nodahub hub|agent|version|tuning-helper")
+		return errors.New("usage: orbishub hub|agent|version|tuning-helper")
 	}
 	if os.Args[1] == "-h" || os.Args[1] == "--help" || os.Args[1] == "help" {
-		fmt.Println("usage: nodahub hub|agent|version|tuning-helper")
+		fmt.Println("usage: orbishub hub|agent|version|tuning-helper")
 		return nil
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -67,7 +67,14 @@ func run() error {
 		if e = os.MkdirAll(cfg.DataDir, 0700); e != nil {
 			return e
 		}
-		s, e := db.Open(filepath.Join(cfg.DataDir, "nodahub.db"))
+		dbPath := filepath.Join(cfg.DataDir, "orbishub.db")
+		if _, err := os.Stat(dbPath); errors.Is(err, os.ErrNotExist) {
+			legacy := filepath.Join(cfg.DataDir, "nodahub.db")
+			if _, lerr := os.Stat(legacy); lerr == nil {
+				dbPath = legacy
+			}
+		}
+		s, e := db.Open(dbPath)
 		if e != nil {
 			return e
 		}

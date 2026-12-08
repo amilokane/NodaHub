@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nodahub/nodahub/internal/kernel"
-	"github.com/nodahub/nodahub/internal/kernel/spec"
+	"github.com/orbishub/orbishub/internal/kernel"
+	"github.com/orbishub/orbishub/internal/kernel/spec"
 )
 
 func sourceRoutingContext(kind string, strict bool) spec.RenderContext {
@@ -88,11 +88,11 @@ func TestSourceRejectEmptyDifference(t *testing.T) {
 	}
 }
 
-// Set NODAHUB_TEST_SINGBOX / NODAHUB_TEST_XRAY, or install the binaries on PATH.
+// Set ORBISHUB_TEST_SINGBOX / ORBISHUB_TEST_XRAY, or install the binaries on PATH.
 func TestSourceRulesWithInstalledKernel(t *testing.T) {
 	for kind, binary := range map[string]string{"singbox": "sing-box", "xray": "xray"} {
 		t.Run(kind, func(t *testing.T) {
-			path := os.Getenv("NODAHUB_TEST_" + strings.ToUpper(kind))
+			path := os.Getenv("ORBISHUB_TEST_" + strings.ToUpper(kind))
 			if path == "" {
 				var err error
 				if path, err = exec.LookPath(binary); err != nil {

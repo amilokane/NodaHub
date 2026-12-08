@@ -5,8 +5,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nodahub/nodahub/internal/kernel"
-	"github.com/nodahub/nodahub/internal/model"
+	"github.com/orbishub/orbishub/internal/kernel"
+	"github.com/orbishub/orbishub/internal/model"
 )
 
 func TestHysteria2PortHoppingRenderAndParse(t *testing.T) {

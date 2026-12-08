@@ -22,9 +22,9 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
-	"github.com/nodahub/nodahub/internal/kernel/spec"
-	"github.com/nodahub/nodahub/internal/model"
-	p "github.com/nodahub/nodahub/internal/protocol"
+	"github.com/orbishub/orbishub/internal/kernel/spec"
+	"github.com/orbishub/orbishub/internal/model"
+	p "github.com/orbishub/orbishub/internal/protocol"
 )
 
 type realitySNIEntry struct {
@@ -769,7 +769,7 @@ func verifyCNReachability(ctx context.Context, domain string) cnProbeOutcome {
 		return cnProbeOutcome{Skipped: true, Reason: "request error"}
 	}
 	createReq.Header.Set("Content-Type", "application/json")
-	createReq.Header.Set("User-Agent", "NodaHub-SNI-Check/1.0")
+	createReq.Header.Set("User-Agent", "OrbisHub-SNI-Check/1.0")
 	resp, err := hc.Do(createReq)
 	if err != nil {
 		return cnProbeOutcome{Skipped: true, Reason: "probe service unavailable"}
@@ -811,7 +811,7 @@ func verifyCNReachability(ctx context.Context, domain string) cnProbeOutcome {
 		if err != nil {
 			return cnProbeOutcome{Skipped: true, Reason: "poll error"}
 		}
-		pollReq.Header.Set("User-Agent", "NodaHub-SNI-Check/1.0")
+		pollReq.Header.Set("User-Agent", "OrbisHub-SNI-Check/1.0")
 		pollResp, err := hc.Do(pollReq)
 		if err != nil {
 			return cnProbeOutcome{Skipped: true, Reason: "probe service unavailable"}

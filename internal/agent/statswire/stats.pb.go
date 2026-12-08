@@ -369,35 +369,7 @@ func (x *Stats) GetStat() []*Stat {
 
 var File_internal_agent_statswire_stats_proto protoreflect.FileDescriptor
 
-const file_internal_agent_statswire_stats_proto_rawDesc = "" +
-	"\n" +
-	"$internal/agent/statswire/stats.proto\x12\x11nodahub.statswire\"'\n" +
-	"\tSubscribe\x12\x1a\n" +
-	"\binterval\x18\x01 \x01(\x03R\binterval\"\x8b\x01\n" +
-	"\n" +
-	"Connection\x12\x18\n" +
-	"\ainbound\x18\x02 \x01(\tR\ainbound\x12\x12\n" +
-	"\x04user\x18\n" +
-	" \x01(\tR\x04user\x12\x1b\n" +
-	"\tclosed_at\x18\r \x01(\x03R\bclosedAt\x12\x16\n" +
-	"\x06upload\x18\x10 \x01(\x03R\x06upload\x12\x1a\n" +
-	"\bdownload\x18\x11 \x01(\x03R\bdownload\"\xb4\x01\n" +
-	"\x05Event\x12\x12\n" +
-	"\x04type\x18\x01 \x01(\x05R\x04type\x12\x0e\n" +
-	"\x02id\x18\x02 \x01(\tR\x02id\x12=\n" +
-	"\n" +
-	"connection\x18\x03 \x01(\v2\x1d.nodahub.statswire.ConnectionR\n" +
-	"connection\x12!\n" +
-	"\fupload_delta\x18\x04 \x01(\x03R\vuploadDelta\x12%\n" +
-	"\x0edownload_delta\x18\x05 \x01(\x03R\rdownloadDelta\"P\n" +
-	"\x06Events\x120\n" +
-	"\x06events\x18\x01 \x03(\v2\x18.nodahub.statswire.EventR\x06events\x12\x14\n" +
-	"\x05reset\x18\x02 \x01(\bR\x05reset\"0\n" +
-	"\x04Stat\x12\x12\n" +
-	"\x04name\x18\x01 \x01(\tR\x04name\x12\x14\n" +
-	"\x05value\x18\x02 \x01(\x03R\x05value\"4\n" +
-	"\x05Stats\x12+\n" +
-	"\x04stat\x18\x01 \x03(\v2\x17.nodahub.statswire.StatR\x04statB5Z3github.com/nodahub/nodahub/internal/agent/statswireb\x06proto3"
+const file_internal_agent_statswire_stats_proto_rawDesc = "\n$internal/agent/statswire/stats.proto\x12\x12orbishub.statswire\"'\n\tSubscribe\x12\x1a\n\binterval\x18\x01 \x01(\x03R\binterval\"\x8b\x01\n\nConnection\x12\x18\n\ainbound\x18\x02 \x01(\tR\ainbound\x12\x12\n\x04user\x18\n \x01(\tR\x04user\x12\x1b\n\tclosed_at\x18\r \x01(\x03R\bclosedAt\x12\x16\n\x06upload\x18\x10 \x01(\x03R\x06upload\x12\x1a\n\bdownload\x18\x11 \x01(\x03R\bdownload\"\xb5\x01\n\x05Event\x12\x12\n\x04type\x18\x01 \x01(\x05R\x04type\x12\x0e\n\x02id\x18\x02 \x01(\tR\x02id\x12>\n\nconnection\x18\x03 \x01(\v2\x1e.orbishub.statswire.ConnectionR\nconnection\x12!\n\fupload_delta\x18\x04 \x01(\x03R\vuploadDelta\x12%\n\x0edownload_delta\x18\x05 \x01(\x03R\rdownloadDelta\"Q\n\x06Events\x121\n\x06events\x18\x01 \x03(\v2\x19.orbishub.statswire.EventR\x06events\x12\x14\n\x05reset\x18\x02 \x01(\bR\x05reset\"0\n\x04Stat\x12\x12\n\x04name\x18\x01 \x01(\tR\x04name\x12\x14\n\x05value\x18\x02 \x01(\x03R\x05value\"5\n\x05Stats\x12,\n\x04stat\x18\x01 \x03(\v2\x18.orbishub.statswire.StatR\x04statB7Z5github.com/orbishub/orbishub/internal/agent/statswireb\x06proto3"
 
 var (
 	file_internal_agent_statswire_stats_proto_rawDescOnce sync.Once
@@ -413,17 +385,17 @@ func file_internal_agent_statswire_stats_proto_rawDescGZIP() []byte {
 
 var file_internal_agent_statswire_stats_proto_msgTypes = make([]protoimpl.MessageInfo, 6)
 var file_internal_agent_statswire_stats_proto_goTypes = []any{
-	(*Subscribe)(nil),  // 0: nodahub.statswire.Subscribe
-	(*Connection)(nil), // 1: nodahub.statswire.Connection
-	(*Event)(nil),      // 2: nodahub.statswire.Event
-	(*Events)(nil),     // 3: nodahub.statswire.Events
-	(*Stat)(nil),       // 4: nodahub.statswire.Stat
-	(*Stats)(nil),      // 5: nodahub.statswire.Stats
+	(*Subscribe)(nil),  // 0: orbishub.statswire.Subscribe
+	(*Connection)(nil), // 1: orbishub.statswire.Connection
+	(*Event)(nil),      // 2: orbishub.statswire.Event
+	(*Events)(nil),     // 3: orbishub.statswire.Events
+	(*Stat)(nil),       // 4: orbishub.statswire.Stat
+	(*Stats)(nil),      // 5: orbishub.statswire.Stats
 }
 var file_internal_agent_statswire_stats_proto_depIdxs = []int32{
-	1, // 0: nodahub.statswire.Event.connection:type_name -> nodahub.statswire.Connection
-	2, // 1: nodahub.statswire.Events.events:type_name -> nodahub.statswire.Event
-	4, // 2: nodahub.statswire.Stats.stat:type_name -> nodahub.statswire.Stat
+	1, // 0: orbishub.statswire.Event.connection:type_name -> orbishub.statswire.Connection
+	2, // 1: orbishub.statswire.Events.events:type_name -> orbishub.statswire.Event
+	4, // 2: orbishub.statswire.Stats.stat:type_name -> orbishub.statswire.Stat
 	3, // [3:3] is the sub-list for method output_type
 	3, // [3:3] is the sub-list for method input_type
 	3, // [3:3] is the sub-list for extension type_name

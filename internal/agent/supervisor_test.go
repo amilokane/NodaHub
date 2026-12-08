@@ -10,7 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	p "github.com/nodahub/nodahub/internal/protocol"
+	p "github.com/orbishub/orbishub/internal/protocol"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -38,7 +38,7 @@ func (fakeDriver) Validate(_ context.Context, _ string, cfg string) error {
 	return e
 }
 func TestKernelChild(t *testing.T) {
-	if os.Getenv("NODAHUB_CHILD") != "1" {
+	if os.Getenv("ORBISHUB_CHILD") != "1" {
 		return
 	}
 	b, _ := os.ReadFile(os.Args[len(os.Args)-1])
@@ -50,7 +50,7 @@ func TestKernelChild(t *testing.T) {
 	time.Sleep(time.Minute)
 }
 func TestApplyRollback(t *testing.T) {
-	t.Setenv("NODAHUB_CHILD", "1")
+	t.Setenv("ORBISHUB_CHILD", "1")
 	s := NewMultiKernelSupervisor(t.TempDir(), map[string]KernelDriver{"fake": fakeDriver{}})
 	defer s.Close()
 	s.Observe = 200 * time.Millisecond

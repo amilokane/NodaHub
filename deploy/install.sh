@@ -2,14 +2,14 @@
 set -euo pipefail
 umask 077
 
-repo="amilokane/NodaHub"
-image="${NODAHUB_IMAGE:-ghcr.io/amilokane/nodahub:latest}"
-install_dir="${NODAHUB_INSTALL_DIR:-/opt/nodahub}"
-mode="${NODAHUB_MODE:-auto}"
-https_port="${NODAHUB_HTTPS_PORT:-443}"
-version="${NODAHUB_VERSION:-latest}"
-requested_version="${NODAHUB_VERSION:-}"
-gh_proxy="${NODAHUB_GITHUB_PROXY:-}"
+repo="amilokane/OrbisHub"
+image="${ORBISHUB_IMAGE:-ghcr.io/amilokane/orbishub:latest}"
+install_dir="${ORBISHUB_INSTALL_DIR:-/opt/orbishub}"
+mode="${ORBISHUB_MODE:-auto}"
+https_port="${ORBISHUB_HTTPS_PORT:-443}"
+version="${ORBISHUB_VERSION:-latest}"
+requested_version="${ORBISHUB_VERSION:-}"
+gh_proxy="${ORBISHUB_GITHUB_PROXY:-}"
 action="install"
 domain=""
 
@@ -30,7 +30,7 @@ Options:
   --https-port PORT       Public HTTPS port for Caddy (default: 443; e.g. 8443 to leave 443 free for a local proxy node)
   --version VER           Release tag like v1.0.8 or "latest" (default: latest)
   --github-proxy URL      Optional HTTPS mirror prefix for GitHub Release downloads
-  --install-dir DIR       Docker install directory (default: /opt/nodahub)
+  --install-dir DIR       Docker install directory (default: /opt/orbishub)
   --upgrade               Upgrade an existing installation in place (preserves data)
   --uninstall             Stop and remove services (preserves data)
   -h, --help              Show this help
@@ -75,18 +75,18 @@ if [[ -n $gh_proxy ]]; then
   gh_proxy="${gh_proxy%/}/"
 fi
 if [[ ! $install_dir =~ ^/[A-Za-z0-9_./-]+$ || $(realpath -m -- "$install_dir") != "$install_dir" ]]; then
-  die 'NODAHUB_INSTALL_DIR must be a canonical absolute path.'
+  die 'ORBISHUB_INSTALL_DIR must be a canonical absolute path.'
 fi
 
 # Resolve auto mode cleanly for upgrade/uninstall vs fresh install.
 if [[ $mode == auto ]]; then
   if [[ $action != install ]]; then
-    if [[ -f /etc/systemd/system/nodahub-hub.service ]]; then
+    if [[ -f /etc/systemd/system/orbishub-hub.service ]]; then
       mode="systemd"
     elif [[ -f $install_dir/.env ]]; then
       mode="docker"
     else
-      die 'No existing NodaHub installation detected. Pass --mode systemd or --mode docker.'
+      die 'No existing OrbisHub installation detected. Pass --mode systemd or --mode docker.'
     fi
   elif command -v docker >/dev/null 2>&1 && docker compose version >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
     mode="docker"
@@ -102,13 +102,13 @@ download_binary() {
   for tool in curl sha256sum; do
     command -v "$tool" >/dev/null || die "Install $tool before running this installer."
   done
-  asset="nodahub-linux-$arch"
+  asset="orbishub-linux-$arch"
   if [[ $version == latest ]]; then
     base="https://github.com/$repo/releases/latest/download"
   else
     base="https://github.com/$repo/releases/download/$version"
   fi
-  dl_dir=$(mktemp -d /tmp/nodahub-hub-dl.XXXXXX)
+  dl_dir=$(mktemp -d /tmp/orbishub-hub-dl.XXXXXX)
   trap 'rm -rf -- "'"$dl_dir"'"' RETURN
   printf 'Downloading %s (%s)...\n' "$asset" "$version"
   curl -fsSL --retry 3 "${gh_proxy}${base}/${asset}" -o "$dl_dir/$asset" ||
@@ -127,26 +127,26 @@ download_binary() {
 
 if [[ $action == upgrade ]]; then
   if [[ $mode == systemd ]]; then
-    install -d -m 0750 -o nodahub -g nodahub /var/lib/nodahub/bin
-    download_binary /var/lib/nodahub/bin/nodahub
-    chown nodahub:nodahub /var/lib/nodahub/bin/nodahub
-    ln -sfn /var/lib/nodahub/bin/nodahub /usr/local/bin/nodahub
-    if grep -q '^ExecStart=/usr/local/bin/nodahub ' /etc/systemd/system/nodahub-hub.service 2>/dev/null; then
-      sed -i 's|^ExecStart=/usr/local/bin/nodahub |ExecStart=/var/lib/nodahub/bin/nodahub |' /etc/systemd/system/nodahub-hub.service
+    install -d -m 0750 -o orbishub -g orbishub /var/lib/orbishub/bin
+    download_binary /var/lib/orbishub/bin/orbishub
+    chown orbishub:orbishub /var/lib/orbishub/bin/orbishub
+    ln -sfn /var/lib/orbishub/bin/orbishub /usr/local/bin/orbishub
+    if grep -q '^ExecStart=/usr/local/bin/orbishub ' /etc/systemd/system/orbishub-hub.service 2>/dev/null; then
+      sed -i 's|^ExecStart=/usr/local/bin/orbishub |ExecStart=/var/lib/orbishub/bin/orbishub |' /etc/systemd/system/orbishub-hub.service
       systemctl daemon-reload
     fi
-    systemctl restart nodahub-hub.service
+    systemctl restart orbishub-hub.service
     check_host=127.0.0.1
     check_port=8080
-    if [[ -r /etc/nodahub-hub.env ]]; then
+    if [[ -r /etc/orbishub-hub.env ]]; then
       while IFS='=' read -r key value || [[ -n $key ]]; do
         value=${value%$'\r'}
         case "$value" in \"*\"|\'*\') value=${value:1:-1} ;; esac
         case "$key" in
-          NODAHUB_HOST) check_host=${value:-127.0.0.1} ;;
-          NODAHUB_PORT) check_port=${value:-8080} ;;
+          ORBISHUB_HOST) check_host=${value:-127.0.0.1} ;;
+          ORBISHUB_PORT) check_port=${value:-8080} ;;
         esac
-      done < /etc/nodahub-hub.env
+      done < /etc/orbishub-hub.env
     fi
     case "$check_host" in
       0.0.0.0|::|'[::]') check_host=127.0.0.1 ;;
@@ -158,10 +158,10 @@ if [[ $action == upgrade ]]; then
         echo
         break
       fi
-      (( attempt < 15 )) || die 'NodaHub health check failed after 15 attempts.'
+      (( attempt < 15 )) || die 'OrbisHub health check failed after 15 attempts.'
       sleep 1
     done
-    printf 'NodaHub (systemd) upgraded successfully.\n'
+    printf 'OrbisHub (systemd) upgraded successfully.\n'
   else
     [[ -f $install_dir/.env && -f $install_dir/deploy/docker-compose.quickstart.yml ]] ||
       die "No Docker quickstart installation found in $install_dir."
@@ -169,51 +169,51 @@ if [[ $action == upgrade ]]; then
     exec {upgrade_lock}<"$install_dir"
     flock -x "$upgrade_lock"
     env_file="$install_dir/.env"
-    selected_image=${NODAHUB_IMAGE:-}
+    selected_image=${ORBISHUB_IMAGE:-}
     if [[ -n $requested_version ]]; then
-      selected_image="ghcr.io/amilokane/nodahub:${version}"
-    elif [[ -z $selected_image ]] && grep -Eq '^NODAHUB_IMAGE=ghcr\.io/amilokane/nodahub:' "$env_file"; then
-      selected_image="ghcr.io/amilokane/nodahub:latest"
+      selected_image="ghcr.io/amilokane/orbishub:${version}"
+    elif [[ -z $selected_image ]] && grep -Eq '^ORBISHUB_IMAGE=ghcr\.io/amilokane/orbishub:' "$env_file"; then
+      selected_image="ghcr.io/amilokane/orbishub:latest"
     fi
     if [[ -n $selected_image ]]; then
       [[ $selected_image =~ ^[A-Za-z0-9][A-Za-z0-9._:/@-]*$ ]] || die 'Invalid Docker image reference.'
       staged_env=$(mktemp "$install_dir/.env.upgrade.XXXXXX")
       trap 'rm -f -- "$staged_env"' EXIT
       awk -v image="$selected_image" '
-        /^NODAHUB_IMAGE=/ { if (!seen++) print "NODAHUB_IMAGE=" image; next }
+        /^ORBISHUB_IMAGE=/ { if (!seen++) print "ORBISHUB_IMAGE=" image; next }
         { print }
-        END { if (!seen) print "NODAHUB_IMAGE=" image }
+        END { if (!seen) print "ORBISHUB_IMAGE=" image }
       ' "$env_file" > "$staged_env"
       env_file=$staged_env
     fi
     # Compose reads the same environment that will be used by subsequent runs.
     # A shell override must not take precedence over an explicit --version.
-    unset NODAHUB_IMAGE
+    unset ORBISHUB_IMAGE
     compose=(docker compose --env-file "$env_file" -f "$install_dir/deploy/docker-compose.quickstart.yml")
     "${compose[@]}" pull
     "${compose[@]}" up -d
     if [[ -n $selected_image ]]; then
       mv -f -- "$staged_env" "$install_dir/.env"
     fi
-    printf 'NodaHub (Docker) upgraded successfully.\n'
+    printf 'OrbisHub (Docker) upgraded successfully.\n'
   fi
   exit 0
 fi
 
 if [[ $action == uninstall ]]; then
   if [[ $mode == systemd ]]; then
-    if [[ -f /etc/systemd/system/nodahub-hub.service ]]; then
-      systemctl disable --now nodahub-hub.service || true
+    if [[ -f /etc/systemd/system/orbishub-hub.service ]]; then
+      systemctl disable --now orbishub-hub.service || true
     fi
-    rm -f /etc/systemd/system/nodahub-hub.service /usr/local/bin/nodahub /var/lib/nodahub/bin/nodahub
+    rm -f /etc/systemd/system/orbishub-hub.service /usr/local/bin/orbishub /var/lib/orbishub/bin/orbishub
     systemctl daemon-reload
-    printf 'NodaHub (systemd) removed. Data (/var/lib/nodahub) and /etc/nodahub-hub.env were retained.\n'
+    printf 'OrbisHub (systemd) removed. Data (/var/lib/orbishub) and /etc/orbishub-hub.env were retained.\n'
   else
     if [[ -f $install_dir/.env && -f $install_dir/deploy/docker-compose.quickstart.yml ]]; then
       docker compose --env-file "$install_dir/.env" \
         -f "$install_dir/deploy/docker-compose.quickstart.yml" down
     fi
-    printf 'NodaHub (Docker) containers stopped. Named data volumes and %s were retained.\n' "$install_dir"
+    printf 'OrbisHub (Docker) containers stopped. Named data volumes and %s were retained.\n' "$install_dir"
   fi
   exit 0
 fi
@@ -233,38 +233,38 @@ if [[ $https_port != 443 ]]; then
 fi
 
 if [[ $mode == systemd ]]; then
-  [[ ! -f /etc/systemd/system/nodahub-hub.service ]] ||
-    die 'nodahub-hub.service already exists. Use --upgrade to update.'
-  if ! id nodahub >/dev/null 2>&1; then
-    useradd --system --user-group --no-create-home --shell /usr/sbin/nologin nodahub
+  [[ ! -f /etc/systemd/system/orbishub-hub.service ]] ||
+    die 'orbishub-hub.service already exists. Use --upgrade to update.'
+  if ! id orbishub >/dev/null 2>&1; then
+    useradd --system --user-group --no-create-home --shell /usr/sbin/nologin orbishub
   fi
-  install -d -m 0700 -o nodahub -g nodahub /var/lib/nodahub
-  install -d -m 0750 -o nodahub -g nodahub /var/lib/nodahub/bin
-  download_binary /var/lib/nodahub/bin/nodahub
-  chown nodahub:nodahub /var/lib/nodahub/bin/nodahub
-  ln -sfn /var/lib/nodahub/bin/nodahub /usr/local/bin/nodahub
-  cat > /etc/nodahub-hub.env <<EOF
-NODAHUB_HOST=127.0.0.1
-NODAHUB_PORT=8080
-NODAHUB_DATA_DIR=/var/lib/nodahub
-NODAHUB_ADMIN_USER=admin
-NODAHUB_ADMIN_PASS=$admin_password
-NODAHUB_TRUST_PROXY=true
-NODAHUB_TRUSTED_PROXIES=127.0.0.1/32,::1/128
+  install -d -m 0700 -o orbishub -g orbishub /var/lib/orbishub
+  install -d -m 0750 -o orbishub -g orbishub /var/lib/orbishub/bin
+  download_binary /var/lib/orbishub/bin/orbishub
+  chown orbishub:orbishub /var/lib/orbishub/bin/orbishub
+  ln -sfn /var/lib/orbishub/bin/orbishub /usr/local/bin/orbishub
+  cat > /etc/orbishub-hub.env <<EOF
+ORBISHUB_HOST=127.0.0.1
+ORBISHUB_PORT=8080
+ORBISHUB_DATA_DIR=/var/lib/orbishub
+ORBISHUB_ADMIN_USER=admin
+ORBISHUB_ADMIN_PASS=$admin_password
+ORBISHUB_TRUST_PROXY=true
+ORBISHUB_TRUSTED_PROXIES=127.0.0.1/32,::1/128
 EOF
-  chmod 0600 /etc/nodahub-hub.env
-  chown nodahub:nodahub /etc/nodahub-hub.env
-  cat > /etc/systemd/system/nodahub-hub.service <<'UNIT'
+  chmod 0600 /etc/orbishub-hub.env
+  chown orbishub:orbishub /etc/orbishub-hub.env
+  cat > /etc/systemd/system/orbishub-hub.service <<'UNIT'
 [Unit]
-Description=NodaHub Hub
+Description=OrbisHub Hub
 After=network-online.target
 Wants=network-online.target
 
 [Service]
-User=nodahub
-Group=nodahub
-EnvironmentFile=/etc/nodahub-hub.env
-ExecStart=/var/lib/nodahub/bin/nodahub hub
+User=orbishub
+Group=orbishub
+EnvironmentFile=/etc/orbishub-hub.env
+ExecStart=/var/lib/orbishub/bin/orbishub hub
 Restart=on-failure
 RestartSec=2s
 UMask=0077
@@ -274,9 +274,9 @@ PrivateTmp=true
 [Install]
 WantedBy=multi-user.target
 UNIT
-  chmod 0644 /etc/systemd/system/nodahub-hub.service
+  chmod 0644 /etc/systemd/system/orbishub-hub.service
   systemctl daemon-reload
-  systemctl enable --now nodahub-hub.service
+  systemctl enable --now orbishub-hub.service
 
   if ! command -v caddy >/dev/null 2>&1; then
     if command -v apt-get >/dev/null 2>&1; then
@@ -291,7 +291,7 @@ UNIT
   if [[ -s /etc/caddy/Caddyfile ]]; then
     cp -p /etc/caddy/Caddyfile "/etc/caddy/Caddyfile.bak.$(date +%Y%m%d-%H%M%S)"
   fi
-  cat > /etc/caddy/conf.d/nodahub.caddy <<EOF
+  cat > /etc/caddy/conf.d/orbishub.caddy <<EOF
 ${domain}:${https_port} {
 	encode zstd gzip
 	reverse_proxy 127.0.0.1:8080
@@ -311,37 +311,37 @@ else
   [[ ! -e $install_dir ]] || die "$install_dir already exists. Use --upgrade or choose another --install-dir."
 
   if [[ $version != latest ]]; then
-    image="ghcr.io/amilokane/nodahub:${version}"
+    image="ghcr.io/amilokane/orbishub:${version}"
   fi
   install_id=$(printf '%s' "$install_dir" | sha256sum | cut -c1-12)
   install -d -m 0750 "$install_dir/deploy"
   cat > "$install_dir/.env" <<EOF
-NODAHUB_DOMAIN=$domain
-NODAHUB_HTTPS_PORT=$https_port
-NODAHUB_ADMIN_PASS=$admin_password
-NODAHUB_INSTALL_DIR=$install_dir
-NODAHUB_INSTALL_ID=$install_id
-NODAHUB_IMAGE=$image
+ORBISHUB_DOMAIN=$domain
+ORBISHUB_HTTPS_PORT=$https_port
+ORBISHUB_ADMIN_PASS=$admin_password
+ORBISHUB_INSTALL_DIR=$install_dir
+ORBISHUB_INSTALL_ID=$install_id
+ORBISHUB_IMAGE=$image
 EOF
   chmod 0600 "$install_dir/.env"
   cat > "$install_dir/deploy/Caddyfile" <<'EOF'
-{$NODAHUB_DOMAIN}:{$NODAHUB_HTTPS_PORT:443} {
+{$ORBISHUB_DOMAIN}:{$ORBISHUB_HTTPS_PORT:443} {
 	encode zstd gzip
 	reverse_proxy hub:8080
 }
 EOF
   cat > "$install_dir/deploy/docker-compose.quickstart.yml" <<'EOF'
-name: nodahub-${NODAHUB_INSTALL_ID:?Set NODAHUB_INSTALL_ID in .env}
+name: orbishub-${ORBISHUB_INSTALL_ID:?Set ORBISHUB_INSTALL_ID in .env}
 
 services:
   hub:
-    image: ${NODAHUB_IMAGE:-ghcr.io/amilokane/nodahub:latest}
+    image: ${ORBISHUB_IMAGE:-ghcr.io/amilokane/orbishub:latest}
     restart: unless-stopped
     ports:
       - "127.0.0.1:8080:8080"
     environment:
-      NODAHUB_ADMIN_PASS: ${NODAHUB_ADMIN_PASS:?Set NODAHUB_ADMIN_PASS in .env}
-      NODAHUB_TRUST_PROXY: "true"
+      ORBISHUB_ADMIN_PASS: ${ORBISHUB_ADMIN_PASS:?Set ORBISHUB_ADMIN_PASS in .env}
+      ORBISHUB_TRUST_PROXY: "true"
     volumes:
       - hub-data:/data
     healthcheck:
@@ -358,14 +358,14 @@ services:
       hub:
         condition: service_healthy
     environment:
-      NODAHUB_DOMAIN: ${NODAHUB_DOMAIN:?Set NODAHUB_DOMAIN in .env}
-      NODAHUB_HTTPS_PORT: ${NODAHUB_HTTPS_PORT:-443}
+      ORBISHUB_DOMAIN: ${ORBISHUB_DOMAIN:?Set ORBISHUB_DOMAIN in .env}
+      ORBISHUB_HTTPS_PORT: ${ORBISHUB_HTTPS_PORT:-443}
     ports:
       - "80:80"
-      - "${NODAHUB_HTTPS_PORT:-443}:${NODAHUB_HTTPS_PORT:-443}"
-      - "${NODAHUB_HTTPS_PORT:-443}:${NODAHUB_HTTPS_PORT:-443}/udp"
+      - "${ORBISHUB_HTTPS_PORT:-443}:${ORBISHUB_HTTPS_PORT:-443}"
+      - "${ORBISHUB_HTTPS_PORT:-443}:${ORBISHUB_HTTPS_PORT:-443}/udp"
     volumes:
-      - ${NODAHUB_INSTALL_DIR:?Set NODAHUB_INSTALL_DIR in .env}/deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - ${ORBISHUB_INSTALL_DIR:?Set ORBISHUB_INSTALL_DIR in .env}/deploy/Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy-data:/data
       - caddy-config:/config
 
@@ -374,7 +374,7 @@ volumes:
   caddy-data:
   caddy-config:
 EOF
-  printf 'Pulling prebuilt NodaHub image (%s) and starting HTTPS reverse proxy...\n' "$image"
+  printf 'Pulling prebuilt OrbisHub image (%s) and starting HTTPS reverse proxy...\n' "$image"
   docker compose --env-file "$install_dir/.env" \
     -f "$install_dir/deploy/docker-compose.quickstart.yml" pull
   docker compose --env-file "$install_dir/.env" \
@@ -395,7 +395,7 @@ if [[ $ready != true ]]; then
   exit 1
 fi
 
-printf 'NodaHub is ready (%s mode). The admin username is admin.\n' "$mode"
+printf 'OrbisHub is ready (%s mode). The admin username is admin.\n' "$mode"
 printf 'Save this initial admin password now: %s\n' "$admin_password"
 printf 'HTTPS health check passed. Sign in at %s\n' "$public_url"
 if [[ $https_port != 443 ]]; then

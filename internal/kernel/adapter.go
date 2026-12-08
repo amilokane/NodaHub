@@ -1,6 +1,6 @@
 package kernel
 
-import "github.com/nodahub/nodahub/internal/kernel/spec"
+import "github.com/orbishub/orbishub/internal/kernel/spec"
 
 const TypeSingbox = spec.TypeSingbox
 const TypeXray = spec.TypeXray

@@ -11,13 +11,13 @@ import (
 	"strings"
 	"sync/atomic"
 
-	"github.com/nodahub/nodahub/internal/kernel/spec"
-	p "github.com/nodahub/nodahub/internal/protocol"
+	"github.com/orbishub/orbishub/internal/kernel/spec"
+	p "github.com/orbishub/orbishub/internal/protocol"
 )
 
 const (
-	nftTableName = "nodahub_hy2"
-	iptChainName = "NODAHUB_HY2_HOP"
+	nftTableName = "orbishub_hy2"
+	iptChainName = "ORBISHUB_HY2_HOP"
 )
 
 var activePortHopBackend atomic.Value

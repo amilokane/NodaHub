@@ -80,17 +80,20 @@ jobs:
           BUILD_TIME="$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
           echo "VERSION=${VERSION}" >> "$GITHUB_ENV"
           echo "BUILD_TIME=${BUILD_TIME}" >> "$GITHUB_ENV"
-          PKG="github.com/nodahub/nodahub/internal/version"
+          PKG="github.com/orbishub/orbishub/internal/version"
           LDFLAGS="-s -w -X ${PKG}.Version=${VERSION} -X ${PKG}.Commit=${COMMIT} -X ${PKG}.BuildTime=${BUILD_TIME}"
           for ARCH in amd64 arm64; do
-            GOOS=linux GOARCH="${ARCH}" go build -trimpath -ldflags "${LDFLAGS}" -o "dist/nodahub-linux-${ARCH}" ./cmd/nodahub
+            GOOS=linux GOARCH="${ARCH}" go build -trimpath -ldflags "${LDFLAGS}" -o "dist/orbishub-linux-${ARCH}" ./cmd/orbishub
+            # Legacy transition alias so existing v1.3.0 NodaHub Hub/Agent instances can one-click self-upgrade to OrbisHub.
+            cp "dist/orbishub-linux-${ARCH}" "dist/nodahub-linux-${ARCH}"
           done
-          (cd dist && sha256sum nodahub-linux-* > SHA256SUMS.txt)
+          (cd dist && sha256sum orbishub-linux-* nodahub-linux-* > SHA256SUMS.txt)
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           files: |
+            dist/orbishub-linux-*
             dist/nodahub-linux-*
             dist/SHA256SUMS.txt
           generate_release_notes: true
@@ -116,14 +119,14 @@ jobs:
           platforms: linux/amd64,linux/arm64
           push: true
           tags: |
-            ghcr.io/amilokane/nodahub:latest
-            ghcr.io/amilokane/nodahub:${{ github.ref_name }}
+            ghcr.io/amilokane/orbishub:latest
+            ghcr.io/amilokane/orbishub:${{ github.ref_name }}
           build-args: |
             VERSION=${{ env.VERSION }}
             VCS_REF=${{ github.sha }}
             BUILD_TIME=${{ env.BUILD_TIME }}
           labels: |
-            org.opencontainers.image.source=https://github.com/amilokane/NodaHub
+            org.opencontainers.image.source=https://github.com/amilokane/OrbisHub
             org.opencontainers.image.version=${{ env.VERSION }}
           cache-from: type=gha,scope=hub
           cache-to: type=gha,mode=max,scope=hub
@@ -136,14 +139,14 @@ jobs:
           platforms: linux/amd64,linux/arm64
           push: true
           tags: |
-            ghcr.io/amilokane/nodahub-agent:latest
-            ghcr.io/amilokane/nodahub-agent:${{ github.ref_name }}
+            ghcr.io/amilokane/orbishub-agent:latest
+            ghcr.io/amilokane/orbishub-agent:${{ github.ref_name }}
           build-args: |
             VERSION=${{ env.VERSION }}
             VCS_REF=${{ github.sha }}
             BUILD_TIME=${{ env.BUILD_TIME }}
           labels: |
-            org.opencontainers.image.source=https://github.com/amilokane/NodaHub
+            org.opencontainers.image.source=https://github.com/amilokane/OrbisHub
             org.opencontainers.image.version=${{ env.VERSION }}
           cache-from: type=gha,scope=agent
           cache-to: type=gha,mode=max,scope=agent

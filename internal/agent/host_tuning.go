@@ -10,11 +10,14 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	p "github.com/nodahub/nodahub/internal/protocol"
-	"github.com/nodahub/nodahub/internal/tuning"
+	p "github.com/orbishub/orbishub/internal/protocol"
+	"github.com/orbishub/orbishub/internal/tuning"
 )
 
-const tuningSocket = "/run/nodahub-tuning/control.sock"
+const (
+	tuningSocket       = "/run/orbishub-tuning/control.sock"
+	legacyTuningSocket = "/run/nodahub-tuning/control.sock"
+)
 
 // The helper owns its rollback timer independently of the Agent. Only a
 // subsequent confirm from the Hub can commit a provisional change.
@@ -39,6 +42,9 @@ func handleHostTuning(parent context.Context, raw json.RawMessage, socket string
 	var conn net.Conn
 	if runtime.GOOS == "linux" {
 		conn, _ = (&net.Dialer{}).DialContext(ctx, "unix", socket)
+		if conn == nil && socket == tuningSocket {
+			conn, _ = (&net.Dialer{}).DialContext(ctx, "unix", legacyTuningSocket)
+		}
 	}
 	if conn == nil {
 		if req.Action == "status" {

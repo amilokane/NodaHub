@@ -5,8 +5,8 @@ import (
 	"net"
 	"strconv"
 
-	"github.com/nodahub/nodahub/internal/kernel/spec"
-	"github.com/nodahub/nodahub/internal/model"
+	"github.com/orbishub/orbishub/internal/kernel/spec"
+	"github.com/orbishub/orbishub/internal/model"
 )
 
 // ClientOutbound builds the same client configuration for subscriptions and entry servers.

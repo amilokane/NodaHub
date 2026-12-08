@@ -28,8 +28,8 @@ import (
 	"github.com/go-acme/lego/v4/providers/dns/cloudflare"
 	"github.com/go-acme/lego/v4/providers/dns/dnspod"
 	"github.com/go-acme/lego/v4/registration"
-	local "github.com/nodahub/nodahub/internal/crypto"
-	"github.com/nodahub/nodahub/internal/model"
+	local "github.com/orbishub/orbishub/internal/crypto"
+	"github.com/orbishub/orbishub/internal/model"
 )
 
 type HTTP01ChallengeHandler struct{ tokens sync.Map }

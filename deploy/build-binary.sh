@@ -8,9 +8,9 @@ if [ -z "$revision" ]; then
   revision=source-$digest
 fi
 stamp=${BUILD_TIME:-$(date -u '+%Y-%m-%dT%H:%M:%SZ')}
-pkg=github.com/nodahub/nodahub/internal/version
+pkg=github.com/orbishub/orbishub/internal/version
 ldflags="-X $pkg.Commit=$revision -X $pkg.BuildTime=$stamp"
 if [ -n "${VERSION:-}" ]; then
   ldflags="-X $pkg.Version=$VERSION $ldflags"
 fi
-go build -trimpath -ldflags "$ldflags" -o /out/nodahub ./cmd/nodahub
+go build -trimpath -ldflags "$ldflags" -o /out/orbishub ./cmd/orbishub

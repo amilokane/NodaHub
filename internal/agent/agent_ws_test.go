@@ -9,8 +9,8 @@ import (
 	"time"
 
 	"github.com/gorilla/websocket"
-	"github.com/nodahub/nodahub/internal/config"
-	p "github.com/nodahub/nodahub/internal/protocol"
+	"github.com/orbishub/orbishub/internal/config"
+	p "github.com/orbishub/orbishub/internal/protocol"
 )
 
 func TestAgentPingNotBlockedByLongCommand(t *testing.T) {

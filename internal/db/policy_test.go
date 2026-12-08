@@ -9,7 +9,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/nodahub/nodahub/internal/model"
+	"github.com/orbishub/orbishub/internal/model"
 )
 
 func policyStore(t *testing.T) *Store {

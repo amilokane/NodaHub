@@ -26,7 +26,7 @@ func TestSystemUpgradeCommand(t *testing.T) {
 	const proxy = "https://proxy.example/path'one"
 	const quoted = `https://proxy.example/path'\''one`
 	cmd := systemUpgradeCommand(proxy)
-	if cmd != "curl -fsSL '"+quoted+"/https://raw.githubusercontent.com/amilokane/NodaHub/main/deploy/install.sh' | sudo bash -s -- --upgrade --github-proxy '"+quoted+"'" {
+	if cmd != "curl -fsSL '"+quoted+"/https://raw.githubusercontent.com/amilokane/OrbisHub/main/deploy/install.sh' | sudo bash -s -- --upgrade --github-proxy '"+quoted+"'" {
 		t.Fatal(cmd)
 	}
 	if systemUpgradeCommand("http://localhost") != systemUpgradeCommand("") {

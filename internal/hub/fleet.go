@@ -11,12 +11,12 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
-	"github.com/nodahub/nodahub/internal/kernel"
-	"github.com/nodahub/nodahub/internal/kernel/spec"
-	"github.com/nodahub/nodahub/internal/model"
-	p "github.com/nodahub/nodahub/internal/protocol"
-	"github.com/nodahub/nodahub/internal/updater"
-	"github.com/nodahub/nodahub/internal/version"
+	"github.com/orbishub/orbishub/internal/kernel"
+	"github.com/orbishub/orbishub/internal/kernel/spec"
+	"github.com/orbishub/orbishub/internal/model"
+	p "github.com/orbishub/orbishub/internal/protocol"
+	"github.com/orbishub/orbishub/internal/updater"
+	"github.com/orbishub/orbishub/internal/version"
 	"golang.org/x/sync/errgroup"
 )
 

@@ -9,10 +9,10 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
-	"github.com/nodahub/nodahub/internal/model"
-	p "github.com/nodahub/nodahub/internal/protocol"
-	"github.com/nodahub/nodahub/internal/updater"
-	"github.com/nodahub/nodahub/internal/version"
+	"github.com/orbishub/orbishub/internal/model"
+	p "github.com/orbishub/orbishub/internal/protocol"
+	"github.com/orbishub/orbishub/internal/updater"
+	"github.com/orbishub/orbishub/internal/version"
 )
 
 type agentUpgradeStatus struct {
@@ -92,7 +92,7 @@ func (s *Server) systemUpdateStatus(w http.ResponseWriter, r *http.Request) {
 }
 
 func systemUpgradeCommand(proxy string) string {
-	const script = "https://raw.githubusercontent.com/amilokane/NodaHub/main/deploy/install.sh"
+	const script = "https://raw.githubusercontent.com/amilokane/OrbisHub/main/deploy/install.sh"
 	const upgrade = " | sudo bash -s -- --upgrade"
 	if proxy == "" || !model.ValidGitHubProxy(proxy) {
 		return "curl -fsSL " + script + upgrade

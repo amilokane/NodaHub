@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nodahub/nodahub/internal/model"
+	"github.com/orbishub/orbishub/internal/model"
 )
 
 func TestTrafficSummaryAll(t *testing.T) {

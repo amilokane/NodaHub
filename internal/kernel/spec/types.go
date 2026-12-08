@@ -2,7 +2,7 @@ package spec
 
 import (
 	"encoding/json"
-	"github.com/nodahub/nodahub/internal/model"
+	"github.com/orbishub/orbishub/internal/model"
 )
 
 const TypeSingbox = "singbox"

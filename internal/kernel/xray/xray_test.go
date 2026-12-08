@@ -2,8 +2,8 @@ package xray
 
 import (
 	"encoding/json"
-	"github.com/nodahub/nodahub/internal/kernel/spec"
-	"github.com/nodahub/nodahub/internal/model"
+	"github.com/orbishub/orbishub/internal/kernel/spec"
+	"github.com/orbishub/orbishub/internal/model"
 	"strings"
 	"testing"
 )

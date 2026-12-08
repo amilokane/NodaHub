@@ -3,8 +3,8 @@ package hub
 import (
 	"encoding/json"
 	"github.com/go-chi/chi/v5"
-	"github.com/nodahub/nodahub/internal/model"
-	"github.com/nodahub/nodahub/internal/sub"
+	"github.com/orbishub/orbishub/internal/model"
+	"github.com/orbishub/orbishub/internal/sub"
 	"net/http"
 	"strconv"
 )

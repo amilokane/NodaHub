@@ -1,4 +1,4 @@
-{$NODAHUB_DOMAIN}:{$NODAHUB_HTTPS_PORT:443} {
+{$ORBISHUB_DOMAIN}:{$ORBISHUB_HTTPS_PORT:443} {
 	encode zstd gzip
 	reverse_proxy hub:8080
 }

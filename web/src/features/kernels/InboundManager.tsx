@@ -59,7 +59,7 @@ export function InboundManager({
   const [protocol, setProtocol] = useState("");
   const [search, setSearch] = useState("");
   const [view, setView] = useState<ListView>(() =>
-    localStorage.getItem("nodahub.inbounds.view") === "table"
+    localStorage.getItem("orbishub.inbounds.view") === "table"
       ? "table"
       : "cards",
   );
@@ -227,7 +227,7 @@ export function InboundManager({
             value={view}
             onChange={(next) => {
               setView(next);
-              localStorage.setItem("nodahub.inbounds.view", next);
+              localStorage.setItem("orbishub.inbounds.view", next);
             }}
           />
           <Button

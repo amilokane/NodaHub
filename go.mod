@@ -1,4 +1,4 @@
-module github.com/nodahub/nodahub
+module github.com/orbishub/orbishub
 
 go 1.27
 

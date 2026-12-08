@@ -41,7 +41,8 @@ async function previewBackup(file: File): Promise<BackupPreview | FileError> {
     const backup: unknown = JSON.parse(await file.text());
     if (
       !isRecord(backup) ||
-      backup.format !== "nodahub-backup" ||
+      (backup.format !== "orbishub-backup" &&
+        backup.format !== "nodahub-backup") ||
       (backup.schema_version !== 5 &&
         backup.schema_version !== 6 &&
         backup.schema_version !== 7) ||

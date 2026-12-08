@@ -1,7 +1,7 @@
 package db
 
 import (
-	"github.com/nodahub/nodahub/internal/model"
+	"github.com/orbishub/orbishub/internal/model"
 	"time"
 )
 

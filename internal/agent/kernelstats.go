@@ -15,8 +15,8 @@ import (
 	"strings"
 	"time"
 
-	wire "github.com/nodahub/nodahub/internal/agent/statswire"
-	"github.com/nodahub/nodahub/internal/crypto"
+	wire "github.com/orbishub/orbishub/internal/agent/statswire"
+	"github.com/orbishub/orbishub/internal/crypto"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/metadata"
@@ -111,7 +111,7 @@ func injectSingStats(cfg, exp object, version string, tags, users []string) erro
 	defer l.Close()
 	if hasNativeStats(version) {
 		services, _ := cfg["services"].([]any)
-		cfg["services"] = append(services, object{"type": "api", "tag": "nodahub-stats", "listen": "127.0.0.1", "listen_port": l.Addr().(*net.TCPAddr).Port, "secret": crypto.RandomHex(24)})
+		cfg["services"] = append(services, object{"type": "api", "tag": "orbishub-stats", "listen": "127.0.0.1", "listen_port": l.Addr().(*net.TCPAddr).Port, "secret": crypto.RandomHex(24)})
 	} else {
 		exp["v2ray_api"] = object{"listen": l.Addr().String(), "stats": object{"enabled": true, "inbounds": tags, "users": users}}
 	}
@@ -144,7 +144,7 @@ func (k *managed) stageStatsMigration(version string) (string, error) {
 	services, _ := cfg["services"].([]any)
 	isManagedAPI := func(v any) bool {
 		service, _ := v.(object)
-		return service["type"] == "api" && service["tag"] == "nodahub-stats"
+		return service["type"] == "api" && service["tag"] == "orbishub-stats"
 	}
 	native := slices.ContainsFunc(services, isManagedAPI)
 	_, legacy := exp["v2ray_api"]
@@ -198,7 +198,7 @@ type statConfig struct {
 
 func (cfg statConfig) endpoint() (address, secret string, native bool) {
 	for _, v := range cfg.Services {
-		if v.Type == "api" && v.Tag == "nodahub-stats" {
+		if v.Type == "api" && v.Tag == "orbishub-stats" {
 			return net.JoinHostPort(v.Listen, strconv.Itoa(v.Port)), v.Secret, true
 		}
 	}

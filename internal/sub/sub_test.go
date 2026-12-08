@@ -3,7 +3,7 @@ package sub
 import (
 	"encoding/base64"
 	"encoding/json"
-	"github.com/nodahub/nodahub/internal/model"
+	"github.com/orbishub/orbishub/internal/model"
 	"gopkg.in/yaml.v3"
 	"strings"
 	"testing"

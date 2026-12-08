@@ -8,8 +8,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/nodahub/nodahub/internal/model"
-	p "github.com/nodahub/nodahub/internal/protocol"
+	"github.com/orbishub/orbishub/internal/model"
+	p "github.com/orbishub/orbishub/internal/protocol"
 )
 
 func TestDelayedBatchAcrossMonthlyReset(t *testing.T) {
@@ -330,7 +330,7 @@ func TestDefaultCredentialAndPersonalDefaultAccounting(t *testing.T) {
 	}
 	entries := []p.TrafficReportPayload{
 		{UserIdentifier: "default", Upload: 11}, // pre-upgrade, ambiguous
-		{UserIdentifier: "@nodahub-relay:default", Upload: 17},
+		{UserIdentifier: "@orbishub-relay:default", Upload: 17},
 		{UserIdentifier: model.KernelStatsName(user.ID, user.Username), Upload: 5}, // old agent with new config
 		{UserID: user.ID, Upload: 7},
 	}

@@ -9,7 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/google/uuid"
-	"github.com/nodahub/nodahub/internal/model"
+	"github.com/orbishub/orbishub/internal/model"
 	"net"
 	"slices"
 	"strconv"
@@ -248,7 +248,7 @@ func Credentials(ctx RenderContext, i model.Inbound, c InboundConfig) []model.Us
 	if len(us) == 0 && (c.DefaultUUID != "" || c.ServerPassword != "") {
 		// Use the reserved service-identity namespace so even older agents
 		// reporting names cannot charge a real account named "default".
-		return []model.User{{Username: "@nodahub-relay:default", UUID: c.DefaultUUID, Password: c.ServerPassword}}
+		return []model.User{{Username: "@orbishub-relay:default", UUID: c.DefaultUUID, Password: c.ServerPassword}}
 	}
 	// SS2022 AES requires fixed-size identity keys. Preserve explicit PSKs and
 	// derive a method-sized identity from an ordinary generated user password.

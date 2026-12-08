@@ -16,27 +16,27 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nodahub/nodahub/internal/agent/drivers"
-	"github.com/nodahub/nodahub/internal/kernel"
-	"github.com/nodahub/nodahub/internal/model"
-	p "github.com/nodahub/nodahub/internal/protocol"
+	"github.com/orbishub/orbishub/internal/agent/drivers"
+	"github.com/orbishub/orbishub/internal/kernel"
+	"github.com/orbishub/orbishub/internal/model"
+	p "github.com/orbishub/orbishub/internal/protocol"
 )
 
-// Run with NODAHUB_TEST_SINGBOX and NODAHUB_TEST_XRAY pointing to real executables.
+// Run with ORBISHUB_TEST_SINGBOX and ORBISHUB_TEST_XRAY pointing to real executables.
 // The server, client and destination all use loopback.
 func TestLiveKernelAccounting(t *testing.T) {
-	clientBin := os.Getenv("NODAHUB_TEST_SINGBOX")
+	clientBin := os.Getenv("ORBISHUB_TEST_SINGBOX")
 	if clientBin == "" {
-		t.Skip("set NODAHUB_TEST_SINGBOX to run real kernel tests")
+		t.Skip("set ORBISHUB_TEST_SINGBOX to run real kernel tests")
 	}
 	for _, kind := range []string{"singbox", "xray"} {
 		t.Run(kind, func(t *testing.T) {
 			bin := clientBin
 			driver := drivers.Singbox
 			if kind == "xray" {
-				bin = os.Getenv("NODAHUB_TEST_XRAY")
+				bin = os.Getenv("ORBISHUB_TEST_XRAY")
 				if bin == "" {
-					t.Skip("set NODAHUB_TEST_XRAY")
+					t.Skip("set ORBISHUB_TEST_XRAY")
 				}
 				driver = drivers.Xray
 			}

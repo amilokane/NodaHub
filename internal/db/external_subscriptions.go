@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nodahub/nodahub/internal/model"
+	"github.com/orbishub/orbishub/internal/model"
 )
 
 const externalSubCols = `id,name,url,user_agent,tags,filter_info,force_insecure,enabled,sync_interval_minutes,last_synced_at,node_count,last_error,upload_bytes,download_bytes,total_bytes,expire_at,created_at,updated_at`

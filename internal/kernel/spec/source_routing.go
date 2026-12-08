@@ -7,7 +7,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/nodahub/nodahub/internal/model"
+	"github.com/orbishub/orbishub/internal/model"
 	"go4.org/netipx"
 )
 

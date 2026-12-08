@@ -15,20 +15,20 @@ import (
 	"sync"
 	"time"
 
-	p "github.com/nodahub/nodahub/internal/protocol"
+	p "github.com/orbishub/orbishub/internal/protocol"
 	"golang.org/x/sys/unix"
 )
 
 const runtimeDirectorySync = true
-const runDir = "/run/nodahub-tuning"
-const dataDir = "/var/lib/nodahub-tuning"
+const runDir = "/run/orbishub-tuning"
+const dataDir = "/var/lib/orbishub-tuning"
 
 // Serve is started by the optional privileged systemd service. The socket's
 // group comes from the service's Group= setting, not from a network request.
 func Serve(ctx context.Context, args []string) error {
 	uninstall := len(args) == 1 && args[0] == "--restore-on-uninstall"
 	if len(args) != 0 && !uninstall {
-		return errors.New("usage: nodahub tuning-helper [--restore-on-uninstall]")
+		return errors.New("usage: orbishub tuning-helper [--restore-on-uninstall]")
 	}
 	if os.Geteuid() != 0 {
 		return errors.New("tuning helper requires the host system service")

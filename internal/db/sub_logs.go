@@ -1,6 +1,6 @@
 package db
 
-import "github.com/nodahub/nodahub/internal/model"
+import "github.com/orbishub/orbishub/internal/model"
 
 // Check the token again when inserting so an in-flight request cannot attach a
 // log to a different account after a restore that reuses this user's ID.

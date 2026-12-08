@@ -10,9 +10,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nodahub/nodahub/internal/crypto"
-	"github.com/nodahub/nodahub/internal/model"
-	"github.com/nodahub/nodahub/internal/version"
+	"github.com/orbishub/orbishub/internal/crypto"
+	"github.com/orbishub/orbishub/internal/model"
+	"github.com/orbishub/orbishub/internal/version"
 	_ "modernc.org/sqlite"
 )
 

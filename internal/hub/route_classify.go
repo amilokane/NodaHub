@@ -9,7 +9,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/nodahub/nodahub/internal/model"
+	"github.com/orbishub/orbishub/internal/model"
 )
 
 type routeClassifier struct {

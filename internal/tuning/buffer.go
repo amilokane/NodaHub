@@ -11,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	p "github.com/nodahub/nodahub/internal/protocol"
+	p "github.com/orbishub/orbishub/internal/protocol"
 )
 
 var bufferFiles = map[string]string{

@@ -4,7 +4,7 @@ import (
 	"context"
 	"time"
 
-	"github.com/nodahub/nodahub/internal/kernel"
+	"github.com/orbishub/orbishub/internal/kernel"
 )
 
 const configRetryInterval = 5 * time.Second

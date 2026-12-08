@@ -1,6 +1,6 @@
 package db
 
-import "github.com/nodahub/nodahub/internal/model"
+import "github.com/orbishub/orbishub/internal/model"
 
 func (s *Store) AddNotificationLog(n model.NotificationLog) error {
 	_, err := s.DB.Exec(`INSERT INTO notification_logs(event_type,target_key,title,message,status,error,created_at)

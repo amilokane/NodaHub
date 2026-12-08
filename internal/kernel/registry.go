@@ -1,8 +1,8 @@
 package kernel
 
 import (
-	"github.com/nodahub/nodahub/internal/kernel/singbox"
-	"github.com/nodahub/nodahub/internal/kernel/xray"
+	"github.com/orbishub/orbishub/internal/kernel/singbox"
+	"github.com/orbishub/orbishub/internal/kernel/xray"
 	"slices"
 	"sync"
 )

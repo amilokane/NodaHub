@@ -15,7 +15,7 @@ import (
 	"testing"
 	"time"
 
-	p "github.com/nodahub/nodahub/internal/protocol"
+	p "github.com/orbishub/orbishub/internal/protocol"
 	"golang.org/x/net/proxy"
 )
 
@@ -146,9 +146,9 @@ func TestFullOutboxKeepsPendingAckAndRecordsLoss(t *testing.T) {
 }
 
 func TestSingboxTrafficWithRealKernel(t *testing.T) {
-	testRealKernel(t, "singbox", "NODAHUB_TEST_SINGBOX")
+	testRealKernel(t, "singbox", "ORBISHUB_TEST_SINGBOX")
 }
-func TestXrayTrafficWithRealKernel(t *testing.T) { testRealKernel(t, "xray", "NODAHUB_TEST_XRAY") }
+func TestXrayTrafficWithRealKernel(t *testing.T) { testRealKernel(t, "xray", "ORBISHUB_TEST_XRAY") }
 func testRealKernel(t *testing.T, kind, variable string) {
 	bin := os.Getenv(variable)
 	if bin == "" {

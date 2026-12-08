@@ -16,8 +16,8 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/nodahub/nodahub/internal/model"
-	p "github.com/nodahub/nodahub/internal/protocol"
+	"github.com/orbishub/orbishub/internal/model"
+	p "github.com/orbishub/orbishub/internal/protocol"
 	"golang.org/x/net/icmp"
 	"golang.org/x/net/ipv4"
 	"golang.org/x/net/ipv6"
@@ -28,7 +28,7 @@ const (
 	traceMaxHops        = 30
 	traceRounds         = 2
 	traceReplyWait      = 3 * time.Second
-	traceMarker         = "nodahub-trace"
+	traceMarker         = "orbishub-trace"
 	icmpV4Protocol      = 1
 	icmpV6Protocol      = 58
 )

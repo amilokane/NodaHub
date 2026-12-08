@@ -13,11 +13,11 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
-	"github.com/nodahub/nodahub/internal/db"
-	"github.com/nodahub/nodahub/internal/kernel/spec"
-	"github.com/nodahub/nodahub/internal/model"
-	"github.com/nodahub/nodahub/internal/notify"
-	"github.com/nodahub/nodahub/internal/sub"
+	"github.com/orbishub/orbishub/internal/db"
+	"github.com/orbishub/orbishub/internal/kernel/spec"
+	"github.com/orbishub/orbishub/internal/model"
+	"github.com/orbishub/orbishub/internal/notify"
+	"github.com/orbishub/orbishub/internal/sub"
 )
 
 func editExternalNode(raw json.RawMessage, n model.ExternalNode) (model.ExternalNode, error) {

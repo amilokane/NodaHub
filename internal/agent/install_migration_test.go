@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nodahub/nodahub/internal/agent/drivers"
+	"github.com/orbishub/orbishub/internal/agent/drivers"
 )
 
 type modernStatsDriver struct{ fakeDriver }
@@ -20,7 +20,7 @@ func (modernStatsDriver) Version(context.Context, string) (string, error) {
 }
 
 func TestMeteringMigration(t *testing.T) {
-	t.Setenv("NODAHUB_CHILD", "1")
+	t.Setenv("ORBISHUB_CHILD", "1")
 	for _, test := range []string{"upgrade and downgrade", "failed launch", "real upgrade"} {
 		t.Run(test, func(t *testing.T) {
 			var driver KernelDriver = modernStatsDriver{}
@@ -29,9 +29,9 @@ func TestMeteringMigration(t *testing.T) {
 				t.Fatal(err)
 			}
 			if test == "real upgrade" {
-				exe = os.Getenv("NODAHUB_TEST_SINGBOX")
+				exe = os.Getenv("ORBISHUB_TEST_SINGBOX")
 				if exe == "" {
-					t.Skip("set NODAHUB_TEST_SINGBOX to run the real upgrade")
+					t.Skip("set ORBISHUB_TEST_SINGBOX to run the real upgrade")
 				}
 				driver = drivers.Singbox
 				version, err := driver.Version(t.Context(), exe)
@@ -115,7 +115,7 @@ func TestMeteringMigration(t *testing.T) {
 					t.Fatal(err)
 				}
 				raw, err := os.ReadFile(path)
-				if err != nil || !bytes.Contains(raw, []byte(`"users":["in-3:id:37"]`)) || bytes.Contains(raw, []byte("nodahub-stats")) {
+				if err != nil || !bytes.Contains(raw, []byte(`"users":["in-3:id:37"]`)) || bytes.Contains(raw, []byte("orbishub-stats")) {
 					t.Fatalf("legacy stats registration after downgrade: %v", err)
 				}
 			}

@@ -11,8 +11,8 @@ import (
 	"time"
 
 	"github.com/gorilla/websocket"
-	"github.com/nodahub/nodahub/internal/config"
-	p "github.com/nodahub/nodahub/internal/protocol"
+	"github.com/orbishub/orbishub/internal/config"
+	p "github.com/orbishub/orbishub/internal/protocol"
 	"golang.org/x/net/icmp"
 	"golang.org/x/net/ipv4"
 	"golang.org/x/net/ipv6"
@@ -82,7 +82,7 @@ func TestTraceValidation(t *testing.T) {
 
 func TestMatchTraceReply(t *testing.T) {
 	const id, seq = 1234, 37
-	marker := []byte("nodahub-trace-test")
+	marker := []byte("orbishub-trace-test")
 	for _, host := range []string{"192.0.2.7", "2001:db8::7"} {
 		t.Run(host, func(t *testing.T) {
 			dst := netip.MustParseAddr(host)

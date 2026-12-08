@@ -4,11 +4,11 @@ umask 077
 
 die() { echo "$*" >&2; exit 1; }
 usage() { echo 'install-agent.sh [--bin FILE | --version VER] [--github-proxy URL] [--hub-url URL --node-token TOKEN [--data-dir DIR]] | --uninstall'; }
-repo="amilokane/NodaHub"
-unit=/etc/systemd/system/nodahub-agent.service
-conf=/etc/nodahub-agent.env
-target=/var/lib/nodahub-agent/bin/nodahub-agent
-symlink=/usr/local/bin/nodahub-agent
+repo="amilokane/OrbisHub"
+unit=/etc/systemd/system/orbishub-agent.service
+conf=/etc/orbishub-agent.env
+target=/var/lib/orbishub-agent/bin/orbishub-agent
+symlink=/usr/local/bin/orbishub-agent
 bin= version=latest gh_proxy= url= token= data= uninstall=false
 while (($#)); do
   case "$1" in
@@ -26,14 +26,14 @@ while (($#)); do
 done
 [[ $(uname -s) == Linux && $EUID == 0 ]] || die 'Run as root on Linux with systemd'
 if $uninstall; then
-  if [[ -f $unit ]]; then systemctl disable --now nodahub-agent.service; fi
+  if [[ -f $unit ]]; then systemctl disable --now orbishub-agent.service; fi
   rm -f -- "$unit" "$conf" "$target" "$symlink"
   systemctl daemon-reload
   echo 'Agent removed. Service account and data directory retained.'; exit 0
 fi
 case "$(uname -m)" in x86_64) arch=amd64 ;; aarch64|arm64) arch=arm64 ;; *) die 'Unsupported architecture' ;; esac
 if [[ -n $url || -n $token || -n $data || ! -f $conf ]]; then
-  data=${data:-/var/lib/nodahub-agent}
+  data=${data:-/var/lib/orbishub-agent}
   url_pattern='^(https?|wss?)://[][a-zA-Z0-9.:-]+(/[-a-zA-Z0-9_.~%/]*)?$'
   [[ $url =~ $url_pattern ]] || die 'Expected Hub base URL without credentials or query'
   [[ $token =~ ^[a-zA-Z0-9_.-]+$ ]] || die 'Invalid or missing node token'
@@ -52,7 +52,7 @@ cleanup() {
 }
 trap cleanup EXIT
 if [[ -z $bin ]]; then
-  local_bin="$(dirname "$0")/nodahub-linux-$arch"
+  local_bin="$(dirname "$0")/orbishub-linux-$arch"
   if [[ -f $local_bin ]]; then
     bin=$local_bin
   else
@@ -62,13 +62,13 @@ if [[ -z $bin ]]; then
     if [[ $version != latest && ! $version =~ ^v[0-9A-Za-z._-]+$ ]]; then
       die 'Version must be "latest" or a release tag like v1.0.8'
     fi
-    asset="nodahub-linux-$arch"
+    asset="orbishub-linux-$arch"
     if [[ $version == latest ]]; then
       base="https://github.com/$repo/releases/latest/download"
     else
       base="https://github.com/$repo/releases/download/$version"
     fi
-    dl_dir=$(mktemp -d /tmp/nodahub-agent-dl.XXXXXX)
+    dl_dir=$(mktemp -d /tmp/orbishub-agent-dl.XXXXXX)
     echo "Downloading $asset ($version)..."
     curl -fsSL --retry 3 "${gh_proxy}${base}/${asset}" -o "$dl_dir/$asset" ||
       die "Failed to download $asset from ${gh_proxy}${base}. Publish a GitHub Release or pass --bin."
@@ -82,40 +82,40 @@ if [[ -z $bin ]]; then
   fi
 fi
 [[ -f $bin ]] || die "Supply a trusted Linux $arch binary via --bin"
-if ! id nodahub-agent >/dev/null 2>&1; then
-  useradd --system --user-group --no-create-home --shell /usr/sbin/nologin nodahub-agent
+if ! id orbishub-agent >/dev/null 2>&1; then
+  useradd --system --user-group --no-create-home --shell /usr/sbin/nologin orbishub-agent
 fi
 if [[ -n $data ]]; then
   if [[ -e $data ]]; then
-    [[ -d $data && $(stat -c %U "$data") == nodahub-agent ]] || die 'Existing directory must belong to nodahub-agent'
+    [[ -d $data && $(stat -c %U "$data") == orbishub-agent ]] || die 'Existing directory must belong to orbishub-agent'
   else
-    install -d -m 0700 -o nodahub-agent -g nodahub-agent "$data"
+    install -d -m 0700 -o orbishub-agent -g orbishub-agent "$data"
   fi
 fi
-install -d -m 0750 -o nodahub-agent -g nodahub-agent /var/lib/nodahub-agent/bin
+install -d -m 0750 -o orbishub-agent -g orbishub-agent /var/lib/orbishub-agent/bin
 install -d /usr/local/bin
 stage=$(mktemp "${target}.XXXXXX")
 envtmp=$(mktemp "${conf}.XXXXXX")
-install -m 0755 -o nodahub-agent -g nodahub-agent -- "$bin" "$stage"
+install -m 0755 -o orbishub-agent -g orbishub-agent -- "$bin" "$stage"
 mv -f -- "$stage" "$target"
 ln -sfn "$target" "$symlink"
 if [[ -n $data ]]; then
-  printf 'NODAHUB_HUB_URL=%s\nNODAHUB_NODE_TOKEN=%s\nNODAHUB_DATA_DIR=%s\n' "$url" "$token" "$data" > "$envtmp"
+  printf 'ORBISHUB_HUB_URL=%s\nORBISHUB_NODE_TOKEN=%s\nORBISHUB_DATA_DIR=%s\n' "$url" "$token" "$data" > "$envtmp"
   mv -f -- "$envtmp" "$conf"
 fi
 cat > "$unit" <<'UNIT'
 [Unit]
-Description=NodaHub node agent
+Description=OrbisHub node agent
 After=network-online.target
 Wants=network-online.target
 
 [Service]
-User=nodahub-agent
-Group=nodahub-agent
+User=orbishub-agent
+Group=orbishub-agent
 AmbientCapabilities=CAP_NET_RAW CAP_NET_BIND_SERVICE
 CapabilityBoundingSet=CAP_NET_RAW CAP_NET_BIND_SERVICE
-EnvironmentFile=/etc/nodahub-agent.env
-ExecStart=/var/lib/nodahub-agent/bin/nodahub-agent agent
+EnvironmentFile=/etc/orbishub-agent.env
+ExecStart=/var/lib/orbishub-agent/bin/orbishub-agent agent
 Restart=on-failure
 RestartSec=2s
 UMask=0077
@@ -127,6 +127,6 @@ WantedBy=multi-user.target
 UNIT
 chmod 0644 "$unit"
 systemctl daemon-reload
-systemctl enable nodahub-agent.service
-systemctl restart nodahub-agent.service
-systemctl --no-pager status nodahub-agent.service
+systemctl enable orbishub-agent.service
+systemctl restart orbishub-agent.service
+systemctl --no-pager status orbishub-agent.service

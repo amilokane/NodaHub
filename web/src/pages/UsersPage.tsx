@@ -63,7 +63,7 @@ const filters = [
   "exhausted",
 ] as const;
 const sorts = ["newest", "usage", "expiry", "ips"] as const;
-const viewKey = "nodahub.users.view";
+const viewKey = "orbishub.users.view";
 const PAGE_SIZE = 25;
 type Sort = (typeof sorts)[number];
 

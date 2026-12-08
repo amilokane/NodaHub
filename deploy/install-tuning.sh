@@ -4,10 +4,10 @@ umask 077
 
 usage() { echo 'install-tuning.sh [--bin FILE] [--group GROUP] | --uninstall'; }
 die() { echo "$*" >&2; exit 1; }
-bin=/usr/local/bin/nodahub-agent
-group=nodahub-agent
-unit=/etc/systemd/system/nodahub-tuning.service
-target=/usr/local/libexec/nodahub-tuning
+bin=/usr/local/bin/orbishub-agent
+group=orbishub-agent
+unit=/etc/systemd/system/orbishub-tuning.service
+target=/usr/local/libexec/orbishub-tuning
 remove=false
 while (($#)); do
   case "$1" in
@@ -22,11 +22,11 @@ while (($#)); do
 done
 [[ $(uname -s) == Linux && $EUID == 0 ]] || die 'Run as root on Linux with systemd'
 if $remove; then
-  if [[ -f $unit ]]; then systemctl disable --now nodahub-tuning.service; fi
+  if [[ -f $unit ]]; then systemctl disable --now orbishub-tuning.service; fi
   # Keep the service available if restoration detects drift and needs attention.
   if [[ -x $target ]]; then
     if ! "$target" tuning-helper --restore-on-uninstall; then
-      [[ ! -f $unit ]] || systemctl enable --now nodahub-tuning.service
+      [[ ! -f $unit ]] || systemctl enable --now orbishub-tuning.service
       die 'Could not restore host settings. Inspect the helper journal before retrying.'
     fi
   fi
@@ -36,25 +36,25 @@ if $remove; then
   exit 0
 fi
 [[ $group =~ ^[a-z_][a-z0-9_-]*$ ]] && getent group "$group" >/dev/null || die 'Specify an existing local Agent access group'
-[[ -f $bin ]] || die 'Supply the trusted Linux NodaHub executable via --bin'
+[[ -f $bin ]] || die 'Supply the trusted Linux OrbisHub executable via --bin'
 for tool in tc ip; do command -v "$tool" >/dev/null || die "Install iproute2 ($tool required)"; done
 install -d -o root -g root -m 0755 /usr/local/libexec
-install -d -o root -g root -m 0700 /var/lib/nodahub-tuning
+install -d -o root -g root -m 0700 /var/lib/orbishub-tuning
 stage=$(mktemp "${target}.XXXXXX")
 unitstage=$(mktemp "${unit}.XXXXXX")
 trap 'rm -f -- "$stage" "$unitstage"' EXIT
 install -o root -g root -m 0755 "$bin" "$stage"
 cat > "$unitstage" <<UNIT
 [Unit]
-Description=NodaHub host network tuning helper
+Description=OrbisHub host network tuning helper
 After=network-online.target
 Wants=network-online.target
 
 [Service]
 User=root
 Group=$group
-ExecStart=/usr/local/libexec/nodahub-tuning tuning-helper
-RuntimeDirectory=nodahub-tuning
+ExecStart=/usr/local/libexec/orbishub-tuning tuning-helper
+RuntimeDirectory=orbishub-tuning
 RuntimeDirectoryMode=0750
 Restart=on-failure
 RestartSec=2
@@ -62,7 +62,7 @@ UMask=0077
 NoNewPrivileges=true
 CapabilityBoundingSet=CAP_NET_ADMIN
 ProtectSystem=strict
-ReadWritePaths=/var/lib/nodahub-tuning /run/nodahub-tuning
+ReadWritePaths=/var/lib/orbishub-tuning /run/orbishub-tuning
 ProtectKernelTunables=false
 # Read installed module names to detect BBR on modular kernels. Explicit
 # loading is prohibited; writing the allowlisted sysctl may autoload BBR.
@@ -79,6 +79,6 @@ chmod 0644 "$unitstage"
 mv -f "$stage" "$target"
 mv -f "$unitstage" "$unit"
 systemctl daemon-reload
-systemctl enable nodahub-tuning.service
-systemctl restart nodahub-tuning.service
-systemctl --no-pager status nodahub-tuning.service
+systemctl enable orbishub-tuning.service
+systemctl restart orbishub-tuning.service
+systemctl --no-pager status orbishub-tuning.service

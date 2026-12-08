@@ -14,7 +14,7 @@ import (
 	"strings"
 	"time"
 
-	p "github.com/nodahub/nodahub/internal/protocol"
+	p "github.com/orbishub/orbishub/internal/protocol"
 )
 
 const congestion = "net.ipv4.tcp_congestion_control"
@@ -252,7 +252,7 @@ func (linuxHost) set(ctx context.Context, s profile, key, value string) error {
 		return fmt.Errorf("unsupported tuning key or qdisc")
 	}
 	if value != "fq" && !s.OwnedQueue {
-		return fmt.Errorf("existing qdisc no longer belongs to NodaHub")
+		return fmt.Errorf("existing qdisc no longer belongs to OrbisHub")
 	}
 	// An administrator can attach filters to an implicit pfifo_fast root. Never
 	// replace a root that has them. Check before both forward and reverse writes.

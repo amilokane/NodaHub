@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nodahub/nodahub/internal/model"
+	"github.com/orbishub/orbishub/internal/model"
 )
 
 const relayCols = `id,name,mode,entry_inbound_id,exit_type,exit_inbound_id,exit_external_id,tags,enabled,sort_order,remark,created_at,updated_at`

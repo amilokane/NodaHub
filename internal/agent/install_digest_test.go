@@ -11,7 +11,7 @@ import (
 	"strings"
 	"testing"
 
-	p "github.com/nodahub/nodahub/internal/protocol"
+	p "github.com/orbishub/orbishub/internal/protocol"
 )
 
 type releaseTransport func(*http.Request) (*http.Response, error)

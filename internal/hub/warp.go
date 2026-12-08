@@ -15,7 +15,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nodahub/nodahub/internal/model"
+	"github.com/orbishub/orbishub/internal/model"
 )
 
 const defaultWarpRegisterURL = "https://api.cloudflareclient.com/v0a2158/reg"

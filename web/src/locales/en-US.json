@@ -169,7 +169,7 @@
     "protection": "Abuse protection",
     "sources": "Inbound source access control",
     "block_cn_inbound": "Block direct connections from mainland China",
-    "blockCnHint": "Applies to proxy inbounds. NodaHub automatically allows managed relay IPs. SSH and Agent management stay accessible.",
+    "blockCnHint": "Applies to proxy inbounds. OrbisHub automatically allows managed relay IPs. SSH and Agent management stay accessible.",
     "relay_whitelist_only": "Strict allowlist (relay IPs only)",
     "whitelistHint": "Permit only managed relay IPs and additional sources listed below.",
     "allowed_source_cidrs": "Additional allowed source IPs / CIDRs",
@@ -242,7 +242,7 @@
     "extraUnlocksHint": "Route different domain groups (e.g. AI vs streaming) through separate unlock outbounds.",
     "addExtraUnlock": "Add unlock rule"
   },
-  "brand": "NodaHub",
+  "brand": "OrbisHub",
   "relayUI": {
     "search": "Search routes, entries, exits or tags",
     "mode": "Route mode",
@@ -404,7 +404,7 @@
     "errors": {
       "extension": "Choose a .json backup file.",
       "size": "This backup exceeds 64 MiB.",
-      "format": "Choose a complete NodaHub JSON backup with schema version 5, 6 or 7."
+      "format": "Choose a complete OrbisHub JSON backup with schema version 5, 6 or 7."
     },
     "tables": {
       "nodes": "Hosts",
@@ -656,7 +656,7 @@
     "linuxOnly": "System tuning is available on Linux hosts.",
     "cannotCancel": "This operation has already moved past cancellation. Check its result.",
     "installService": "Set up the host service",
-    "systemdInstall": "For a systemd Agent installed with the NodaHub script, run this command from the repository root on the host.",
+    "systemdInstall": "For a systemd Agent installed with the OrbisHub script, run this command from the repository root on the host.",
     "verified": "Settings verified and saved.",
     "buffersRetained": "Kept existing TCP buffers because the delivery rate and RTT samples were unstable or unavailable, or memory was insufficient.",
     "noBufferLimits": "Kept existing TCP buffers because kernel limits were unavailable.",
@@ -1141,7 +1141,7 @@
       "exit_disabled": "Exit disabled"
     },
     "onboarding": {
-      "title": "Welcome to NodaHub · Initialize in 3 steps",
+      "title": "Welcome to OrbisHub · Initialize in 3 steps",
       "subtitle": "No managed hosts yet. Follow these steps to launch endpoints and subscriptions.",
       "progress": "{{done}} / {{total}} completed",
       "step1Title": "Add a host & deploy Agent",

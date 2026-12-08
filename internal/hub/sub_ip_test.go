@@ -5,7 +5,7 @@ import (
 	"net/netip"
 	"testing"
 
-	"github.com/nodahub/nodahub/internal/config"
+	"github.com/orbishub/orbishub/internal/config"
 )
 
 func TestSubscriptionClientIP(t *testing.T) {

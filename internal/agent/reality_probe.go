@@ -16,7 +16,7 @@ import (
 	"sync"
 	"time"
 
-	p "github.com/nodahub/nodahub/internal/protocol"
+	p "github.com/orbishub/orbishub/internal/protocol"
 )
 
 var (
@@ -72,7 +72,7 @@ func detectEgressCountry(ctx context.Context) string {
 			cancel()
 			continue
 		}
-		req.Header.Set("User-Agent", "NodaHub-Agent/1.0")
+		req.Header.Set("User-Agent", "OrbisHub-Agent/1.0")
 		resp, err := client.Do(req)
 		if err != nil {
 			cancel()

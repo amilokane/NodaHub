@@ -23,12 +23,12 @@ RUN sh deploy/build-binary.sh
 
 FROM alpine:3.21
 RUN apk add --no-cache ca-certificates tzdata \
-    && addgroup -S nodahub && adduser -S -G nodahub nodahub \
-    && mkdir -m 0700 /data && chown nodahub:nodahub /data
-COPY --from=build /out/nodahub /usr/local/bin/nodahub
-ENV NODAHUB_DATA_DIR=/data
-USER nodahub
+    && addgroup -S orbishub && adduser -S -G orbishub orbishub \
+    && mkdir -m 0700 /data && chown orbishub:orbishub /data
+COPY --from=build /out/orbishub /usr/local/bin/orbishub
+ENV ORBISHUB_DATA_DIR=/data
+USER orbishub
 VOLUME ["/data"]
 EXPOSE 8080
-ENTRYPOINT ["/usr/local/bin/nodahub"]
+ENTRYPOINT ["/usr/local/bin/orbishub"]
 CMD ["hub"]

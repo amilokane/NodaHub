@@ -10,7 +10,7 @@ import (
 
 // Older agents report kernel stats by name. Give an actual account called
 // "default" a stable identity distinct from older standalone credentials.
-const DefaultAccountStatsPrefix = "@nodahub-relay:account-"
+const DefaultAccountStatsPrefix = "@orbishub-relay:account-"
 
 func KernelStatsName(id int64, username string) string {
 	if id > 0 && username == "default" {

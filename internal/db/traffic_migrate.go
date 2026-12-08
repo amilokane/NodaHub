@@ -3,7 +3,7 @@ package db
 import (
 	"database/sql"
 
-	"github.com/nodahub/nodahub/internal/crypto"
+	"github.com/orbishub/orbishub/internal/crypto"
 )
 
 // Shared-password ciphers cannot revoke individual subscribers. Convert existing

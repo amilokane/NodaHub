@@ -532,7 +532,7 @@ export async function downloadBackup() {
   const disposition = res.headers.get("Content-Disposition") ?? "";
   const filename = /filename\s*=\s*(?:"([^"]+)"|([^;\s]+))/i.exec(disposition);
   const link = document.createElement("a");
-  link.download = filename?.[1] ?? filename?.[2] ?? "nodahub-backup.json";
+  link.download = filename?.[1] ?? filename?.[2] ?? "orbishub-backup.json";
   link.href = URL.createObjectURL(await res.blob());
   document.body.append(link);
   link.click();
@@ -548,7 +548,7 @@ export async function downloadAuditLogs(params: URLSearchParams) {
   const filename = /filename\s*=\s*(?:"([^"]+)"|([^;\s]+))/i.exec(disposition);
   const link = document.createElement("a");
   link.download =
-    filename?.[1] ?? filename?.[2] ?? `nodahub-audit-logs.${format}`;
+    filename?.[1] ?? filename?.[2] ?? `orbishub-audit-logs.${format}`;
   link.href = URL.createObjectURL(await res.blob());
   document.body.append(link);
   link.click();

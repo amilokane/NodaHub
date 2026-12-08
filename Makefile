@@ -3,12 +3,12 @@ export GOTOOLCHAIN := local
 EXE := $(if $(filter Windows_NT,$(OS)),.exe)
 COMMIT ?= $(shell git rev-parse HEAD)
 BUILD_TIME ?= $(shell node -p "new Date().toISOString()")
-VERSION_PKG := github.com/nodahub/nodahub/internal/version
+VERSION_PKG := github.com/orbishub/orbishub/internal/version
 VERSION_FLAG := $(if $(VERSION),-X $(VERSION_PKG).Version=$(VERSION))
 
 .PHONY: build web test lint clean
 build: web
-	go build -ldflags "$(VERSION_FLAG) -X $(VERSION_PKG).Commit=$(COMMIT) -X $(VERSION_PKG).BuildTime=$(BUILD_TIME)" -o bin/nodahub$(EXE) ./cmd/nodahub
+	go build -ldflags "$(VERSION_FLAG) -X $(VERSION_PKG).Commit=$(COMMIT) -X $(VERSION_PKG).BuildTime=$(BUILD_TIME)" -o bin/orbishub$(EXE) ./cmd/orbishub
 
 web:
 	pnpm --dir web install --frozen-lockfile

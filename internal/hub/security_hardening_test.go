@@ -5,9 +5,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nodahub/nodahub/internal/config"
-	"github.com/nodahub/nodahub/internal/db"
-	"github.com/nodahub/nodahub/internal/hub"
+	"github.com/orbishub/orbishub/internal/config"
+	"github.com/orbishub/orbishub/internal/db"
+	"github.com/orbishub/orbishub/internal/hub"
 	"path/filepath"
 )
 
@@ -77,11 +77,11 @@ func TestDashboardStripsSecrets(t *testing.T) {
 func TestEmbeddedInstallScriptsServed(t *testing.T) {
 	f := setup(t)
 	agentSh := f.request("GET", "/install/agent.sh", "", 200, nil)
-	if !strings.Contains(agentSh, "CAP_NET_BIND_SERVICE") || !strings.Contains(agentSh, "nodahub-agent.service") {
+	if !strings.Contains(agentSh, "CAP_NET_BIND_SERVICE") || !strings.Contains(agentSh, "orbishub-agent.service") {
 		t.Fatalf("unexpected /install/agent.sh response: %q", agentSh[:min(len(agentSh), 120)])
 	}
 	tuningSh := f.request("GET", "/install/tuning.sh", "", 200, nil)
-	if !strings.Contains(tuningSh, "nodahub-tuning.service") {
+	if !strings.Contains(tuningSh, "orbishub-tuning.service") {
 		t.Fatalf("unexpected /install/tuning.sh response")
 	}
 }

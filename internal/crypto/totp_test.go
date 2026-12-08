@@ -15,8 +15,8 @@ func TestTOTPAndRecoveryCodes(t *testing.T) {
 	if err != nil || norm != secret {
 		t.Fatalf("normalize failed: %q err=%v", norm, err)
 	}
-	uri := TOTPURI("NodaHub", "admin", secret)
-	if !strings.HasPrefix(uri, "otpauth://totp/NodaHub:admin?") || !strings.Contains(uri, "secret="+secret) {
+	uri := TOTPURI("OrbisHub", "admin", secret)
+	if !strings.HasPrefix(uri, "otpauth://totp/OrbisHub:admin?") || !strings.Contains(uri, "secret="+secret) {
 		t.Fatalf("unexpected URI: %s", uri)
 	}
 	now := time.Unix(1700000015, 0)

@@ -11,8 +11,8 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
-	"github.com/nodahub/nodahub/internal/model"
-	"github.com/nodahub/nodahub/internal/notify"
+	"github.com/orbishub/orbishub/internal/model"
+	"github.com/orbishub/orbishub/internal/notify"
 )
 
 // Decode only administrator-editable fields. Runtime state and credentials are server-owned.
@@ -298,16 +298,16 @@ func (s *Server) install(w http.ResponseWriter, r *http.Request) {
 	args := "agent --hub-url " + url + " --node-token " + n.Token
 	compose := fmt.Sprintf(`services:
   agent:
-    image: ghcr.io/amilokane/nodahub-agent:latest
+    image: ghcr.io/amilokane/orbishub-agent:latest
     restart: unless-stopped
     network_mode: host
     cap_add:
       - NET_RAW
       - NET_BIND_SERVICE
     environment:
-      NODAHUB_HUB_URL: %q
-      NODAHUB_NODE_TOKEN: %q
-      NODAHUB_DATA_DIR: /agent-data
+      ORBISHUB_HUB_URL: %q
+      ORBISHUB_NODE_TOKEN: %q
+      ORBISHUB_DATA_DIR: /agent-data
     volumes:
       - agent-data:/agent-data
 volumes:
@@ -318,10 +318,10 @@ volumes:
 		systemdCmd += " --github-proxy " + settings.GitHubProxy
 	}
 	dockerRunCmd := fmt.Sprintf(
-		"docker run -d --name nodahub-agent --restart unless-stopped --network host --cap-add NET_RAW --cap-add NET_BIND_SERVICE -e NODAHUB_HUB_URL=%s -e NODAHUB_NODE_TOKEN=%s -v nodahub-agent-data:/agent-data ghcr.io/amilokane/nodahub-agent:latest",
+		"docker run -d --name orbishub-agent --restart unless-stopped --network host --cap-add NET_RAW --cap-add NET_BIND_SERVICE -e ORBISHUB_HUB_URL=%s -e ORBISHUB_NODE_TOKEN=%s -v orbishub-agent-data:/agent-data ghcr.io/amilokane/orbishub-agent:latest",
 		url, n.Token,
 	)
-	reply(w, 200, model.InstallInfo{HubURL: url, NodeToken: n.Token, BinaryCmd: "nodahub " + args, SystemdCmd: systemdCmd, DockerRunCmd: dockerRunCmd, DockerCompose: compose})
+	reply(w, 200, model.InstallInfo{HubURL: url, NodeToken: n.Token, BinaryCmd: "orbishub " + args, SystemdCmd: systemdCmd, DockerRunCmd: dockerRunCmd, DockerCompose: compose})
 }
 
 var publicURLPattern = regexp.MustCompile(`^https?://[a-zA-Z0-9.\[\]:-]+(/[a-zA-Z0-9._~%/-]*)?$`)

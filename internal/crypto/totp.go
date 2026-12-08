@@ -122,9 +122,13 @@ func normalizeRecoveryCode(code string) string {
 	return s
 }
 
-func hashRecoveryCode(normalized string) string {
-	sum := sha256.Sum256([]byte("nodahub-recovery/v1:" + normalized))
+func hashRecoveryCodeWithPrefix(prefix, normalized string) string {
+	sum := sha256.Sum256([]byte(prefix + normalized))
 	return hex.EncodeToString(sum[:])
+}
+
+func hashRecoveryCode(normalized string) string {
+	return hashRecoveryCodeWithPrefix("orbishub-recovery/v1:", normalized)
 }
 
 func GenerateRecoveryCodes(count int) (plain []string, hashes []string, err error) {
@@ -156,9 +160,10 @@ func ConsumeRecoveryCode(hashes []string, code string) (remaining []string, ok b
 		return hashes, false
 	}
 	target := hashRecoveryCode(norm)
+	legacyTarget := hashRecoveryCodeWithPrefix("nodahub-recovery/v1:", norm)
 	idx := -1
 	for i, h := range hashes {
-		if EqualConstantTime(h, target) {
+		if EqualConstantTime(h, target) || EqualConstantTime(h, legacyTarget) {
 			idx = i
 		}
 	}

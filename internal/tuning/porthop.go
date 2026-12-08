@@ -7,8 +7,8 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/nodahub/nodahub/internal/kernel/spec"
-	p "github.com/nodahub/nodahub/internal/protocol"
+	"github.com/orbishub/orbishub/internal/kernel/spec"
+	p "github.com/orbishub/orbishub/internal/protocol"
 )
 
 type portHopHost interface {

@@ -15,11 +15,11 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
-	"github.com/nodahub/nodahub/internal/db"
-	"github.com/nodahub/nodahub/internal/kernel"
-	"github.com/nodahub/nodahub/internal/kernel/spec"
-	"github.com/nodahub/nodahub/internal/model"
-	"github.com/nodahub/nodahub/internal/sub"
+	"github.com/orbishub/orbishub/internal/db"
+	"github.com/orbishub/orbishub/internal/kernel"
+	"github.com/orbishub/orbishub/internal/kernel/spec"
+	"github.com/orbishub/orbishub/internal/model"
+	"github.com/orbishub/orbishub/internal/sub"
 )
 
 var errInvalidRelay = errors.New("invalid relay")
@@ -264,13 +264,13 @@ func nodeAvailable(n model.Node, now time.Time) bool {
 // exit gives it a different identity, even when IDs are reused after restore.
 func (s *Server) relayUser(r model.Relay) model.User {
 	mac := hmac.New(sha256.New, []byte(s.cfg.JWTSecret))
-	fmt.Fprintf(mac, "nodahub/relay/v1/%d/%d/%d", r.ID, *r.ExitInboundID, r.CreatedAt.UnixNano())
+	fmt.Fprintf(mac, "orbishub/relay/v1/%d/%d/%d", r.ID, *r.ExitInboundID, r.CreatedAt.UnixNano())
 	sum := mac.Sum(nil)
 	var id uuid.UUID
 	copy(id[:], sum)
 	id[6] = id[6]&0x0f | 0x40
 	id[8] = id[8]&0x3f | 0x80
-	return model.User{Username: "@nodahub-relay:" + id.String(), UUID: id.String(), Password: base64.RawURLEncoding.EncodeToString(sum[16:])}
+	return model.User{Username: "@orbishub-relay:" + id.String(), UUID: id.String(), Password: base64.RawURLEncoding.EncodeToString(sum[16:])}
 }
 
 func (s *Server) relayOutbounds(id int64, kind string) ([]spec.RelayOutbound, error) {

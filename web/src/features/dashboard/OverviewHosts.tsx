@@ -34,7 +34,7 @@ const filters = {
 } as const;
 type Filter = keyof typeof filters;
 type HostOverviewMode = "cards" | "table";
-const viewStorageKey = "nodahub.overview.hostsView";
+const viewStorageKey = "orbishub.overview.hostsView";
 
 type HealthTone = "healthy" | "warning" | "critical" | "muted";
 

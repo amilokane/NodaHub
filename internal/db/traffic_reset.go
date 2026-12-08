@@ -6,7 +6,7 @@ import (
 	"math"
 	"time"
 
-	"github.com/nodahub/nodahub/internal/model"
+	"github.com/orbishub/orbishub/internal/model"
 )
 
 // monthlyBoundary returns the latest scheduled midnight, including a missed

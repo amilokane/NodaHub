@@ -30,11 +30,11 @@ func TestCompareVersions(t *testing.T) {
 
 func TestParseChecksum(t *testing.T) {
 	valid := "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
-	sums := valid + "  nodahub-linux-amd64\n" + "abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789 *nodahub-linux-arm64\n"
-	if got := parseChecksum(sums, "nodahub-linux-amd64"); got != valid {
+	sums := valid + "  orbishub-linux-amd64\n" + "abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789 *orbishub-linux-arm64\n"
+	if got := parseChecksum(sums, "orbishub-linux-amd64"); got != valid {
 		t.Fatalf("got %q, want %q", got, valid)
 	}
-	if got := parseChecksum(sums, "nodahub-linux-arm64"); got == "" {
+	if got := parseChecksum(sums, "orbishub-linux-arm64"); got == "" {
 		t.Fatal("failed to parse binary-mode checksum entry")
 	}
 	if got := parseChecksum(sums, "missing"); got != "" {

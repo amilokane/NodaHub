@@ -17,12 +17,12 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/nodahub/nodahub/internal/model"
-	"github.com/nodahub/nodahub/internal/notify"
+	"github.com/orbishub/orbishub/internal/model"
+	"github.com/orbishub/orbishub/internal/notify"
 )
 
 const (
-	ReleaseRepo     = "amilokane/NodaHub"
+	ReleaseRepo     = "amilokane/OrbisHub"
 	RestartExitCode = 42
 	maxBinaryBytes  = 128 << 20
 )
@@ -64,7 +64,7 @@ func CanSelfUpgrade() (bool, string) {
 		exe = resolved
 	}
 	dir := filepath.Dir(exe)
-	probe, err := os.CreateTemp(dir, ".nodahub-upgrade-probe-*")
+	probe, err := os.CreateTemp(dir, ".orbishub-upgrade-probe-*")
 	if err != nil {
 		return false, "systemd-readonly"
 	}
@@ -166,7 +166,7 @@ func fetchRelease(ctx context.Context, client *http.Client, endpoint string) (Re
 	if err != nil {
 		return ReleaseInfo{}, err
 	}
-	req.Header.Set("User-Agent", "NodaHub-Updater")
+	req.Header.Set("User-Agent", "OrbisHub-Updater")
 	req.Header.Set("Accept", "application/vnd.github+json")
 	resp, err := client.Do(req)
 	if err != nil {
@@ -227,7 +227,7 @@ func DownloadAndReplaceSelf(ctx context.Context, client *http.Client, targetVers
 		exe = resolved
 	}
 	dir := filepath.Dir(exe)
-	asset := "nodahub-linux-" + runtime.GOARCH
+	asset := "orbishub-linux-" + runtime.GOARCH
 	base := "https://github.com/" + ReleaseRepo + "/releases/download/" + targetVersion
 
 	// Fetch official SHA256SUMS.txt (prefer direct GitHub, fallback to proxy if configured).
@@ -249,7 +249,7 @@ func DownloadAndReplaceSelf(ctx context.Context, client *http.Client, targetVers
 		return "", fmt.Errorf("no SHA256 entry for %s in SHA256SUMS.txt", asset)
 	}
 
-	tmp, err := os.CreateTemp(dir, ".nodahub-update-*.tmp")
+	tmp, err := os.CreateTemp(dir, ".orbishub-update-*.tmp")
 	if err != nil {
 		return "", fmt.Errorf("cannot write to %s: %w", dir, err)
 	}
@@ -266,7 +266,7 @@ func DownloadAndReplaceSelf(ctx context.Context, client *http.Client, targetVers
 		_ = tmp.Close()
 		return "", err
 	}
-	req.Header.Set("User-Agent", "NodaHub-Updater")
+	req.Header.Set("User-Agent", "OrbisHub-Updater")
 	resp, err := client.Do(req)
 	if err != nil {
 		_ = tmp.Close()
@@ -305,7 +305,7 @@ func fetchBytes(ctx context.Context, client *http.Client, rawURL string, limit i
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("User-Agent", "NodaHub-Updater")
+	req.Header.Set("User-Agent", "OrbisHub-Updater")
 	resp, err := client.Do(req)
 	if err != nil {
 		return nil, err

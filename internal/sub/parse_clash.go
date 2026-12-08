@@ -9,7 +9,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/nodahub/nodahub/internal/model"
+	"github.com/orbishub/orbishub/internal/model"
 	"gopkg.in/yaml.v3"
 )
 
@@ -108,7 +108,7 @@ var clashMappedKeys = map[string]bool{
 	"reality-opts": true, "obfs": true, "obfs-password": true,
 	"up": true, "down": true, "congestion-controller": true,
 	"ports": true, "hop-interval": true,
-	// Exclude group/proxy-chain references that may not exist in NodaHub templates.
+	// Exclude group/proxy-chain references that may not exist in OrbisHub templates.
 	"dialer-proxy": true,
 }
 

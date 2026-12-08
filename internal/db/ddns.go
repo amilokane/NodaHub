@@ -6,7 +6,7 @@ import (
 	"errors"
 	"time"
 
-	"github.com/nodahub/nodahub/internal/model"
+	"github.com/orbishub/orbishub/internal/model"
 )
 
 const ddnsSecretsSchema = `

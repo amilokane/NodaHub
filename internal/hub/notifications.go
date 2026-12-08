@@ -11,8 +11,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nodahub/nodahub/internal/model"
-	"github.com/nodahub/nodahub/internal/notify"
+	"github.com/orbishub/orbishub/internal/model"
+	"github.com/orbishub/orbishub/internal/notify"
 )
 
 func (s *Server) testNotification(w http.ResponseWriter, r *http.Request) {
@@ -55,7 +55,7 @@ func (s *Server) testNotification(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	sendErr, dbErr := s.sendNotification(r.Context(), cfg, model.NotificationLog{
-		EventType: "test", TargetKey: "test", Title: "NodaHub test notification", Message: "Telegram notifications are connected.",
+		EventType: "test", TargetKey: "test", Title: "OrbisHub test notification", Message: "Telegram notifications are connected.",
 	})
 	if dbErr != nil {
 		result(w, nil, dbErr)
@@ -184,7 +184,7 @@ func (s *Server) scheduleOfflineLocked(id int64) {
 			return
 		}
 		alert.timer = nil
-		alert.sent = s.notifyEvent("host_offline", fmt.Sprintf("node:%d", id), "NodaHub host offline",
+		alert.sent = s.notifyEvent("host_offline", fmt.Sprintf("node:%d", id), "OrbisHub host offline",
 			fmt.Sprintf("Host %s (#%d) disconnected.", node.Name, id), -1)
 	})
 }
@@ -201,7 +201,7 @@ func (s *Server) hostHelloLocked(id int64) {
 	}
 	go func() {
 		if <-alert.sent {
-			s.notifyEvent("host_online", fmt.Sprintf("node:%d", id), "NodaHub host online",
+			s.notifyEvent("host_online", fmt.Sprintf("node:%d", id), "OrbisHub host online",
 				fmt.Sprintf("Host #%d reconnected.", id), 0)
 		}
 	}()
@@ -235,7 +235,7 @@ func (s *Server) checkLatencyAlert(node model.Node, res model.NodeLatency, cfg m
 	}
 	for _, point := range res.Points {
 		if !point.OK || point.LatencyMs >= int64(cfg.LatencyThresholdMs) || point.LossPct >= float64(cfg.LossThresholdPct) {
-			s.notifyEvent("latency_alert", fmt.Sprintf("node:%d", node.ID), "NodaHub latency alert",
+			s.notifyEvent("latency_alert", fmt.Sprintf("node:%d", node.ID), "OrbisHub latency alert",
 				fmt.Sprintf("Host %s, probe %s: ok=%t, latency %d ms, loss %.1f%%.", node.Name, point.Name, point.OK, point.LatencyMs, point.LossPct), time.Duration(cfg.CooldownMinutes)*time.Minute)
 			return
 		}
@@ -261,16 +261,16 @@ func (s *Server) checkScheduledAlerts(now time.Time, nodes []model.Node) error {
 		if used < threshold {
 			return
 		}
-		level, title := "warn", "NodaHub traffic quota warning"
+		level, title := "warn", "OrbisHub traffic quota warning"
 		if used >= limit {
-			level, title = "full", "NodaHub traffic quota exhausted"
+			level, title = "full", "OrbisHub traffic quota exhausted"
 		}
 		s.notifyEvent("quota_alert", key+":"+level, title,
 			fmt.Sprintf("%s (%s) consumed %d of %d bytes.", name, key, used, limit), 24*time.Hour)
 	}
 	expiry := func(key, name string, at time.Time) {
 		if cfg.Events.ExpiryAlert && at.After(now) && !at.After(now.Add(7*24*time.Hour)) {
-			s.notifyEvent("expiry_alert", key, "NodaHub expiration reminder",
+			s.notifyEvent("expiry_alert", key, "OrbisHub expiration reminder",
 				fmt.Sprintf("%s (%s) expires at %s.", name, key, at.UTC().Format(time.RFC3339)), 24*time.Hour)
 		}
 	}

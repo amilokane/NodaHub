@@ -12,9 +12,9 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
-	"github.com/nodahub/nodahub/internal/crypto"
-	"github.com/nodahub/nodahub/internal/db"
-	"github.com/nodahub/nodahub/internal/model"
+	"github.com/orbishub/orbishub/internal/crypto"
+	"github.com/orbishub/orbishub/internal/db"
+	"github.com/orbishub/orbishub/internal/model"
 )
 
 type auditHandledKey struct{}
@@ -291,7 +291,7 @@ func (s *Server) setup2FA(w http.ResponseWriter, r *http.Request) {
 		result(w, nil, err)
 		return
 	}
-	const issuer = "NodaHub"
+	const issuer = "OrbisHub"
 	reply(w, http.StatusOK, map[string]any{
 		"secret":      secret,
 		"issuer":      issuer,
@@ -544,12 +544,12 @@ func (s *Server) exportAuditLogs(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	if format == "json" {
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
-		w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="nodahub-audit-logs-%s.json"`, stamp))
+		w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="orbishub-audit-logs-%s.json"`, stamp))
 		_ = json.NewEncoder(w).Encode(rows)
 		return
 	}
 	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
-	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="nodahub-audit-logs-%s.csv"`, stamp))
+	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="orbishub-audit-logs-%s.csv"`, stamp))
 	cw := csv.NewWriter(w)
 	_ = cw.Write([]string{"id", "time_utc", "actor", "action", "target", "client_ip", "status", "detail", "user_agent"})
 	for _, entry := range rows {

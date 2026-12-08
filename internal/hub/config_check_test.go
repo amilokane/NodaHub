@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nodahub/nodahub/internal/db"
+	"github.com/orbishub/orbishub/internal/db"
 )
 
 func TestFailedConfigDiscoveryReleasesPeer(t *testing.T) {
