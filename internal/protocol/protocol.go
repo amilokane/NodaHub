@@ -32,6 +32,26 @@ const TrafficReport = "traffic_report"
 // A distinct message type prevents older Hubs from booking retried reports twice.
 const TrafficBatch = "traffic_batch"
 const TrafficCommitted = "traffic_committed"
+const AccessLogBatch = "access_log_batch"
+
+type AccessLogEntry struct {
+	KernelType     string `json:"kernel_type"`
+	InboundTag     string `json:"inbound_tag"`
+	UserID         int64  `json:"user_id,omitempty"`
+	UserIdentifier string `json:"user_identifier,omitempty"`
+	Protocol       string `json:"protocol,omitempty"`
+	Network        string `json:"network,omitempty"`
+	SourceIP       string `json:"source_ip,omitempty"`
+	TargetHost     string `json:"target_host"`
+	TargetPort     int    `json:"target_port,omitempty"`
+	Outbound       string `json:"outbound,omitempty"`
+	HitCount       int    `json:"hit_count,omitempty"`
+	OccurredAt     int64  `json:"occurred_at"`
+}
+
+type AccessLogBatchPayload struct {
+	Entries []AccessLogEntry `json:"entries"`
+}
 
 type TrafficBatchPayload struct {
 	Stream   string                 `json:"stream"`
@@ -77,6 +97,7 @@ type HelloPayload struct {
 	SupportsRealityProbe  bool                         `json:"supports_reality_probe,omitempty"`
 	SupportsUnlockProbe   bool                         `json:"supports_unlock_probe,omitempty"`
 	SupportsIPDetect      bool                         `json:"supports_ip_detect,omitempty"`
+	SupportsAccessLog     bool                         `json:"supports_access_log,omitempty"`
 	AgentVersion          string                       `json:"agent_version"`
 	OS                    string                       `json:"os"`
 	Arch                  string                       `json:"arch"`

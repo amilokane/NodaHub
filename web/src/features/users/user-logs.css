@@ -1,0 +1,247 @@
+.userLogsWrap {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+}
+
+.userLogsHeaderBar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 14px;
+}
+
+.userLogsHeaderBar .segmented button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.userLogsActiveFilter {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 10px;
+  border-radius: 99px;
+  border: 1px solid color-mix(in oklch, var(--info) 38%, var(--border));
+  background: color-mix(in oklch, var(--info) 10%, var(--card));
+  color: color-mix(in oklch, var(--info) 74%, var(--foreground));
+  font-size: 12px;
+  font-weight: 550;
+}
+
+.userLogsActiveFilter button {
+  display: inline-grid;
+  place-items: center;
+  padding: 2px;
+  border: 0;
+  border-radius: 99px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+
+.userLogsActiveFilter button:hover {
+  background: color-mix(in oklch, currentColor 14%, transparent);
+}
+
+.userLogsSection {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+
+.userAccessStats {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0;
+  padding: 12px 0;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--card);
+  box-shadow: var(--shadow-card);
+  font-variant-numeric: tabular-nums;
+}
+
+.userAccessStats > div {
+  padding-inline: 18px;
+}
+
+.userAccessStats > div + div {
+  border-inline-start: 1px solid var(--border);
+}
+
+.userAccessStats dt {
+  font-size: 12px;
+  color: var(--muted-foreground);
+}
+
+.userAccessStats dd {
+  margin: 4px 0 0;
+  font-size: 20px;
+  font-weight: 650;
+  line-height: 1.2;
+}
+
+.userLogsToolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.userLogsToolbar select {
+  min-width: 128px;
+}
+
+.userLogsSearch {
+  flex: 1 1 210px;
+  min-width: 180px;
+}
+
+.userLogsActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-inline-start: auto;
+}
+
+.userLogsEmptyCard {
+  padding: clamp(28px, 5vw, 56px) 20px;
+}
+
+.userLogsTableWrap {
+  box-shadow: var(--shadow-card);
+}
+
+.userLogsTable,
+.userAccessTable {
+  font-size: 12.5px;
+}
+
+.userLogsTimeCell {
+  white-space: nowrap;
+}
+
+.userLogsTimeCell small {
+  display: block;
+  margin-top: 2px;
+  font-size: 11px;
+  color: var(--muted-foreground);
+}
+
+.userLogUserLink {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--foreground);
+  font: inherit;
+  font-weight: 600;
+  text-align: start;
+  cursor: pointer;
+}
+
+.userLogUserLink:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.userLogDeletedUser {
+  color: var(--muted-foreground);
+}
+
+.userLogActionLabel {
+  font-weight: 550;
+  white-space: nowrap;
+}
+
+.userLogsDetailCell {
+  min-width: 220px;
+  max-width: 420px;
+  overflow-wrap: anywhere;
+  color: var(--muted-foreground);
+}
+
+.userLogSubDetail {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.userLogsActorCell {
+  white-space: nowrap;
+}
+
+.userLogsActorCell span {
+  display: block;
+  font-weight: 500;
+}
+
+.userLogsActorCell code {
+  font-size: 11.5px;
+  color: var(--muted-foreground);
+}
+
+.userLogsIpCell {
+  white-space: nowrap;
+  font-size: 12px;
+}
+
+.userLogsTargetCell {
+  min-width: 200px;
+  max-width: 340px;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+  color: var(--foreground);
+}
+
+.userLogsNodeCell strong {
+  display: block;
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.userLogsNodeCell small {
+  display: block;
+  margin-top: 2px;
+  font-size: 11px;
+  color: var(--muted-foreground);
+}
+
+.userLogsRouteBadges {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+}
+
+.userLogsFooter {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 12px;
+}
+
+@media (max-width: 640px) {
+  .userAccessStats {
+    grid-template-columns: 1fr;
+    gap: 10px;
+    padding: 12px 14px;
+  }
+  .userAccessStats > div {
+    padding-inline: 0;
+  }
+  .userAccessStats > div + div {
+    border-inline-start: 0;
+    border-top: 1px solid var(--border);
+    padding-top: 10px;
+  }
+  .userLogsActions {
+    margin-inline-start: 0;
+  }
+}

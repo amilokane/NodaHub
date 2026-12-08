@@ -3,12 +3,14 @@ package hub
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"sort"
 	"strconv"
 	"time"
 
 	"github.com/orbishub/orbishub/internal/db"
+	"github.com/orbishub/orbishub/internal/notify"
 	p "github.com/orbishub/orbishub/internal/protocol"
 )
 
@@ -54,6 +56,20 @@ func (s *Server) bookBatch(id int64, q *peer, env p.Envelope) bool {
 	return q.c.WriteJSON(ack) == nil
 }
 func (s *Server) enforce(id int64, c db.Crossing) {
+	for i, uid := range c.UserIDs {
+		uname := ""
+		if i < len(c.Users) {
+			uname = c.Users[i]
+		}
+		detail := "已达到流量配额上限，已断开现有连接并暂停代理访问"
+		if u, err := s.store.GetUser(uid); err == nil {
+			uname = u.Username
+			if u.TrafficLimit > 0 {
+				detail = fmt.Sprintf("流量配额已耗尽（%s / %s），已暂停代理访问", notify.FormatBytes(u.TrafficUsed), notify.FormatBytes(u.TrafficLimit))
+			}
+		}
+		s.recordUserActivity(nil, uid, uname, "system", "quota_exhausted", detail)
+	}
 	ins, e := s.store.ListAllInbounds()
 	if e != nil {
 		return

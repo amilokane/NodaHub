@@ -365,6 +365,7 @@ func NewServer(cfg config.HubConfig, store *db.Store, webFS fs.FS) *Server {
 	a.Post("/api/system/update", s.triggerSystemUpdate)
 	a.Post("/api/nodes/{id}/upgrade", s.upgradeNodeAgent)
 	a.Post("/api/notifications/test", s.testNotification)
+	a.Get("/api/notifications/preview", s.previewNotifications)
 	a.Get("/api/notifications/logs", s.notificationLogs)
 	a.Get("/api/backup/export", s.exportBackup)
 	a.Post("/api/backup/restore", s.restoreBackup)

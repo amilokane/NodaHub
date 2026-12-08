@@ -39,6 +39,7 @@ type peer struct {
 	supportsRealityProbe bool // guarded by WSManager.mu
 	supportsUnlockProbe  bool // guarded by WSManager.mu
 	supportsIPDetect     bool // guarded by WSManager.mu
+	supportsAccessLog    bool // guarded by WSManager.mu
 	maxConfigBytes       int  // advertised by Hello, guarded by WSManager.mu
 	stopping             bool
 }
@@ -414,7 +415,7 @@ func (s *Server) receive(id int64, q *peer, env p.Envelope) bool {
 	// A restore can reuse a node ID with different credentials. Finish each
 	// write from an authenticated peer before replacing those rows.
 	switch env.Type {
-	case p.Hello, p.Heartbeat, p.TrafficReport, p.TrafficBatch:
+	case p.Hello, p.Heartbeat, p.TrafficReport, p.TrafficBatch, p.AccessLogBatch:
 		s.gate.Lock()
 		defer s.gate.Unlock()
 	}
@@ -424,7 +425,7 @@ func (s *Server) receive(id int64, q *peer, env p.Envelope) bool {
 	var metrics *p.HeartbeatPayload
 	var firstHello bool
 	var maxConfigBytes int
-	var supportsStop, supportsTuning, supportsTrace, supportsUpgrade, supportsRealityProbe, supportsUnlockProbe, supportsIPDetect bool
+	var supportsStop, supportsTuning, supportsTrace, supportsUpgrade, supportsRealityProbe, supportsUnlockProbe, supportsIPDetect, supportsAccessLog bool
 	switch env.Type {
 	case p.Hello:
 		var h p.HelloPayload
@@ -439,6 +440,7 @@ func (s *Server) receive(id int64, q *peer, env p.Envelope) bool {
 		supportsRealityProbe = h.SupportsRealityProbe
 		supportsUnlockProbe = h.SupportsUnlockProbe
 		supportsIPDetect = h.SupportsIPDetect
+		supportsAccessLog = h.SupportsAccessLog
 		maxConfigBytes = h.MaxConfigMessageBytes
 	case p.Heartbeat:
 		var h p.HeartbeatPayload
@@ -478,6 +480,7 @@ func (s *Server) receive(id int64, q *peer, env p.Envelope) bool {
 		q.supportsRealityProbe = supportsRealityProbe
 		q.supportsUnlockProbe = supportsUnlockProbe
 		q.supportsIPDetect = supportsIPDetect
+		q.supportsAccessLog = supportsAccessLog
 		q.maxConfigBytes = maxConfigBytes
 		if firstHello && !retired {
 			s.hostHelloLocked(id)
@@ -488,6 +491,9 @@ func (s *Server) receive(id int64, q *peer, env p.Envelope) bool {
 	case p.TrafficReport:
 		m.mu.Unlock()
 		return s.traffic(id, env.Payload)
+	case p.AccessLogBatch:
+		m.mu.Unlock()
+		return s.recordAccessLogs(id, env.Payload)
 	case p.CommandAck, p.ConfigAck, p.LogsAck, p.ProbeLatencyAck, p.ProbeRealitySNIAck, p.ProbeUnlockAck, p.DetectPublicIPAck, p.TraceRouteAck, p.HostTuningAck, p.Pong:
 		if ch := q.pending[env.RequestID]; ch != nil {
 			select {

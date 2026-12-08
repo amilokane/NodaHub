@@ -449,7 +449,7 @@ func (s *Store) RestoreBackup(ctx context.Context, b *Backup, connectedTokens ..
 	if err := retainStopTokens(ctx, tx, b.Data.Nodes, connectedTokens); err != nil {
 		return err
 	}
-	for _, name := range []string{"relays", "external_nodes", "external_subscriptions", "inbounds", "node_kernels", "node_latency_latest", "node_latency_history", "node_routes", "node_unlock_probes", "node_ddns_secrets", "traffic_hourly", "sub_pull_logs", "nodes", "certificates", "users", "sub_templates", "settings"} {
+	for _, name := range []string{"relays", "external_nodes", "external_subscriptions", "inbounds", "node_kernels", "node_latency_latest", "node_latency_history", "node_routes", "node_unlock_probes", "node_ddns_secrets", "traffic_hourly", "sub_pull_logs", "user_activity_logs", "user_access_logs", "nodes", "certificates", "users", "sub_templates", "settings"} {
 		if _, err := tx.ExecContext(ctx, "DELETE FROM "+name); err != nil {
 			return err
 		}

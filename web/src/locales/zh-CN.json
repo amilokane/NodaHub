@@ -95,6 +95,7 @@
       "portal": "打开自助门户",
       "moreNamed": "{{name}} 的更多操作",
       "audit": "查看拉取记录",
+      "logs": "查看用户日志",
       "disable": "停用用户",
       "enable": "启用用户",
       "resetToken": "重置订阅令牌",
@@ -138,6 +139,78 @@
       "previous": "上一页",
       "page": "第 {{page}} / {{total}} 页",
       "next": "下一页"
+    },
+    "tabs": {
+      "list": "用户列表",
+      "logs": "用户日志"
+    },
+    "logs": {
+      "activityTab": "活动与操作日志",
+      "accessTab": "代理访问日志",
+      "filteredUser": "当前筛选用户：{{name}}",
+      "allUsers": "全部用户",
+      "allNodes": "全部主机",
+      "allNetworks": "全部协议",
+      "searchActivityPlaceholder": "搜索用户名、操作人、IP、客户端或详情…",
+      "searchAccessPlaceholder": "搜索目标域名、目标 IP、来源 IP、出站或用户…",
+      "categories": {
+        "all": "全部类型",
+        "admin": "管理变更",
+        "sub": "订阅拉取",
+        "system": "系统事件"
+      },
+      "ranges": {
+        "1h": "最近 1 小时",
+        "24h": "最近 24 小时",
+        "7d": "最近 7 天",
+        "30d": "最近 30 天",
+        "all": "全部时间"
+      },
+      "actions": {
+        "create": "创建用户",
+        "update": "编辑配置",
+        "enable": "启用账号",
+        "disable": "停用账号",
+        "renew": "续期有效期",
+        "add_traffic": "增加配额",
+        "reset_traffic": "重置流量",
+        "reset_token": "重置订阅令牌",
+        "reset_credentials": "重置连接凭据",
+        "policy": "修改访问策略",
+        "delete": "删除用户",
+        "pull": "拉取订阅",
+        "monthly_reset": "月度自动重置",
+        "quota_warn": "流量配额预警",
+        "quota_exhausted": "流量配额耗尽",
+        "expiry_remind": "到期提醒"
+      },
+      "columns": {
+        "time": "时间",
+        "user": "用户",
+        "category": "分类",
+        "event": "事件",
+        "detail": "详情",
+        "actorIp": "操作人 / IP",
+        "sourceIp": "来源 IP",
+        "target": "目标地址",
+        "nodeInbound": "节点 / 入站",
+        "route": "协议 / 出站",
+        "hits": "次数"
+      },
+      "stats": {
+        "connections": "累计连接次数",
+        "targets": "访问目标数",
+        "sourceIps": "来源 IP 数"
+      },
+      "subPullSummary": "{{format}} · {{count}} 个节点",
+      "emptyActivity": "暂无匹配的用户活动日志",
+      "emptyActivityHint": "管理员对用户的增删改、续期、重置，以及用户订阅拉取和系统事件都会自动记录在此。",
+      "emptyAccess": "暂无代理访问连接日志",
+      "emptyAccessHint": "升级后的节点 Agent 运行 sing-box 或 Xray 时，会自动汇总上报用户的代理访问连接记录（默认保留 7 天）。",
+      "showing": "已显示 {{shown}} / 共 {{total}} 条",
+      "loadMore": "加载更多",
+      "exported": "用户日志已导出",
+      "viewFullLogs": "完整用户日志"
     }
   },
   "hostAccess": {
@@ -382,7 +455,16 @@
       "test": "测试消息"
     },
     "sent": "已发送",
-    "failed": "失败"
+    "failed": "失败",
+    "preview": {
+      "title": "消息卡片效果预览",
+      "desc": "实时预览升级后的中文 HTML 结构化卡片在 Telegram 中的呈现效果，阈值改动会同步反映到示例卡片。",
+      "botName": "OrbisHub 告警机器人",
+      "formatBadge": "HTML 卡片",
+      "showSource": "查看 HTML 源码",
+      "hideSource": "返回卡片预览",
+      "error": "加载预览失败：{{detail}}"
+    }
   },
   "backupSettings": {
     "exportTitle": "导出数据备份",

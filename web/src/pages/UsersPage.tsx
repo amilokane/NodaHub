@@ -7,6 +7,8 @@ import {
   ChevronRight,
   ListFilter,
   Plus,
+  ScrollText,
+  Users,
   X,
 } from "lucide-react";
 import { useEffect, useState } from "react";
@@ -40,6 +42,7 @@ import { status } from "../features/subscription";
 import type { UserConfirmAction } from "../features/users/UserActions";
 import { type BatchChange, UserBatchBar } from "../features/users/UserBatchBar";
 import UserForm from "../features/users/UserForm";
+import { type UserLogView, UserLogsTab } from "../features/users/UserLogsTab";
 import UserPullLogsModal from "../features/users/UserPullLogsModal";
 import { UserShareModal } from "../features/users/UserShareModal";
 import { UserTrafficDrawer } from "../features/users/UserTrafficDrawer";
@@ -101,6 +104,12 @@ export default function UsersPage() {
     ]),
   );
   const term = params.get("q") ?? "";
+  const activeTab = params.get("tab") === "logs" ? "logs" : "list";
+  const logView: UserLogView =
+    params.get("log_view") === "access" ? "access" : "activity";
+  const rawLogUser = Number(params.get("user_id") ?? "");
+  const logUserId =
+    Number.isInteger(rawLogUser) && rawLogUser > 0 ? rawLogUser : undefined;
   const filter =
     filters.find((value) => value === params.get("status")) ?? "all";
   const policyFilter =
@@ -244,6 +253,40 @@ export default function UsersPage() {
     if (key) next.set(key, String(user?.id ?? 1));
     setParams(next, { replace: true });
   }
+  function switchTab(tab: "list" | "logs") {
+    const next = new URLSearchParams(params);
+    for (const name of ["create", "edit", "audit", "user"]) next.delete(name);
+    if (tab === "logs") {
+      next.set("tab", "logs");
+    } else {
+      next.delete("tab");
+      next.delete("log_view");
+      next.delete("user_id");
+    }
+    setParams(next, { replace: true });
+  }
+  function openUserLogs(user: User, view?: UserLogView) {
+    const next = new URLSearchParams(params);
+    for (const name of ["create", "edit", "audit", "user"]) next.delete(name);
+    next.set("tab", "logs");
+    next.set("user_id", String(user.id));
+    if (view) next.set("log_view", view);
+    setParams(next, { replace: true });
+  }
+  function setLogView(view: UserLogView) {
+    const next = new URLSearchParams(params);
+    next.set("tab", "logs");
+    if (view === "access") next.set("log_view", "access");
+    else next.delete("log_view");
+    setParams(next, { replace: true });
+  }
+  function setLogUserId(id?: number) {
+    const next = new URLSearchParams(params);
+    next.set("tab", "logs");
+    if (id) next.set("user_id", String(id));
+    else next.delete("user_id");
+    setParams(next, { replace: true });
+  }
   function setFilters(changes: Record<string, string>) {
     const next = new URLSearchParams(params);
     for (const [key, value] of Object.entries(changes)) {
@@ -311,6 +354,7 @@ export default function UsersPage() {
     settings: settings.data,
     onEdit: (user: User) => setLinkedView("edit", user),
     onAudit: (user: User) => setLinkedView("audit", user),
+    onLogs: (user: User) => openUserLogs(user),
     onShare: setShareUser,
     onTraffic: (user: User) => setLinkedView("user", user),
     onQuickChange: (user: User, change: QuickChange) =>
@@ -347,164 +391,203 @@ export default function UsersPage() {
           {t("newUser")}
         </Button>
       </PageHeader>
-      <div className="managementToolbar usersToolbar">
-        <SearchBox
-          label={t("userSearch")}
-          value={term}
-          onChange={(q) => setFilters({ q })}
-        />
-        <div className="toolbarGroup usersToolbarControls">
-          <ActionMenu
-            aria-label={t("usersUI.display.policy")}
-            trigger={
-              <>
-                <ListFilter size={15} />
-                {t(`usersUI.policyFilter.${policyFilter}`)}
-                <ChevronDown size={12} />
-              </>
-            }
-            groups={[
-              policyFilters.map((value) => ({
-                id: value,
-                label: t(`usersUI.policyFilter.${value}`),
-                icon: policyFilter === value ? <Check size={14} /> : undefined,
-                onSelect: () =>
-                  setFilters({ policy: value === "any" ? "" : value }),
-              })),
-            ]}
-          />
-          <ActionMenu
-            aria-label={t("usersUI.sortLabel")}
-            trigger={
-              <>
-                <ArrowDownWideNarrow size={15} />
-                {t(`usersUI.sort.${sort}`)}
-                <ChevronDown size={12} />
-              </>
-            }
-            groups={[
-              sorts.map((value) => ({
-                id: value,
-                label: t(`usersUI.sort.${value}`),
-                icon: sort === value ? <Check size={14} /> : undefined,
-                onSelect: () =>
-                  setFilters({ sort: value === "newest" ? "" : value }),
-              })),
-            ]}
-          />
-          <ViewSwitch
-            value={view}
-            onChange={(next) => {
-              setView(next);
-              localStorage.setItem(viewKey, next);
-            }}
-          />
-        </div>
-      </div>
-      <fieldset
-        className="hostPills usersFilters"
-        aria-label={t("usersUI.filterLabel")}
-        aria-busy={users.isFetching}
-      >
-        {filters.map((value) => (
-          <button
-            type="button"
-            key={value}
-            aria-pressed={filter === value}
-            onClick={() => setFilters({ status: value === "all" ? "" : value })}
-          >
-            {value !== "all" && (
-              <span
-                aria-hidden="true"
-                className="statusDot"
-                data-status={value}
-              />
-            )}
-            {value === "expiring"
-              ? t("usersUI.status.expiring", "Expiring within 14 days")
-              : t(`usersUI.status.${value}`)}
-            <span className="pillCount">
-              {users.data ? counts[value] : "–"}
-            </span>
-          </button>
-        ))}
-      </fieldset>
-      {allSelectedUsers.length > 0 && (
-        <UserBatchBar
-          users={allSelectedUsers}
-          hiddenSelectedCount={hiddenSelectedCount}
-          busy={busy}
-          onClear={() => setSelected(new Set())}
-          onRun={(targets, change) => batch.mutate({ targets, change })}
-        />
-      )}
-      {settings.error && (
-        <ErrorState error={settings.error} retry={settings.refetch} />
-      )}
-      {users.error ? (
-        <ErrorState error={users.error} retry={users.refetch} />
-      ) : !users.data ? (
-        <Skeleton />
-      ) : !visible.length ? (
-        <div className="usersEmpty">
-          <EmptyState
-            title={t(allUsers.length ? "usersUI.noMatches" : "usersUI.empty")}
-            desc={t(
-              allUsers.length ? "usersUI.noMatchesHint" : "usersUI.emptyHint",
-            )}
-          />
-          {allUsers.length ? (
-            <Button
-              className="sm"
-              onClick={() => setFilters({ status: "", policy: "", q: "" })}
-            >
-              <X size={14} aria-hidden="true" />
-              {t("usersUI.clear")}
-            </Button>
-          ) : (
-            <Button
-              className="primary sm"
-              onClick={() => setLinkedView("create")}
-            >
-              <Plus size={14} aria-hidden="true" />
-              {t("newUser")}
-            </Button>
-          )}
-        </div>
-      ) : view === "table" ? (
-        <UserTable {...viewProps} />
-      ) : (
-        <UserCards {...viewProps} />
-      )}
-      {pageCount > 1 && (
-        <nav
-          className="userPagination"
-          aria-label={t("usersUI.pagination.label", "User list pages")}
+      <nav className="usersTabs" aria-label={t("users")}>
+        <button
+          type="button"
+          aria-current={activeTab === "list" ? "page" : undefined}
+          onClick={() => switchTab("list")}
         >
-          <Button
-            className="sm"
-            disabled={currentPage === 1}
-            onClick={() => setPage(currentPage - 1)}
+          <Users size={15} aria-hidden="true" />
+          {t("usersUI.tabs.list")}
+        </button>
+        <button
+          type="button"
+          aria-current={activeTab === "logs" ? "page" : undefined}
+          onClick={() => switchTab("logs")}
+        >
+          <ScrollText size={15} aria-hidden="true" />
+          {t("usersUI.tabs.logs")}
+        </button>
+      </nav>
+      {activeTab === "logs" ? (
+        <UserLogsTab
+          users={allUsers}
+          nodes={nodes.data ?? []}
+          view={logView}
+          onViewChange={setLogView}
+          selectedUserId={logUserId}
+          onSelectUserId={setLogUserId}
+          onOpenUser={(user) => setLinkedView("user", user)}
+        />
+      ) : (
+        <>
+          <div className="managementToolbar usersToolbar">
+            <SearchBox
+              label={t("userSearch")}
+              value={term}
+              onChange={(q) => setFilters({ q })}
+            />
+            <div className="toolbarGroup usersToolbarControls">
+              <ActionMenu
+                aria-label={t("usersUI.display.policy")}
+                trigger={
+                  <>
+                    <ListFilter size={15} />
+                    {t(`usersUI.policyFilter.${policyFilter}`)}
+                    <ChevronDown size={12} />
+                  </>
+                }
+                groups={[
+                  policyFilters.map((value) => ({
+                    id: value,
+                    label: t(`usersUI.policyFilter.${value}`),
+                    icon:
+                      policyFilter === value ? <Check size={14} /> : undefined,
+                    onSelect: () =>
+                      setFilters({ policy: value === "any" ? "" : value }),
+                  })),
+                ]}
+              />
+              <ActionMenu
+                aria-label={t("usersUI.sortLabel")}
+                trigger={
+                  <>
+                    <ArrowDownWideNarrow size={15} />
+                    {t(`usersUI.sort.${sort}`)}
+                    <ChevronDown size={12} />
+                  </>
+                }
+                groups={[
+                  sorts.map((value) => ({
+                    id: value,
+                    label: t(`usersUI.sort.${value}`),
+                    icon: sort === value ? <Check size={14} /> : undefined,
+                    onSelect: () =>
+                      setFilters({ sort: value === "newest" ? "" : value }),
+                  })),
+                ]}
+              />
+              <ViewSwitch
+                value={view}
+                onChange={(next) => {
+                  setView(next);
+                  localStorage.setItem(viewKey, next);
+                }}
+              />
+            </div>
+          </div>
+          <fieldset
+            className="hostPills usersFilters"
+            aria-label={t("usersUI.filterLabel")}
+            aria-busy={users.isFetching}
           >
-            <ChevronLeft size={14} aria-hidden="true" />
-            {t("usersUI.pagination.previous", "Previous")}
-          </Button>
-          <span aria-live="polite">
-            {t("usersUI.pagination.page", {
-              page: currentPage,
-              total: pageCount,
-              defaultValue: "Page {{page}} of {{total}}",
-            })}
-          </span>
-          <Button
-            className="sm"
-            disabled={currentPage === pageCount}
-            onClick={() => setPage(currentPage + 1)}
-          >
-            {t("usersUI.pagination.next", "Next")}
-            <ChevronRight size={14} aria-hidden="true" />
-          </Button>
-        </nav>
+            {filters.map((value) => (
+              <button
+                type="button"
+                key={value}
+                aria-pressed={filter === value}
+                onClick={() =>
+                  setFilters({ status: value === "all" ? "" : value })
+                }
+              >
+                {value !== "all" && (
+                  <span
+                    aria-hidden="true"
+                    className="statusDot"
+                    data-status={value}
+                  />
+                )}
+                {value === "expiring"
+                  ? t("usersUI.status.expiring", "Expiring within 14 days")
+                  : t(`usersUI.status.${value}`)}
+                <span className="pillCount">
+                  {users.data ? counts[value] : "–"}
+                </span>
+              </button>
+            ))}
+          </fieldset>
+          {allSelectedUsers.length > 0 && (
+            <UserBatchBar
+              users={allSelectedUsers}
+              hiddenSelectedCount={hiddenSelectedCount}
+              busy={busy}
+              onClear={() => setSelected(new Set())}
+              onRun={(targets, change) => batch.mutate({ targets, change })}
+            />
+          )}
+          {settings.error && (
+            <ErrorState error={settings.error} retry={settings.refetch} />
+          )}
+          {users.error ? (
+            <ErrorState error={users.error} retry={users.refetch} />
+          ) : !users.data ? (
+            <Skeleton />
+          ) : !visible.length ? (
+            <div className="usersEmpty">
+              <EmptyState
+                title={t(
+                  allUsers.length ? "usersUI.noMatches" : "usersUI.empty",
+                )}
+                desc={t(
+                  allUsers.length
+                    ? "usersUI.noMatchesHint"
+                    : "usersUI.emptyHint",
+                )}
+              />
+              {allUsers.length ? (
+                <Button
+                  className="sm"
+                  onClick={() => setFilters({ status: "", policy: "", q: "" })}
+                >
+                  <X size={14} aria-hidden="true" />
+                  {t("usersUI.clear")}
+                </Button>
+              ) : (
+                <Button
+                  className="primary sm"
+                  onClick={() => setLinkedView("create")}
+                >
+                  <Plus size={14} aria-hidden="true" />
+                  {t("newUser")}
+                </Button>
+              )}
+            </div>
+          ) : view === "table" ? (
+            <UserTable {...viewProps} />
+          ) : (
+            <UserCards {...viewProps} />
+          )}
+          {pageCount > 1 && (
+            <nav
+              className="userPagination"
+              aria-label={t("usersUI.pagination.label", "User list pages")}
+            >
+              <Button
+                className="sm"
+                disabled={currentPage === 1}
+                onClick={() => setPage(currentPage - 1)}
+              >
+                <ChevronLeft size={14} aria-hidden="true" />
+                {t("usersUI.pagination.previous", "Previous")}
+              </Button>
+              <span aria-live="polite">
+                {t("usersUI.pagination.page", {
+                  page: currentPage,
+                  total: pageCount,
+                  defaultValue: "Page {{page}} of {{total}}",
+                })}
+              </span>
+              <Button
+                className="sm"
+                disabled={currentPage === pageCount}
+                onClick={() => setPage(currentPage + 1)}
+              >
+                {t("usersUI.pagination.next", "Next")}
+                <ChevronRight size={14} aria-hidden="true" />
+              </Button>
+            </nav>
+          )}
+        </>
       )}
       {(create || (modal === "edit" && target)) && (
         <UserForm
@@ -517,6 +600,7 @@ export default function UsersPage() {
         <UserPullLogsModal
           key={target.id}
           user={target}
+          onOpenLogs={(user) => openUserLogs(user)}
           onClose={() => setLinkedView()}
         />
       )}
@@ -533,6 +617,7 @@ export default function UsersPage() {
           busy={busy}
           onEdit={viewProps.onEdit}
           onAudit={viewProps.onAudit}
+          onLogs={viewProps.onLogs}
           onQuickChange={viewProps.onQuickChange}
           onClose={() => setLinkedView()}
         />

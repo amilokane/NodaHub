@@ -145,6 +145,9 @@ func (s *Store) migrate() error {
 	if _, e = tx.Exec(ddnsSecretsSchema); e != nil {
 		return e
 	}
+	if _, e = tx.Exec(userLogsSchema); e != nil {
+		return e
+	}
 	return tx.Commit()
 }
 func (s *Store) Close() error { return s.DB.Close() }

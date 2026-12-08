@@ -95,6 +95,7 @@
       "portal": "Open self-service portal",
       "moreNamed": "More actions for {{name}}",
       "audit": "View pull history",
+      "logs": "View user logs",
       "disable": "Disable user",
       "enable": "Enable user",
       "resetToken": "Reset subscription token",
@@ -138,6 +139,78 @@
       "previous": "Previous",
       "page": "Page {{page}} of {{total}}",
       "next": "Next"
+    },
+    "tabs": {
+      "list": "Users",
+      "logs": "User logs"
+    },
+    "logs": {
+      "activityTab": "Activity & audit",
+      "accessTab": "Proxy access logs",
+      "filteredUser": "Filtered user: {{name}}",
+      "allUsers": "All users",
+      "allNodes": "All hosts",
+      "allNetworks": "All protocols",
+      "searchActivityPlaceholder": "Search user, actor, IP, client, or detail…",
+      "searchAccessPlaceholder": "Search target host, IP, source IP, outbound, or user…",
+      "categories": {
+        "all": "All types",
+        "admin": "Admin actions",
+        "sub": "Subscription pulls",
+        "system": "System events"
+      },
+      "ranges": {
+        "1h": "Last 1 hour",
+        "24h": "Last 24 hours",
+        "7d": "Last 7 days",
+        "30d": "Last 30 days",
+        "all": "All time"
+      },
+      "actions": {
+        "create": "Created",
+        "update": "Updated",
+        "enable": "Enabled",
+        "disable": "Disabled",
+        "renew": "Renewed",
+        "add_traffic": "Quota added",
+        "reset_traffic": "Traffic reset",
+        "reset_token": "Token reset",
+        "reset_credentials": "Credentials reset",
+        "policy": "Policy updated",
+        "delete": "Deleted",
+        "pull": "Sub pulled",
+        "monthly_reset": "Monthly reset",
+        "quota_warn": "Quota warning",
+        "quota_exhausted": "Quota exhausted",
+        "expiry_remind": "Expiry reminder"
+      },
+      "columns": {
+        "time": "Time",
+        "user": "User",
+        "category": "Type",
+        "event": "Event",
+        "detail": "Details",
+        "actorIp": "Actor / IP",
+        "sourceIp": "Source IP",
+        "target": "Destination",
+        "nodeInbound": "Host / Inbound",
+        "route": "Proto / Outbound",
+        "hits": "Hits"
+      },
+      "stats": {
+        "connections": "Total connections",
+        "targets": "Unique destinations",
+        "sourceIps": "Unique source IPs"
+      },
+      "subPullSummary": "{{format}} · {{count}} endpoints",
+      "emptyActivity": "No matching user activity logs",
+      "emptyActivityHint": "User mutations, subscription pulls, monthly resets, and quota alerts will appear here.",
+      "emptyAccess": "No proxy access logs yet",
+      "emptyAccessHint": "Upgraded Agents running sing-box or Xray automatically batch-report per-user proxy connections (retained for 7 days).",
+      "showing": "Showing {{shown}} of {{total}}",
+      "loadMore": "Load more",
+      "exported": "User logs exported",
+      "viewFullLogs": "Full user logs"
     }
   },
   "hostAccess": {
@@ -382,7 +455,16 @@
       "test": "Test message"
     },
     "sent": "Sent",
-    "failed": "Failed"
+    "failed": "Failed",
+    "preview": {
+      "title": "Message template preview",
+      "desc": "Live preview of the structured Chinese HTML cards sent to Telegram. Threshold changes reflect immediately.",
+      "botName": "OrbisHub Alert Bot",
+      "formatBadge": "HTML Card",
+      "showSource": "View HTML source",
+      "hideSource": "Back to card preview",
+      "error": "Could not load previews: {{detail}}"
+    }
   },
   "backupSettings": {
     "exportTitle": "Export a data backup",

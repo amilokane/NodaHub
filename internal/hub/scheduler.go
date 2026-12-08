@@ -11,6 +11,7 @@ import (
 
 	"github.com/orbishub/orbishub/internal/db"
 	"github.com/orbishub/orbishub/internal/model"
+	"github.com/orbishub/orbishub/internal/notify"
 	"golang.org/x/sync/errgroup"
 )
 
@@ -149,11 +150,18 @@ func (s *Server) renewDueCertificates(ctx context.Context, now time.Time) error 
 			}
 			if err := s.renewCertificate(ctx, epoch, &current); err != nil {
 				log.Printf("certificate %d renewal failed", current.ID)
-				s.notifyEvent(
+				errMsg := err.Error()
+				certCopy := current
+				provider := certCopy.Provider
+				if certCopy.ACMEChallenge != "" {
+					provider += " / " + certCopy.ACMEChallenge
+				}
+				s.notifyRendered(
 					"cert_renew_failed",
-					fmt.Sprintf("cert:%d", current.ID),
-					"OrbisHub certificate renewal failed",
-					fmt.Sprintf("Certificate %s (%s, #%d) auto-renewal failed: %s.", current.Name, current.Domain, current.ID, err.Error()),
+					fmt.Sprintf("cert:%d", certCopy.ID),
+					func(settings model.SystemSettings, ts time.Time) notify.Message {
+						return notify.BuildCertRenewFailed(certCopy.ID, certCopy.Name, certCopy.Domain, provider, errMsg, settings.HubPublicURL, ts)
+					},
 					12*time.Hour,
 				)
 			}
@@ -195,6 +203,12 @@ func (s *Server) pruneHistory(now time.Time) error {
 		return err
 	}
 	if err := s.store.PruneAuditLogs(now.AddDate(0, 0, -90).Unix()); err != nil {
+		return err
+	}
+	if err := s.store.PruneUserActivityLogs(now.AddDate(0, 0, -90).Unix()); err != nil {
+		return err
+	}
+	if err := s.store.PruneUserAccessLogs(now.AddDate(0, 0, -7).Unix(), 200000); err != nil {
 		return err
 	}
 	settings, e := s.store.GetAll()

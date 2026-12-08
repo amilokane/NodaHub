@@ -143,6 +143,58 @@ export interface NotificationLog {
   error: string;
   created_at: number;
 }
+export interface NotificationPreview {
+  event_type: string;
+  label: string;
+  title: string;
+  summary: string;
+  html: string;
+}
+export interface UserActivityLog {
+  uid: string;
+  id: number;
+  user_id: number;
+  username: string;
+  category: "admin" | "sub" | "system" | string;
+  action: string;
+  actor: string;
+  client_ip: string;
+  detail: string;
+  user_agent?: string;
+  format?: string;
+  endpoint_count?: number;
+  created_at: number;
+}
+export interface UserActivityLogResponse {
+  total: number;
+  has_more: boolean;
+  items: UserActivityLog[];
+}
+export interface UserAccessLog {
+  id: number;
+  user_id: number;
+  username: string;
+  node_id: number;
+  node_name: string;
+  inbound_id: number;
+  inbound_name: string;
+  kernel_type: string;
+  protocol: string;
+  network: "tcp" | "udp" | string;
+  source_ip: string;
+  target_host: string;
+  target_port: number;
+  outbound: string;
+  hit_count: number;
+  occurred_at: number;
+}
+export interface UserAccessLogResponse {
+  total_connections: number;
+  unique_targets: number;
+  unique_source_ips: number;
+  has_more: boolean;
+  items: UserAccessLog[];
+}
 export interface SubPullLog {
   id: number;
   user_id: number;
@@ -549,6 +601,25 @@ export async function downloadAuditLogs(params: URLSearchParams) {
   const link = document.createElement("a");
   link.download =
     filename?.[1] ?? filename?.[2] ?? `orbishub-audit-logs.${format}`;
+  link.href = URL.createObjectURL(await res.blob());
+  document.body.append(link);
+  link.click();
+  link.remove();
+  window.setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+}
+export async function downloadUserLogs(
+  kind: "activity" | "access",
+  params: URLSearchParams,
+) {
+  const format = params.get("format") === "json" ? "json" : "csv";
+  const res = await authenticatedFetch(
+    `users/logs/${kind}/export?${params.toString()}`,
+  );
+  const disposition = res.headers.get("Content-Disposition") ?? "";
+  const filename = /filename\s*=\s*(?:"([^"]+)"|([^;\s]+))/i.exec(disposition);
+  const link = document.createElement("a");
+  link.download =
+    filename?.[1] ?? filename?.[2] ?? `orbishub-user-${kind}.${format}`;
   link.href = URL.createObjectURL(await res.blob());
   document.body.append(link);
   link.click();

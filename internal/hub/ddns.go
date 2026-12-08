@@ -13,6 +13,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/orbishub/orbishub/internal/model"
+	"github.com/orbishub/orbishub/internal/notify"
 	p "github.com/orbishub/orbishub/internal/protocol"
 	"golang.org/x/sync/errgroup"
 )
@@ -401,41 +402,31 @@ func (s *Server) syncNodeDDNS(parent context.Context, nodeID int64, force bool) 
 }
 
 func (s *Server) notifyDDNSChange(n model.Node, oldV4, oldV6, newV4, newV6 string) <-chan bool {
-	var parts []string
-	if newV4 != "" && newV4 != oldV4 {
-		if oldV4 != "" {
-			parts = append(parts, fmt.Sprintf("IPv4 %s -> %s", oldV4, newV4))
-		} else {
-			parts = append(parts, fmt.Sprintf("IPv4 %s", newV4))
-		}
-	}
-	if newV6 != "" && newV6 != oldV6 {
-		if oldV6 != "" {
-			parts = append(parts, fmt.Sprintf("IPv6 %s -> %s", oldV6, newV6))
-		} else {
-			parts = append(parts, fmt.Sprintf("IPv6 %s", newV6))
-		}
-	}
-	if len(parts) == 0 {
+	changedV4 := newV4 != "" && newV4 != oldV4
+	changedV6 := newV6 != "" && newV6 != oldV6
+	if !changedV4 && !changedV6 {
 		ch := make(chan bool)
 		close(ch)
 		return ch
 	}
-	msg := fmt.Sprintf("Host %s (#%d) public IP updated: %s.", n.Name, n.ID, strings.Join(parts, ", "))
+	recordDomain := ""
 	if n.DDNS != nil && n.DDNS.RecordDomain != "" && (n.DDNS.Mode == "dns_record" || n.DDNS.Mode == "both") {
-		msg += fmt.Sprintf(" DNS record %s synced.", n.DDNS.RecordDomain)
+		recordDomain = n.DDNS.RecordDomain
 	}
-	return s.notifyEvent("ddns_change", fmt.Sprintf("node:%d", n.ID), "OrbisHub DDNS IP updated", msg, time.Minute)
+	return s.notifyRendered("ddns_change", fmt.Sprintf("node:%d", n.ID), func(settings model.SystemSettings, now time.Time) notify.Message {
+		return notify.BuildDDNSChange(n.ID, n.Name, oldV4, newV4, oldV6, newV6, recordDomain, settings.HubPublicURL, now)
+	}, time.Minute)
 }
 
 func (s *Server) notifyDDNSError(n model.Node, reason string) <-chan bool {
-	return s.notifyEvent(
-		"ddns_error",
-		fmt.Sprintf("node:%d", n.ID),
-		"OrbisHub DDNS sync failed",
-		fmt.Sprintf("Host %s (#%d) DDNS sync failed: %s.", n.Name, n.ID, reason),
-		-1,
-	)
+	recordDomain, provider := "", ""
+	if n.DDNS != nil {
+		recordDomain = n.DDNS.RecordDomain
+		provider = n.DDNS.DNSProvider
+	}
+	return s.notifyRendered("ddns_error", fmt.Sprintf("node:%d", n.ID), func(settings model.SystemSettings, now time.Time) notify.Message {
+		return notify.BuildDDNSError(n.ID, n.Name, recordDomain, provider, reason, settings.HubPublicURL, now)
+	}, -1)
 }
 
 func (s *Server) syncDueDDNS(ctx context.Context, now time.Time) error {

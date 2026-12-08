@@ -1,18 +1,19 @@
 import { useQuery } from "@tanstack/react-query";
-import { History } from "lucide-react";
+import { History, ScrollText } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { type SubPullHistory, type User, api } from "../../api";
 import { ErrorState } from "../../components/common";
-import { Badge, Dialog, Skeleton } from "../../components/ui";
+import { Badge, Button, Dialog, Skeleton } from "../../components/ui";
 import { MULTI_IP_ALERT_THRESHOLD, detectClientLabel } from "../clientDetect";
 import "../../components/common/management.css";
 import "./pull-audit.css";
 
 export default function UserPullLogsModal({
   user,
+  onOpenLogs,
   onClose,
-}: { user: User; onClose: () => void }) {
+}: { user: User; onOpenLogs?: (user: User) => void; onClose: () => void }) {
   const { t, i18n } = useTranslation();
   const [range, setRange] = useState<SubPullHistory["range"]>("24h");
   const history = useQuery({
@@ -32,18 +33,26 @@ export default function UserPullLogsModal({
       <div className="pullAudit">
         <header className="row spread wrap">
           <strong>{user.username}</strong>
-          <fieldset className="segmented" aria-label={t("pullAudit.range")}>
-            {(["24h", "7d"] as const).map((period) => (
-              <button
-                type="button"
-                key={period}
-                aria-pressed={range === period}
-                onClick={() => setRange(period)}
-              >
-                {t(period)}
-              </button>
-            ))}
-          </fieldset>
+          <div className="row wrap">
+            {onOpenLogs && (
+              <Button className="subtle sm" onClick={() => onOpenLogs(user)}>
+                <ScrollText size={14} aria-hidden="true" />
+                {t("usersUI.logs.viewFullLogs")}
+              </Button>
+            )}
+            <fieldset className="segmented" aria-label={t("pullAudit.range")}>
+              {(["24h", "7d"] as const).map((period) => (
+                <button
+                  type="button"
+                  key={period}
+                  aria-pressed={range === period}
+                  onClick={() => setRange(period)}
+                >
+                  {t(period)}
+                </button>
+              ))}
+            </fieldset>
+          </div>
         </header>
         {history.error ? (
           <ErrorState error={history.error} retry={history.refetch} />

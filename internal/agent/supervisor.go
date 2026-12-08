@@ -43,6 +43,7 @@ func (r *ring) tail(n int) []string {
 
 type lineWriter struct {
 	r       *ring
+	onLine  func(string)
 	partial []byte
 }
 
@@ -54,7 +55,11 @@ func (w *lineWriter) Write(data []byte) (int, error) {
 		if !ok {
 			break
 		}
-		w.r.add(string(w.partial))
+		text := string(w.partial)
+		w.r.add(text)
+		if w.onLine != nil {
+			w.onLine(strings.TrimSuffix(text, "\r"))
+		}
 		w.partial = w.partial[:0]
 		data = rest
 	}
@@ -70,6 +75,7 @@ type managed struct {
 	mu        sync.Mutex
 	kind      string
 	collector TrafficCollector
+	access    AccessLogCollector
 	driver    KernelDriver
 	dir, bin  string
 	proc      *process
@@ -147,7 +153,8 @@ func (k *managed) start() error {
 	cmd := exec.Command(k.bin, k.driver.RunArgs(k.config())...)
 	cmd.Dir = k.dir
 	setChildProcAttr(cmd)
-	stdout, stderr := &lineWriter{r: &k.logs}, &lineWriter{r: &k.logs}
+	onLine := func(line string) { k.access.ObserveLine(k.kind, line) }
+	stdout, stderr := &lineWriter{r: &k.logs, onLine: onLine}, &lineWriter{r: &k.logs, onLine: onLine}
 	cmd.Stdout = stdout
 	cmd.Stderr = stderr
 	if e := cmd.Start(); e != nil {
@@ -164,7 +171,11 @@ func (k *managed) start() error {
 		<-done
 		for _, w := range []*lineWriter{stdout, stderr} {
 			if len(w.partial) > 0 {
-				w.r.add(string(w.partial))
+				text := string(w.partial)
+				w.r.add(text)
+				if w.onLine != nil {
+					w.onLine(strings.TrimSuffix(text, "\r"))
+				}
 			}
 		}
 		close(q.done)
@@ -222,6 +233,24 @@ func (s *MultiKernelSupervisor) Close() {
 		k.mu.Unlock()
 	}
 }
+func (s *MultiKernelSupervisor) DrainAccessLogs(maxItems int) []p.AccessLogEntry {
+	if maxItems <= 0 {
+		maxItems = maxAccessBatchItems
+	}
+	var out []p.AccessLogEntry
+	for _, k := range s.kernels {
+		remaining := maxItems - len(out)
+		if remaining <= 0 {
+			break
+		}
+		entries := k.access.Drain(remaining)
+		if len(entries) > 0 {
+			out = append(out, entries...)
+		}
+	}
+	return out
+}
+
 func (s *MultiKernelSupervisor) Status() map[string]p.KernelRuntimeInfo {
 	out := map[string]p.KernelRuntimeInfo{}
 	for t, k := range s.kernels {

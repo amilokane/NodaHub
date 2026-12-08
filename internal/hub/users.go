@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"math"
 	"net/http"
 	"reflect"
@@ -15,6 +16,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/orbishub/orbishub/internal/db"
 	"github.com/orbishub/orbishub/internal/model"
+	"github.com/orbishub/orbishub/internal/notify"
 	p "github.com/orbishub/orbishub/internal/protocol"
 )
 
@@ -22,6 +24,10 @@ func (s *Server) userRoutes(a chi.Router) {
 	a.Get("/api/users", func(w http.ResponseWriter, r *http.Request) { v, e := s.store.ListUsers(); result(w, v, e) })
 	a.Post("/api/users", s.user)
 	a.Post("/api/users/batch", s.batchUsers)
+	a.Get("/api/users/logs/activity", s.listUserActivityLogs)
+	a.Get("/api/users/logs/activity/export", s.exportUserActivityLogs)
+	a.Get("/api/users/logs/access", s.listUserAccessLogs)
+	a.Get("/api/users/logs/access/export", s.exportUserAccessLogs)
 	a.Get("/api/users/{id}", s.user)
 	a.Put("/api/users/{id}", s.user)
 	a.Delete("/api/users/{id}", s.user)
@@ -100,6 +106,7 @@ func (s *Server) user(w http.ResponseWriter, r *http.Request) {
 	case r.Method == "DELETE":
 		e = s.store.DeleteUser(u.ID)
 		if e == nil {
+			s.recordUserActivity(r, old.ID, old.Username, "admin", "delete", fmt.Sprintf("删除用户账号（累计已用 %s）", notify.FormatBytes(old.TrafficUsed)))
 			go s.syncUser(old, model.User{}, true, epoch)
 		}
 		result(w, ok, e)
@@ -109,6 +116,9 @@ func (s *Server) user(w http.ResponseWriter, r *http.Request) {
 		if e == nil {
 			u, e = s.store.GetUser(u.ID)
 		}
+		if e == nil {
+			s.recordUserActivity(r, u.ID, u.Username, "admin", "reset_token", "已重置订阅链接 Token")
+		}
 		result(w, u, e)
 		return
 	case strings.HasSuffix(r.URL.Path, "/reset-credentials"):
@@ -117,6 +127,7 @@ func (s *Server) user(w http.ResponseWriter, r *http.Request) {
 			u, e = s.store.GetUser(u.ID)
 		}
 		if e == nil {
+			s.recordUserActivity(r, u.ID, u.Username, "admin", "reset_credentials", "已重置连接凭据（UUID / 密码）")
 			go s.syncUser(old, u, true, epoch)
 		}
 		result(w, u, e)
@@ -125,6 +136,9 @@ func (s *Server) user(w http.ResponseWriter, r *http.Request) {
 		e = s.store.ResetUserTraffic(u.ID)
 		if e == nil {
 			u, e = s.store.GetUser(u.ID)
+		}
+		if e == nil {
+			s.recordUserActivity(r, u.ID, u.Username, "admin", "reset_traffic", fmt.Sprintf("手动重置流量（重置前已用 %s）", notify.FormatBytes(old.TrafficUsed)))
 		}
 	default:
 		var req struct {
@@ -162,8 +176,15 @@ func (s *Server) user(w http.ResponseWriter, r *http.Request) {
 		}
 		if u.ID == 0 {
 			u, e = s.store.CreateUser(u)
+			if e == nil {
+				s.recordUserActivity(r, u.ID, u.Username, "admin", "create", describeUserCreate(u))
+			}
 		} else {
 			u, e = s.store.PatchUser(u.ID, req.UserPatch)
+			if e == nil {
+				act, det := classifyUserUpdate(old, u)
+				s.recordUserActivity(r, u.ID, u.Username, "admin", act, det)
+			}
 		}
 	}
 	if e != nil {
@@ -263,6 +284,12 @@ func (s *Server) batchUsers(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		succeeded = append(succeeded, id)
+		act, det := describeUserBatchAction(req, old, next)
+		uname := next.Username
+		if uname == "" {
+			uname = old.Username
+		}
+		s.recordUserActivity(r, old.ID, uname, "admin", act, det)
 		status := next.Status(now)
 		if req.Action == "delete" || old.Status(now) != status || !reflect.DeepEqual(old.Policy, next.Policy) {
 			changes = append(changes, userSyncChange{old: old, next: next, kick: req.Action == "delete" || status != "active"})

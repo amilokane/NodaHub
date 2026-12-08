@@ -12,6 +12,7 @@ import {
   Power,
   QrCode,
   RotateCcw,
+  ScrollText,
   Trash2,
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
@@ -38,6 +39,7 @@ export type UserActionsProps = {
   busy: boolean;
   onEdit: (user: User) => void;
   onAudit: (user: User) => void;
+  onLogs: (user: User) => void;
   onShare: (user: User) => void;
   onTraffic: (user: User) => void;
   onQuickChange: (user: User, change: QuickChange) => void;
@@ -89,6 +91,7 @@ export function UserActions({
   busy,
   onEdit,
   onAudit,
+  onLogs,
   onShare,
   onTraffic,
   onQuickChange,
@@ -135,6 +138,12 @@ export function UserActions({
             label: t("usersUI.actions.audit"),
             icon: <History size={15} />,
             onSelect: () => onAudit(user),
+          },
+          {
+            id: "logs",
+            label: t("usersUI.actions.logs"),
+            icon: <ScrollText size={15} />,
+            onSelect: () => onLogs(user),
           },
           {
             id: "toggle",

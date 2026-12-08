@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"html"
 	"io"
 	"log"
 	"net/http"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/orbishub/orbishub/internal/model"
 	"github.com/orbishub/orbishub/internal/notify"
+	"github.com/orbishub/orbishub/internal/version"
 )
 
 func (s *Server) testNotification(w http.ResponseWriter, r *http.Request) {
@@ -54,9 +56,10 @@ func (s *Server) testNotification(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	msg := notify.BuildTest(version.Version, settings.HubPublicURL, time.Now())
 	sendErr, dbErr := s.sendNotification(r.Context(), cfg, model.NotificationLog{
-		EventType: "test", TargetKey: "test", Title: "OrbisHub test notification", Message: "Telegram notifications are connected.",
-	})
+		EventType: "test", TargetKey: "test", Title: msg.Title, Message: msg.Summary,
+	}, msg.HTML)
 	if dbErr != nil {
 		result(w, nil, dbErr)
 	} else if sendErr != nil {
@@ -64,6 +67,32 @@ func (s *Server) testNotification(w http.ResponseWriter, r *http.Request) {
 	} else {
 		reply(w, 200, ok)
 	}
+}
+
+func (s *Server) previewNotifications(w http.ResponseWriter, r *http.Request) {
+	settings, err := s.store.GetAll()
+	if err != nil {
+		result(w, nil, err)
+		return
+	}
+	cfg := settings.Telegram
+	q := r.URL.Query()
+	if raw := strings.TrimSpace(q.Get("latency_threshold_ms")); raw != "" {
+		if v, err := strconv.Atoi(raw); err == nil && v >= 10 {
+			cfg.LatencyThresholdMs = v
+		}
+	}
+	if raw := strings.TrimSpace(q.Get("loss_threshold_pct")); raw != "" {
+		if v, err := strconv.Atoi(raw); err == nil && v >= 1 && v <= 100 {
+			cfg.LossThresholdPct = v
+		}
+	}
+	if raw := strings.TrimSpace(q.Get("quota_threshold_pct")); raw != "" {
+		if v, err := strconv.Atoi(raw); err == nil && v >= 1 && v <= 100 {
+			cfg.QuotaThresholdPct = v
+		}
+	}
+	reply(w, 200, notify.BuildPreviews(cfg, version.Version, settings.HubPublicURL, time.Now()))
 }
 
 func (s *Server) notificationLogs(w http.ResponseWriter, r *http.Request) {
@@ -80,12 +109,25 @@ func (s *Server) notificationLogs(w http.ResponseWriter, r *http.Request) {
 	result(w, rows, err)
 }
 
-func (s *Server) sendNotification(ctx context.Context, cfg model.TelegramConfig, n model.NotificationLog) (sendErr, dbErr error) {
-	if cfg.BotToken != "" {
-		n.Title = strings.ReplaceAll(n.Title, cfg.BotToken, "[redacted]")
-		n.Message = strings.ReplaceAll(n.Message, cfg.BotToken, "[redacted]")
+func redactSecret(text, secret string) string {
+	if secret == "" {
+		return text
 	}
-	sendErr = notify.SendTelegram(ctx, s.notificationClient, cfg, n.Title+"\n"+n.Message)
+	text = strings.ReplaceAll(text, secret, "[redacted]")
+	if escaped := html.EscapeString(secret); escaped != secret {
+		text = strings.ReplaceAll(text, escaped, "[redacted]")
+	}
+	return text
+}
+
+func (s *Server) sendNotification(ctx context.Context, cfg model.TelegramConfig, n model.NotificationLog, htmlBody string) (sendErr, dbErr error) {
+	n.Title = redactSecret(n.Title, cfg.BotToken)
+	n.Message = redactSecret(n.Message, cfg.BotToken)
+	htmlBody = redactSecret(htmlBody, cfg.BotToken)
+	if strings.TrimSpace(htmlBody) == "" {
+		htmlBody = notify.BuildGeneric(n.EventType, n.Title, n.Message, "", time.Now()).HTML
+	}
+	sendErr = notify.SendTelegramHTML(ctx, s.notificationClient, cfg, htmlBody)
 	n.CreatedAt = time.Now().Unix()
 	n.Status = "sent"
 	if sendErr != nil {
@@ -117,7 +159,7 @@ func eventEnabled(c model.TelegramConfig, event string) bool {
 
 // A result is buffered so callers can ignore it unless a dependent event
 // (host recovery) needs confirmation that Telegram accepted the first alert.
-func (s *Server) notifyEvent(eventType, targetKey, title, message string, cooldown time.Duration) <-chan bool {
+func (s *Server) notifyRendered(eventType, targetKey string, build func(settings model.SystemSettings, now time.Time) notify.Message, cooldown time.Duration) <-chan bool {
 	done := make(chan bool, 1)
 	key := [2]string{eventType, targetKey}
 	if _, busy := s.notificationsInFlight.LoadOrStore(key, struct{}{}); busy {
@@ -138,26 +180,66 @@ func (s *Server) notifyEvent(eventType, targetKey, title, message string, cooldo
 		if cooldown < 0 {
 			cooldown = time.Duration(cfg.Telegram.CooldownMinutes) * time.Minute
 		}
+		now := time.Now()
 		if cooldown > 0 {
-			recent, err := s.store.RecentlyNotified(eventType, targetKey, time.Now().Add(-cooldown).Unix())
+			recent, err := s.store.RecentlyNotified(eventType, targetKey, now.Add(-cooldown).Unix())
 			if err != nil || recent {
 				return
 			}
 		}
+		msg := build(cfg, now)
 		sendErr, dbErr := s.sendNotification(context.Background(), cfg.Telegram, model.NotificationLog{
-			EventType: eventType, TargetKey: targetKey, Title: title, Message: message,
-		})
+			EventType: eventType, TargetKey: targetKey, Title: msg.Title, Message: msg.Summary,
+		}, msg.HTML)
 		if dbErr != nil {
 			log.Printf("record notification: %v", dbErr)
 		}
 		sent = sendErr == nil
+		if sent {
+			s.recordUserAlertActivity(eventType, targetKey, msg.Summary)
+		}
 	})
 	return done
 }
 
+func (s *Server) recordUserAlertActivity(eventType, targetKey, summary string) {
+	if !strings.HasPrefix(targetKey, "user:") {
+		return
+	}
+	rest := strings.TrimPrefix(targetKey, "user:")
+	idPart, suffix, _ := strings.Cut(rest, ":")
+	uid, err := strconv.ParseInt(idPart, 10, 64)
+	if err != nil || uid < 1 {
+		return
+	}
+	action := ""
+	switch {
+	case eventType == "quota_alert" && suffix == "warn":
+		action = "quota_warn"
+	case eventType == "expiry_alert":
+		action = "expiry_remind"
+	default:
+		return
+	}
+	uname := ""
+	if u, err := s.store.GetUser(uid); err == nil {
+		uname = u.Username
+	}
+	s.recordUserActivity(nil, uid, uname, "system", action, summary)
+}
+
+func (s *Server) notifyEvent(eventType, targetKey, title, message string, cooldown time.Duration) <-chan bool {
+	return s.notifyRendered(eventType, targetKey, func(settings model.SystemSettings, now time.Time) notify.Message {
+		return notify.BuildGeneric(eventType, title, message, settings.HubPublicURL, now)
+	}, cooldown)
+}
+
 type offlineAlert struct {
-	timer *time.Timer
-	sent  <-chan bool
+	timer     *time.Timer
+	sent      <-chan bool
+	offlineAt time.Time
+	nodeName  string
+	nodeHost  string
 }
 
 // Caller holds WS.mu. An outage is paired with recovery only after a successful send.
@@ -168,7 +250,7 @@ func (s *Server) scheduleOfflineLocked(id int64) {
 		}
 		old.timer.Stop()
 	}
-	alert := new(offlineAlert)
+	alert := &offlineAlert{offlineAt: time.Now()}
 	s.offline[id] = alert
 	alert.timer = time.AfterFunc(s.offlineGrace, func() {
 		s.gate.Lock()
@@ -184,8 +266,12 @@ func (s *Server) scheduleOfflineLocked(id int64) {
 			return
 		}
 		alert.timer = nil
-		alert.sent = s.notifyEvent("host_offline", fmt.Sprintf("node:%d", id), "OrbisHub host offline",
-			fmt.Sprintf("Host %s (#%d) disconnected.", node.Name, id), -1)
+		alert.nodeName = node.Name
+		alert.nodeHost = node.Host
+		lastSeen := node.LastSeenAt
+		alert.sent = s.notifyRendered("host_offline", fmt.Sprintf("node:%d", id), func(settings model.SystemSettings, now time.Time) notify.Message {
+			return notify.BuildHostOffline(id, node.Name, node.Host, lastSeen, settings.HubPublicURL, now)
+		}, -1)
 	})
 }
 
@@ -199,10 +285,18 @@ func (s *Server) hostHelloLocked(id int64) {
 		alert.timer.Stop()
 		return
 	}
+	nodeName, nodeHost, offlineAt := alert.nodeName, alert.nodeHost, alert.offlineAt
 	go func() {
 		if <-alert.sent {
-			s.notifyEvent("host_online", fmt.Sprintf("node:%d", id), "OrbisHub host online",
-				fmt.Sprintf("Host #%d reconnected.", id), 0)
+			downtime := time.Since(offlineAt)
+			if nodeName == "" {
+				if n, err := s.store.GetNode(id); err == nil {
+					nodeName, nodeHost = n.Name, n.Host
+				}
+			}
+			s.notifyRendered("host_online", fmt.Sprintf("node:%d", id), func(settings model.SystemSettings, now time.Time) notify.Message {
+				return notify.BuildHostOnline(id, nodeName, nodeHost, downtime, settings.HubPublicURL, now)
+			}, 0)
 		}
 	}()
 }
@@ -235,8 +329,14 @@ func (s *Server) checkLatencyAlert(node model.Node, res model.NodeLatency, cfg m
 	}
 	for _, point := range res.Points {
 		if !point.OK || point.LatencyMs >= int64(cfg.LatencyThresholdMs) || point.LossPct >= float64(cfg.LossThresholdPct) {
-			s.notifyEvent("latency_alert", fmt.Sprintf("node:%d", node.ID), "OrbisHub latency alert",
-				fmt.Sprintf("Host %s, probe %s: ok=%t, latency %d ms, loss %.1f%%.", node.Name, point.Name, point.OK, point.LatencyMs, point.LossPct), time.Duration(cfg.CooldownMinutes)*time.Minute)
+			p := point
+			s.notifyRendered("latency_alert", fmt.Sprintf("node:%d", node.ID), func(settings model.SystemSettings, now time.Time) notify.Message {
+				return notify.BuildLatencyAlert(
+					node.ID, node.Name, p.Name, p.OK, p.LatencyMs, p.LossPct,
+					settings.Telegram.LatencyThresholdMs, settings.Telegram.LossThresholdPct,
+					settings.HubPublicURL, now,
+				)
+			}, time.Duration(cfg.CooldownMinutes)*time.Minute)
 			return
 		}
 	}
@@ -251,7 +351,7 @@ func (s *Server) checkScheduledAlerts(now time.Time, nodes []model.Node) error {
 	if !cfg.Enabled || (!cfg.Events.QuotaAlert && !cfg.Events.ExpiryAlert) {
 		return nil
 	}
-	quota := func(key, name string, used, limit int64) {
+	quota := func(kind string, resourceID int64, name string, used, limit int64) {
 		if !cfg.Events.QuotaAlert || limit <= 0 {
 			return
 		}
@@ -261,27 +361,30 @@ func (s *Server) checkScheduledAlerts(now time.Time, nodes []model.Node) error {
 		if used < threshold {
 			return
 		}
-		level, title := "warn", "OrbisHub traffic quota warning"
+		key := fmt.Sprintf("%s:%d", kind, resourceID)
+		level, exhausted := "warn", false
 		if used >= limit {
-			level, title = "full", "OrbisHub traffic quota exhausted"
+			level, exhausted = "full", true
 		}
-		s.notifyEvent("quota_alert", key+":"+level, title,
-			fmt.Sprintf("%s (%s) consumed %d of %d bytes.", name, key, used, limit), 24*time.Hour)
+		s.notifyRendered("quota_alert", key+":"+level, func(st model.SystemSettings, ts time.Time) notify.Message {
+			return notify.BuildQuotaAlert(kind, resourceID, name, used, limit, st.Telegram.QuotaThresholdPct, exhausted, st.HubPublicURL, ts)
+		}, 24*time.Hour)
 	}
-	expiry := func(key, name string, at time.Time) {
+	expiry := func(kind string, resourceID int64, name, extra string, at time.Time) {
 		if cfg.Events.ExpiryAlert && at.After(now) && !at.After(now.Add(7*24*time.Hour)) {
-			s.notifyEvent("expiry_alert", key, "OrbisHub expiration reminder",
-				fmt.Sprintf("%s (%s) expires at %s.", name, key, at.UTC().Format(time.RFC3339)), 24*time.Hour)
+			key := fmt.Sprintf("%s:%d", kind, resourceID)
+			s.notifyRendered("expiry_alert", key, func(st model.SystemSettings, ts time.Time) notify.Message {
+				return notify.BuildExpiryAlert(kind, resourceID, name, extra, at, st.HubPublicURL, ts)
+			}, 24*time.Hour)
 		}
 	}
 	for _, n := range nodes {
 		if !n.Enabled {
 			continue
 		}
-		key := fmt.Sprintf("node:%d", n.ID)
-		quota(key, n.Name, n.TrafficUsed, n.TrafficLimit)
+		quota("node", n.ID, n.Name, n.TrafficUsed, n.TrafficLimit)
 		if n.ExpireAt != nil {
-			expiry(key, n.Name, *n.ExpireAt)
+			expiry("node", n.ID, n.Name, n.Host, *n.ExpireAt)
 		}
 	}
 	users, err := s.store.ListUsers()
@@ -293,10 +396,9 @@ func (s *Server) checkScheduledAlerts(now time.Time, nodes []model.Node) error {
 		if status != "active" && status != "exhausted" {
 			continue
 		}
-		key := fmt.Sprintf("user:%d", u.ID)
-		quota(key, u.Username, u.TrafficUsed, u.TrafficLimit)
+		quota("user", u.ID, u.Username, u.TrafficUsed, u.TrafficLimit)
 		if status == "active" && u.ExpireAt > 0 {
-			expiry(key, u.Username, time.Unix(u.ExpireAt, 0))
+			expiry("user", u.ID, u.Username, "", time.Unix(u.ExpireAt, 0))
 		}
 	}
 	if !cfg.Events.ExpiryAlert {
@@ -307,7 +409,7 @@ func (s *Server) checkScheduledAlerts(now time.Time, nodes []model.Node) error {
 		return err
 	}
 	for _, cert := range certs {
-		expiry(fmt.Sprintf("cert:%d", cert.ID), cert.Name, time.Unix(cert.NotAfter, 0))
+		expiry("cert", cert.ID, cert.Name, cert.Domain, time.Unix(cert.NotAfter, 0))
 	}
 	return nil
 }

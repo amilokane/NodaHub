@@ -90,13 +90,32 @@ func SafeHTTPClient() *http.Client {
 
 var defaultSafeClient = SafeHTTPClient()
 
-// SendTelegram never returns a transport or parsing error containing the request URL.
+// SendTelegram sends a plain-text Telegram message. It never returns a
+// transport or parsing error containing the request URL.
 func SendTelegram(ctx context.Context, client *http.Client, c model.TelegramConfig, text string) error {
+	return sendTelegram(ctx, client, c, text, "")
+}
+
+// SendTelegramHTML sends an HTML-formatted Telegram message (parse_mode=HTML).
+// Callers must escape dynamic content via html.EscapeString or use template builders.
+func SendTelegramHTML(ctx context.Context, client *http.Client, c model.TelegramConfig, htmlText string) error {
+	return sendTelegram(ctx, client, c, htmlText, "HTML")
+}
+
+func sendTelegram(ctx context.Context, client *http.Client, c model.TelegramConfig, text, parseMode string) error {
 	base := strings.TrimRight(c.APIBase, "/")
 	if base == "" {
 		base = "https://api.telegram.org"
 	}
-	data, err := json.Marshal(map[string]any{"chat_id": c.ChatID, "text": text, "disable_web_page_preview": true})
+	payload := map[string]any{
+		"chat_id":                  c.ChatID,
+		"text":                     text,
+		"disable_web_page_preview": true,
+	}
+	if parseMode != "" {
+		payload["parse_mode"] = parseMode
+	}
+	data, err := json.Marshal(payload)
 	if err != nil {
 		return errors.New("invalid Telegram message")
 	}

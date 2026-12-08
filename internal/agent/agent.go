@@ -122,7 +122,7 @@ func (c *Client) session(parent context.Context, conn *websocket.Conn, start tim
 		status = func() map[string]p.KernelRuntimeInfo { return map[string]p.KernelRuntimeInfo{} }
 	}
 	canUpgrade, _ := updater.CanSelfUpgrade()
-	hello, _ := p.NewEnvelope(p.Hello, "", p.HelloPayload{MaxConfigMessageBytes: p.MaxConfigMessageBytes, SupportsTrace: true, SupportsStop: c.Supervisor != nil, SupportsTuning: c.Supervisor != nil, SupportsUpgrade: canUpgrade, SupportsRealityProbe: true, SupportsUnlockProbe: true, SupportsIPDetect: true, AgentVersion: version.Version, OS: runtime.GOOS, Arch: runtime.GOARCH, Hostname: host, Kernels: status()})
+	hello, _ := p.NewEnvelope(p.Hello, "", p.HelloPayload{MaxConfigMessageBytes: p.MaxConfigMessageBytes, SupportsTrace: true, SupportsStop: c.Supervisor != nil, SupportsTuning: c.Supervisor != nil, SupportsUpgrade: canUpgrade, SupportsRealityProbe: true, SupportsUnlockProbe: true, SupportsIPDetect: true, SupportsAccessLog: c.Supervisor != nil, AgentVersion: version.Version, OS: runtime.GOOS, Arch: runtime.GOARCH, Hostname: host, Kernels: status()})
 	if err := send(hello); err != nil {
 		log.Printf("agent hello failed: %v", err)
 		return
@@ -360,6 +360,15 @@ func (c *Client) session(parent context.Context, conn *websocket.Conn, start tim
 		case <-report.C:
 			if sendNext() != nil {
 				return
+			}
+			if c.Supervisor != nil {
+				if entries := c.Supervisor.DrainAccessLogs(maxAccessBatchItems); len(entries) > 0 {
+					if env, err := p.NewEnvelope(p.AccessLogBatch, "", p.AccessLogBatchPayload{Entries: entries}); err == nil {
+						if send(env) != nil {
+							return
+						}
+					}
+				}
 			}
 		case <-tick.C:
 			h := s.sample(c.Config.DataDir)

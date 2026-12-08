@@ -3,6 +3,7 @@ package db
 import (
 	"database/sql"
 	"errors"
+	"fmt"
 	"math"
 	"time"
 
@@ -49,10 +50,39 @@ func resetMonthlyAccount(tx *sql.Tx, node bool, id int64, cutoff time.Time) (quo
 			'$.upload_used',?,'$.download_used',?,'$.traffic_used',?) WHERE id=?`,
 			cutoff.Format("2006-01"), cutoff.Format(time.RFC3339), used.up, used.down, used.up+used.down, id)
 	} else {
+		var username string
+		var prevUsed int64
+		_ = tx.QueryRow(`SELECT username, traffic_used FROM users WHERE id=?`, id).Scan(&username, &prevUsed)
 		_, err = tx.Exec(`UPDATE users SET last_reset_at=?,upload_used=?,download_used=?,traffic_used=? WHERE id=?`,
 			cutoff, used.up, used.down, used.up+used.down, id)
+		if err == nil && username != "" {
+			detail := fmt.Sprintf("月度流量周期重置（周期起点 %s，重置前已用 %s）", cutoff.UTC().Format("2006-01-02"), formatBytesShort(prevUsed))
+			_, _ = tx.Exec(
+				`INSERT INTO user_activity_logs(user_id, username, category, action, actor, client_ip, detail, created_at)
+				 VALUES(?,?,?,?,?,?,?,?)`,
+				id, username, "system", "monthly_reset", "system", "", detail, time.Now().Unix(),
+			)
+		}
 	}
 	return used, err
+}
+
+func formatBytesShort(n int64) string {
+	if n < 0 {
+		n = 0
+	}
+	const unit = 1024
+	if n < unit {
+		return fmt.Sprintf("%d B", n)
+	}
+	units := []string{"KB", "MB", "GB", "TB", "PB"}
+	val := float64(n) / unit
+	idx := 0
+	for val >= unit && idx < len(units)-1 {
+		val /= unit
+		idx++
+	}
+	return fmt.Sprintf("%.2f %s", val, units[idx])
 }
 
 // ResetMonthlyTraffic also rolls over accounts that have no deliveries.

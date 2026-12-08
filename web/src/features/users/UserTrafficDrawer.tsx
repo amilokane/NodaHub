@@ -4,6 +4,7 @@ import {
   DatabaseZap,
   History,
   Pencil,
+  ScrollText,
 } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -112,10 +113,11 @@ export function UserTrafficDrawer({
   onEdit,
   onQuickChange,
   onAudit,
+  onLogs,
   onClose,
 }: Pick<
   UserActionsProps,
-  "user" | "busy" | "onEdit" | "onQuickChange" | "onAudit"
+  "user" | "busy" | "onEdit" | "onQuickChange" | "onAudit" | "onLogs"
 > & {
   onClose: () => void;
 }) {
@@ -184,6 +186,10 @@ export function UserTrafficDrawer({
             <Button className="sm" onClick={() => onAudit(user)}>
               <History size={14} aria-hidden="true" />
               {t("usersUI.actions.audit")}
+            </Button>
+            <Button className="sm" onClick={() => onLogs(user)}>
+              <ScrollText size={14} aria-hidden="true" />
+              {t("usersUI.actions.logs")}
             </Button>
           </div>
         </div>
