@@ -228,7 +228,11 @@ export function InboundForm({
           .split(key === "padding_scheme" ? /\r?\n/ : /,/)
           .map((s) => s.trim())
           .filter(Boolean);
-      } else config[key] = key.endsWith("_mbps") ? Number(value) : value;
+      } else
+        config[key] =
+          key.endsWith("_mbps") || key === "hy2_hop_interval"
+            ? Number(value)
+            : value;
     }
     setValidation("");
     save.mutate({
@@ -577,6 +581,13 @@ export function InboundForm({
                   {field("hy2_up_mbps", { type: "number", min: 0 })}
                   {field("hy2_down_mbps", { type: "number", min: 0 })}
                   {field("hy2_obfs_pass")}
+                  {field("hy2_hop_ports", { placeholder: "20000-20999" })}
+                  {field("hy2_hop_interval", {
+                    type: "number",
+                    min: 0,
+                    max: 3600,
+                    placeholder: "30",
+                  })}
                 </>
               )}
               {p === "shadowsocks" &&
@@ -655,6 +666,8 @@ const knownConfigFields = new Set<keyof InboundConfig | string>([
   "hy2_up_mbps",
   "hy2_down_mbps",
   "hy2_obfs_pass",
+  "hy2_hop_ports",
+  "hy2_hop_interval",
   "tuic_congestion",
   "padding_scheme",
   "sniff",

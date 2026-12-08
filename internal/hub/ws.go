@@ -37,6 +37,8 @@ type peer struct {
 	supportsTrace        bool // guarded by WSManager.mu
 	supportsUpgrade      bool // guarded by WSManager.mu
 	supportsRealityProbe bool // guarded by WSManager.mu
+	supportsUnlockProbe  bool // guarded by WSManager.mu
+	supportsIPDetect     bool // guarded by WSManager.mu
 	maxConfigBytes       int  // advertised by Hello, guarded by WSManager.mu
 	stopping             bool
 }
@@ -52,6 +54,7 @@ type WSManager struct {
 	retired      map[string]*peer // stop-only sessions, never addressable by node ID
 	latency      map[int64]model.NodeLatency
 	routes       map[int64]model.NodeRoute
+	unlockProbes map[int64]model.NodeUnlockProbe
 	rates        []model.RateSample
 	onDisconnect func(int64) // called with mu held
 }
@@ -283,6 +286,10 @@ func (m *WSManager) merge(n *model.Node) {
 	if hasRoute {
 		n.Route = &route
 	}
+	n.UnlockProbe = nil
+	if up, ok := m.getUnlockProbe(n.ID); ok {
+		n.UnlockProbe = &up
+	}
 	n.Latency = nil
 	if latest, ok := m.latency[n.ID]; ok {
 		latest.Points = slices.Clone(latest.Points)
@@ -417,7 +424,7 @@ func (s *Server) receive(id int64, q *peer, env p.Envelope) bool {
 	var metrics *p.HeartbeatPayload
 	var firstHello bool
 	var maxConfigBytes int
-	var supportsStop, supportsTuning, supportsTrace, supportsUpgrade, supportsRealityProbe bool
+	var supportsStop, supportsTuning, supportsTrace, supportsUpgrade, supportsRealityProbe, supportsUnlockProbe, supportsIPDetect bool
 	switch env.Type {
 	case p.Hello:
 		var h p.HelloPayload
@@ -430,6 +437,8 @@ func (s *Server) receive(id int64, q *peer, env p.Envelope) bool {
 		supportsTrace = h.SupportsTrace
 		supportsUpgrade = h.SupportsUpgrade
 		supportsRealityProbe = h.SupportsRealityProbe
+		supportsUnlockProbe = h.SupportsUnlockProbe
+		supportsIPDetect = h.SupportsIPDetect
 		maxConfigBytes = h.MaxConfigMessageBytes
 	case p.Heartbeat:
 		var h p.HeartbeatPayload
@@ -467,6 +476,8 @@ func (s *Server) receive(id int64, q *peer, env p.Envelope) bool {
 		q.supportsTrace = supportsTrace
 		q.supportsUpgrade = supportsUpgrade
 		q.supportsRealityProbe = supportsRealityProbe
+		q.supportsUnlockProbe = supportsUnlockProbe
+		q.supportsIPDetect = supportsIPDetect
 		q.maxConfigBytes = maxConfigBytes
 		if firstHello && !retired {
 			s.hostHelloLocked(id)
@@ -477,7 +488,7 @@ func (s *Server) receive(id int64, q *peer, env p.Envelope) bool {
 	case p.TrafficReport:
 		m.mu.Unlock()
 		return s.traffic(id, env.Payload)
-	case p.CommandAck, p.ConfigAck, p.LogsAck, p.ProbeLatencyAck, p.ProbeRealitySNIAck, p.TraceRouteAck, p.HostTuningAck, p.Pong:
+	case p.CommandAck, p.ConfigAck, p.LogsAck, p.ProbeLatencyAck, p.ProbeRealitySNIAck, p.ProbeUnlockAck, p.DetectPublicIPAck, p.TraceRouteAck, p.HostTuningAck, p.Pong:
 		if ch := q.pending[env.RequestID]; ch != nil {
 			select {
 			case ch <- env:
@@ -525,6 +536,7 @@ func (s *Server) receive(id int64, q *peer, env p.Envelope) bool {
 		go s.routeInBackground(id)
 		if supportsTuning {
 			go s.reconcileTuning(id, q)
+			s.syncNodePortHoppingAsync(id, true)
 		}
 	}
 	return true

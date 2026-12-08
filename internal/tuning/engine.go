@@ -37,6 +37,7 @@ type diskState struct {
 	Pending   *pending
 	Installed []applied
 	Previous  []p.TuningOperation
+	PortHops  []p.PortHopRule `json:"port_hops,omitempty"`
 }
 type host interface {
 	inspect(context.Context) (profile, error)
@@ -188,7 +189,17 @@ func (e *engine) verify(ctx context.Context, a applied, key, want string) error 
 }
 func (e *engine) status(ctx context.Context) p.TuningStatus {
 	s, err := e.target.inspect(ctx)
-	st := p.TuningStatus{Supported: true, Writable: err == nil, Snapshot: &s.TuningSnapshot, Current: e.state.Current, CanRollback: len(e.state.Installed) > 0 && e.state.Pending == nil}
+	st := p.TuningStatus{
+		Supported:   true,
+		Writable:    err == nil,
+		Snapshot:    &s.TuningSnapshot,
+		Current:     e.state.Current,
+		CanRollback: len(e.state.Installed) > 0 && e.state.Pending == nil,
+		PortHops:    slices.Clone(e.state.PortHops),
+	}
+	if ph, ok := e.target.(portHopHost); ok {
+		st.PortHopBackend = ph.portHopBackend()
+	}
 	if err != nil {
 		st.Reason = err.Error()
 	}
@@ -209,11 +220,13 @@ func (e *engine) run(ctx context.Context, req p.TuningRequest) p.TuningReply {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	var err error
-	if req.Action != "status" && !validID(req.OperationID) {
+	if req.Action != "status" && req.Action != "sync_port_hopping" && !validID(req.OperationID) {
 		err = errors.New("invalid tuning operation ID")
 	} else {
 		switch req.Action {
 		case "status":
+		case "sync_port_hopping":
+			err = e.syncPortHops(ctx, req.PortHops)
 		case "apply", "rollback":
 			err = e.begin(ctx, req)
 		case "confirm":
@@ -229,6 +242,23 @@ func (e *engine) run(ctx context.Context, req p.TuningRequest) p.TuningReply {
 		reply.Error = err.Error()
 	}
 	return reply
+}
+
+func (e *engine) syncPortHops(ctx context.Context, raw []p.PortHopRule) error {
+	rules, err := ValidatePortHopRules(raw)
+	if err != nil {
+		return err
+	}
+	ph, ok := e.target.(portHopHost)
+	if !ok {
+		return errors.New("host does not support port hopping")
+	}
+	if err := ph.syncPortHops(ctx, rules); err != nil {
+		return err
+	}
+	next := e.state
+	next.PortHops = rules
+	return e.save(next)
 }
 func (e *engine) begin(ctx context.Context, req p.TuningRequest) error {
 	state := e.state
@@ -453,6 +483,13 @@ func (e *engine) boot(ctx context.Context, bootID string) error {
 	for _, a := range e.state.Installed {
 		if err = e.change(ctx, a, false); err != nil {
 			return err
+		}
+	}
+	if len(e.state.PortHops) > 0 {
+		if ph, ok := e.target.(portHopHost); ok {
+			if err = ph.syncPortHops(ctx, e.state.PortHops); err != nil {
+				return err
+			}
 		}
 	}
 	return os.WriteFile(file, []byte(bootID), 0600)

@@ -299,3 +299,64 @@ func TestRelayXHTTP(t *testing.T) {
 		}
 	}
 }
+
+func TestAdvancedOutboundRouting(t *testing.T) {
+	ctx := spec.RenderContext{
+		Inbounds: []model.Inbound{{ID: 1, KernelType: "singbox", Enabled: true, Protocol: "vless", Port: 443}},
+		Node: model.Node{Routing: &model.NodeRouting{
+			IPStrategy:   "prefer_ipv4",
+			CustomDNS:    []string{"1.1.1.1", "https://dns.google/dns-query"},
+			BlockDomains: []string{"bad.example"},
+			Unlock: &model.NodeUnlockConfig{
+				Enabled: true, Type: "socks5", Mode: "rules", Server: "127.0.0.1", Port: 1080, CustomDomains: []string{"openai.com"},
+			},
+			ExtraUnlocks: []model.NodeUnlockConfig{{
+				Name: "WARP", Enabled: true, Type: "wireguard", Mode: "rules",
+				WGPrivateKey: "priv", WGPeerPubKey: "pub", WGEndpoint: "engage.cloudflareclient.com:2408",
+				WGLocalAddrs: []string{"172.16.0.2/32"}, CustomDomains: []string{"netflix.com"},
+			}},
+		}},
+	}
+	sbAdapter, _ := kernel.Default.Get("singbox")
+	sbRaw, err := sbAdapter.RenderServerConfig(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var sb map[string]any
+	if err := json.Unmarshal(sbRaw, &sb); err != nil {
+		t.Fatal(err)
+	}
+	dns := sb["dns"].(map[string]any)
+	if dns["strategy"] != "prefer_ipv4" || dns["final"] != "dns-1" {
+		t.Fatalf("unexpected sing-box dns: %+v", dns)
+	}
+	route := sb["route"].(map[string]any)
+	if route["default_domain_resolver"] == nil {
+		t.Fatalf("expected default_domain_resolver in route: %+v", route)
+	}
+	if eps, ok := sb["endpoints"].([]any); !ok || len(eps) != 1 || eps[0].(map[string]any)["tag"] != "unlock-1" {
+		t.Fatalf("expected extra wireguard endpoint unlock-1, got: %+v", sb["endpoints"])
+	}
+
+	ctx.Inbounds[0].KernelType = "xray"
+	xrAdapter, _ := kernel.Default.Get("xray")
+	xrRaw, err := xrAdapter.RenderServerConfig(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var xr map[string]any
+	if err := json.Unmarshal(xrRaw, &xr); err != nil {
+		t.Fatal(err)
+	}
+	if xr["dns"] == nil {
+		t.Fatalf("expected xray dns block")
+	}
+	outs := xr["outbounds"].([]any)
+	direct := outs[0].(map[string]any)
+	if direct["settings"].(map[string]any)["domainStrategy"] != "UseIPv4v6" {
+		t.Fatalf("unexpected xray direct outbound: %+v", direct)
+	}
+	if len(outs) != 4 {
+		t.Fatalf("expected 4 xray outbounds (direct, block, unlock-1, unlock), got %d", len(outs))
+	}
+}

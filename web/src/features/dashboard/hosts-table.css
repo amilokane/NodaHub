@@ -106,34 +106,36 @@
 }
 
 .heatHostCard {
+  position: relative;
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-  gap: 11px;
-  padding: 13px 14px;
-  border-radius: 10px;
+  gap: 12px;
+  padding: 14px 15px;
+  border-radius: 11px;
   border: 1px solid var(--border);
-  background: color-mix(in oklch, var(--foreground) 2%, var(--card));
-  transition: border-color 140ms ease, background-color 140ms ease;
+  background: color-mix(in oklch, var(--foreground) 2.2%, var(--card));
+  box-shadow: inset 0 1px 0
+    color-mix(in oklch, var(--foreground) 4%, transparent);
+  transition: border-color 160ms ease, background-color 160ms ease, box-shadow
+    160ms ease;
   min-width: 0;
 }
 
 .heatHostCard:hover {
+  border-color: color-mix(in oklch, var(--foreground) 16%, var(--border));
   background: color-mix(in oklch, var(--foreground) 3.8%, var(--card));
 }
 
-.heatHostCard[data-health="warning"] {
-  border-color: color-mix(in oklch, var(--warning) 42%, var(--border));
-  background: color-mix(in oklch, var(--warning) 3.5%, var(--card));
-}
-
 .heatHostCard[data-health="critical"] {
-  border-color: color-mix(in oklch, var(--destructive) 46%, var(--border));
-  background: color-mix(in oklch, var(--destructive) 4%, var(--card));
+  border-color: color-mix(in oklch, var(--destructive) 36%, var(--border));
+  box-shadow: inset 3px 0 0
+    color-mix(in oklch, var(--destructive) 72%, transparent), inset 0 1px 0
+    color-mix(in oklch, var(--foreground) 4%, transparent);
 }
 
 .heatHostCard[data-health="muted"] {
-  opacity: 0.72;
+  opacity: 0.68;
 }
 
 .heatHostTop {
@@ -161,15 +163,15 @@
 }
 
 .heatCarrierSection {
-  padding: 8px 9px;
-  border-radius: 8px;
-  border: 1px solid color-mix(in oklch, var(--border) 80%, transparent);
-  background: var(--card);
+  padding: 9px 10px;
+  border-radius: 9px;
+  border: 1px solid color-mix(in oklch, var(--foreground) 5%, transparent);
+  background: color-mix(in oklch, var(--foreground) 2.6%, transparent);
 }
 
 .carrierHeatmap {
   display: grid;
-  gap: 6px;
+  gap: 7px;
 }
 
 .carrierPillsRow,
@@ -177,28 +179,46 @@
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 5px;
+  gap: 6px;
 }
 
 .carrierMetaRow {
   justify-content: space-between;
+  padding-top: 2px;
 }
 
 .carrierInspector {
   margin-inline-start: auto;
 }
 
+.carrierInspector .latencyTrigger {
+  font-size: 11px;
+  padding: 1px 5px;
+}
+
+.carrierInspector .latencyTrigger [data-latency="1"] {
+  color: color-mix(in oklch, var(--info) 75%, var(--foreground));
+}
+
 .carrierPill {
   display: inline-flex;
-  align-items: baseline;
-  gap: 4px;
-  padding: 2px 6px;
-  border-radius: 5px;
-  font: 540 10px / 1.45 var(--font-mono);
-  border: 1px solid var(--border);
-  background: var(--muted);
+  align-items: center;
+  gap: 5px;
+  padding: 2.5px 7px;
+  border-radius: 6px;
+  font: 530 10.5px / 1.45 var(--font-mono);
+  border: 1px solid color-mix(in oklch, var(--foreground) 8%, transparent);
+  background: color-mix(in oklch, var(--card) 86%, transparent);
   color: var(--foreground);
   white-space: nowrap;
+}
+
+.carrierDot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  flex: none;
+  background: var(--muted-foreground);
 }
 
 .carrierPill .carrierName {
@@ -208,43 +228,50 @@
 }
 
 .carrierPill strong {
-  font-weight: 620;
+  font-weight: 600;
+  color: var(--foreground);
 }
 
 .carrierPill small {
   font-size: 9.5px;
 }
 
-.carrierPill[data-severity="0"] {
-  border-color: color-mix(in oklch, var(--success) 28%, var(--border));
-  background: color-mix(in oklch, var(--success) 9%, var(--card));
+.carrierPill[data-severity="0"] .carrierDot {
+  background: var(--success);
 }
 
 .carrierPill[data-severity="0"] strong {
-  color: color-mix(in oklch, var(--success) 82%, var(--foreground));
+  color: color-mix(in oklch, var(--success) 78%, var(--foreground));
 }
 
-.carrierPill[data-severity="1"] {
-  border-color: color-mix(in oklch, var(--warning) 34%, var(--border));
-  background: color-mix(in oklch, var(--warning) 10%, var(--card));
+.carrierPill[data-severity="1"] .carrierDot {
+  background: var(--info);
 }
 
-.carrierPill[data-severity="1"] strong,
+.carrierPill[data-severity="1"] strong {
+  color: color-mix(in oklch, var(--info) 60%, var(--foreground));
+}
+
 .carrierPill[data-severity="1"] small {
-  color: color-mix(in oklch, var(--warning) 82%, var(--foreground));
+  color: color-mix(in oklch, var(--warning) 75%, var(--foreground));
 }
 
 .carrierPill[data-severity="2"],
 .carrierPill[data-severity="3"] {
-  border-color: color-mix(in oklch, var(--destructive) 36%, var(--border));
-  background: color-mix(in oklch, var(--destructive) 10%, var(--card));
+  border-color: color-mix(in oklch, var(--destructive) 28%, transparent);
+  background: color-mix(in oklch, var(--destructive) 7%, var(--card));
+}
+
+.carrierPill[data-severity="2"] .carrierDot,
+.carrierPill[data-severity="3"] .carrierDot {
+  background: var(--destructive);
 }
 
 .carrierPill[data-severity="2"] strong,
 .carrierPill[data-severity="3"] strong,
 .carrierPill[data-severity="2"] small,
 .carrierPill[data-severity="3"] small {
-  color: color-mix(in oklch, var(--destructive) 86%, var(--foreground));
+  color: color-mix(in oklch, var(--destructive) 82%, var(--foreground));
 }
 
 .carrierOverflow {
@@ -478,8 +505,12 @@
   height: 4px;
 }
 
-.fleetLoad .trafficBar[data-level="normal"] {
-  --traffic-tone: var(--chart-5);
+.fleetLoad .fleetMeter[data-metric="cpu"] .trafficBar[data-level="normal"] {
+  --traffic-tone: var(--chart-1);
+}
+
+.fleetLoad .fleetMeter[data-metric="memory"] .trafficBar[data-level="normal"] {
+  --traffic-tone: var(--chart-2);
 }
 
 .fleetRates,
@@ -519,17 +550,23 @@
 
 .fleetExpiry {
   display: inline-flex;
-  color: color-mix(in oklch, var(--warning) 78%, var(--foreground));
-  background: color-mix(in oklch, var(--warning) 10%, transparent);
-  border-radius: 4px;
-  padding: 0 5px;
-  font: 550 10px / 1.6 var(--font-sans);
+  color: var(--muted-foreground);
+  background: color-mix(in oklch, var(--foreground) 6%, transparent);
+  border-radius: 5px;
+  padding: 0 6px;
+  font: 520 10px / 1.7 var(--font-sans);
   white-space: nowrap;
 }
 
-.fleetExpiry[data-expired="true"] {
-  color: var(--destructive);
-  background: color-mix(in oklch, var(--destructive) 10%, transparent);
+.fleetExpiry[data-urgency="soon"] {
+  color: color-mix(in oklch, var(--warning) 82%, var(--foreground));
+  background: color-mix(in oklch, var(--warning) 11%, transparent);
+}
+
+.fleetExpiry[data-expired="true"],
+.fleetExpiry[data-urgency="expired"] {
+  color: color-mix(in oklch, var(--destructive) 86%, var(--foreground));
+  background: color-mix(in oklch, var(--destructive) 12%, transparent);
 }
 
 .fleetFoot,

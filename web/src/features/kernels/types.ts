@@ -56,6 +56,8 @@ export interface InboundConfig {
   hy2_up_mbps?: number;
   hy2_down_mbps?: number;
   hy2_obfs_pass?: string;
+  hy2_hop_ports?: string;
+  hy2_hop_interval?: number;
   tuic_congestion?: string;
   padding_scheme?: string[];
   sniff?: boolean;

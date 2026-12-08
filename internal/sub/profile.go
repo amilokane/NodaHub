@@ -133,6 +133,12 @@ func (e Endpoint) profileLine(format string) string {
 			if c.Hy2DownMbps > 0 {
 				add("download-bandwidth", strconv.Itoa(c.Hy2DownMbps))
 			}
+			if c.Hy2HopPorts != "" {
+				add("port-hopping", c.Hy2HopPorts)
+				if c.Hy2HopInterval > 0 {
+					add("port-hopping-interval", strconv.Itoa(c.Hy2HopInterval))
+				}
+			}
 		}
 	case "tuic":
 		if loon {

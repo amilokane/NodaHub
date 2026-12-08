@@ -211,6 +211,9 @@ func (s *Server) inbounds(w http.ResponseWriter, r *http.Request) {
 		e = s.store.DeleteInbound(id)
 		if e == nil {
 			s.syncEntries(entries)
+			if old.Protocol == "hysteria2" {
+				s.syncNodePortHoppingAsync(old.NodeID, false)
+			}
 		}
 		result(w, ok, e)
 		return
@@ -299,6 +302,9 @@ func (s *Server) inbounds(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.syncEntries(append(entries, v))
+	if v.Protocol == "hysteria2" || old.Protocol == "hysteria2" {
+		s.syncNodePortHoppingAsync(v.NodeID, false)
+	}
 	reply(w, status, v)
 }
 func (s *Server) desired(id int64, t string) (v p.PushKernelConfigPayload, e error) {

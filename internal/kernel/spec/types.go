@@ -49,10 +49,12 @@ type InboundConfig struct {
 	Hy2UpMbps          int             `json:"hy2_up_mbps"`
 	Hy2DownMbps        int             `json:"hy2_down_mbps"`
 	Hy2ObfsPass        string          `json:"hy2_obfs_pass"`
+	Hy2HopPorts        string          `json:"hy2_hop_ports,omitempty"`
+	Hy2HopInterval     int             `json:"hy2_hop_interval,omitempty"`
 	TUICCongestion     string          `json:"tuic_congestion"`
 	PaddingScheme      []string        `json:"padding_scheme"`
 	Sniff              bool            `json:"sniff"`
-	ExtraJSON          json.RawMessage `json:"extra_json"`
+	ExtraJSON          json.RawMessage `json:"extra_json,omitempty"`
 }
 type ProxyEndpoint struct {
 	Name     string        `json:"name"`

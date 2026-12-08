@@ -122,7 +122,7 @@ func (c *Client) session(parent context.Context, conn *websocket.Conn, start tim
 		status = func() map[string]p.KernelRuntimeInfo { return map[string]p.KernelRuntimeInfo{} }
 	}
 	canUpgrade, _ := updater.CanSelfUpgrade()
-	hello, _ := p.NewEnvelope(p.Hello, "", p.HelloPayload{MaxConfigMessageBytes: p.MaxConfigMessageBytes, SupportsTrace: true, SupportsStop: c.Supervisor != nil, SupportsTuning: c.Supervisor != nil, SupportsUpgrade: canUpgrade, SupportsRealityProbe: true, AgentVersion: version.Version, OS: runtime.GOOS, Arch: runtime.GOARCH, Hostname: host, Kernels: status()})
+	hello, _ := p.NewEnvelope(p.Hello, "", p.HelloPayload{MaxConfigMessageBytes: p.MaxConfigMessageBytes, SupportsTrace: true, SupportsStop: c.Supervisor != nil, SupportsTuning: c.Supervisor != nil, SupportsUpgrade: canUpgrade, SupportsRealityProbe: true, SupportsUnlockProbe: true, SupportsIPDetect: true, AgentVersion: version.Version, OS: runtime.GOOS, Arch: runtime.GOARCH, Hostname: host, Kernels: status()})
 	if err := send(hello); err != nil {
 		log.Printf("agent hello failed: %v", err)
 		return
@@ -204,6 +204,44 @@ func (c *Client) session(parent context.Context, conn *websocket.Conn, start tim
 				default:
 					busy := p.ProbeRealitySNIAckPayload{CommandAckPayload: p.CommandAckPayload{Error: "reality SNI probe busy"}}
 					if env, err := p.NewEnvelope(p.ProbeRealitySNIAck, m.RequestID, busy); err == nil && send(env) != nil {
+						return
+					}
+				}
+			case p.ProbeUnlock:
+				select {
+				case unlockProbeSlots <- struct{}{}:
+					wg.Add(1)
+					go func(m p.Envelope) {
+						defer wg.Done()
+						defer func() { <-unlockProbeSlots }()
+						ack := handleUnlockProbe(ctx, m.Payload)
+						env, err := p.NewEnvelope(p.ProbeUnlockAck, m.RequestID, ack)
+						if err != nil || send(env) != nil {
+							cancel()
+						}
+					}(m)
+				default:
+					busy := p.ProbeUnlockAckPayload{CommandAckPayload: p.CommandAckPayload{Error: "unlock probe busy"}}
+					if env, err := p.NewEnvelope(p.ProbeUnlockAck, m.RequestID, busy); err == nil && send(env) != nil {
+						return
+					}
+				}
+			case p.DetectPublicIP:
+				select {
+				case ipDetectSlots <- struct{}{}:
+					wg.Add(1)
+					go func(m p.Envelope) {
+						defer wg.Done()
+						defer func() { <-ipDetectSlots }()
+						ack := handleDetectPublicIP(ctx, m.Payload)
+						env, err := p.NewEnvelope(p.DetectPublicIPAck, m.RequestID, ack)
+						if err != nil || send(env) != nil {
+							cancel()
+						}
+					}(m)
+				default:
+					busy := p.DetectPublicIPAckPayload{CommandAckPayload: p.CommandAckPayload{Error: "IP detect busy"}}
+					if env, err := p.NewEnvelope(p.DetectPublicIPAck, m.RequestID, busy); err == nil && send(env) != nil {
 						return
 					}
 				}

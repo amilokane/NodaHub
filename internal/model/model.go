@@ -20,10 +20,26 @@ func KernelStatsName(id int64, username string) string {
 }
 
 type Admin struct {
-	ID           int64     `json:"id"`
-	Username     string    `json:"username"`
-	PasswordHash string    `json:"-"`
-	CreatedAt    time.Time `json:"created_at"`
+	ID                     int64     `json:"id"`
+	Username               string    `json:"username"`
+	PasswordHash           string    `json:"-"`
+	TOTPSecret             string    `json:"-"`
+	TOTPEnabled            bool      `json:"totp_enabled"`
+	TOTPRecoveryHashes     []string  `json:"-"`
+	RecoveryCodesRemaining int       `json:"recovery_codes_remaining"`
+	CreatedAt              time.Time `json:"created_at"`
+}
+
+type AuditLog struct {
+	ID        int64  `json:"id"`
+	Actor     string `json:"actor"`
+	Action    string `json:"action"`
+	Target    string `json:"target"`
+	ClientIP  string `json:"client_ip"`
+	UserAgent string `json:"user_agent"`
+	Status    string `json:"status"`
+	Detail    string `json:"detail"`
+	CreatedAt int64  `json:"created_at"`
 }
 
 type LatencyTarget struct {
@@ -75,7 +91,37 @@ type NodeRoute struct {
 	Points    []RoutePoint `json:"points"`
 }
 
+type EgressIPInfo struct {
+	IP          string `json:"ip"`
+	Country     string `json:"country,omitempty"`
+	CountryCode string `json:"country_code,omitempty"`
+	Region      string `json:"region,omitempty"`
+	City        string `json:"city,omitempty"`
+	ASN         string `json:"asn,omitempty"`
+	ISP         string `json:"isp,omitempty"`
+	Org         string `json:"org,omitempty"`
+	IPType      string `json:"ip_type,omitempty"` // "isp", "hosting", "unknown"
+}
+
+type UnlockServiceResult struct {
+	Key       string `json:"key"`
+	Name      string `json:"name"`
+	Status    string `json:"status"` // "unlocked", "originals", "blocked", "error"
+	Region    string `json:"region,omitempty"`
+	Detail    string `json:"detail,omitempty"`
+	LatencyMs int64  `json:"latency_ms,omitempty"`
+}
+
+type NodeUnlockProbe struct {
+	CheckedAt int64                 `json:"checked_at"`
+	Via       string                `json:"via"` // "direct" or "unlock"
+	IPv4      *EgressIPInfo         `json:"ipv4,omitempty"`
+	IPv6      *EgressIPInfo         `json:"ipv6,omitempty"`
+	Services  []UnlockServiceResult `json:"services"`
+}
+
 type NodeUnlockConfig struct {
+	Name          string   `json:"name,omitempty"`
 	Enabled       bool     `json:"enabled"`
 	Type          string   `json:"type"`
 	Mode          string   `json:"mode"`
@@ -94,12 +140,16 @@ type NodeUnlockConfig struct {
 }
 
 type NodeRouting struct {
-	BlockCNInbound     bool              `json:"block_cn_inbound,omitempty"`
-	RelayWhitelistOnly bool              `json:"relay_whitelist_only,omitempty"`
-	AllowedSourceCIDRs []string          `json:"allowed_source_cidrs,omitempty"`
-	BlockBT            bool              `json:"block_bt"`
-	BlockPrivate       bool              `json:"block_private"`
-	Unlock             *NodeUnlockConfig `json:"unlock,omitempty"`
+	BlockCNInbound     bool               `json:"block_cn_inbound,omitempty"`
+	RelayWhitelistOnly bool               `json:"relay_whitelist_only,omitempty"`
+	AllowedSourceCIDRs []string           `json:"allowed_source_cidrs,omitempty"`
+	BlockBT            bool               `json:"block_bt"`
+	BlockPrivate       bool               `json:"block_private"`
+	IPStrategy         string             `json:"ip_strategy,omitempty"`
+	CustomDNS          []string           `json:"custom_dns,omitempty"`
+	BlockDomains       []string           `json:"block_domains,omitempty"`
+	Unlock             *NodeUnlockConfig  `json:"unlock,omitempty"`
+	ExtraUnlocks       []NodeUnlockConfig `json:"extra_unlocks,omitempty"`
 }
 
 type ExternalNode struct {
@@ -164,6 +214,8 @@ type ExternalNodeConfig struct {
 	Hy2UpMbps        int            `json:"hy2_up_mbps,omitempty"`
 	Hy2DownMbps      int            `json:"hy2_down_mbps,omitempty"`
 	Hy2ObfsPass      string         `json:"hy2_obfs_pass,omitempty"`
+	Hy2HopPorts      string         `json:"hy2_hop_ports,omitempty"`
+	Hy2HopInterval   int            `json:"hy2_hop_interval,omitempty"`
 	TUICCongestion   string         `json:"tuic_congestion,omitempty"`
 	ClashExtra       map[string]any `json:"clash_extra,omitempty"`
 }
@@ -184,12 +236,29 @@ type Relay struct {
 	UpdatedAt      time.Time `json:"updated_at"`
 }
 
+type NodeDDNSConfig struct {
+	Enabled         bool   `json:"enabled"`
+	Mode            string `json:"mode"`      // "host_only", "dns_record", "both"
+	IPFamily        string `json:"ip_family"` // "ipv4", "ipv6", "dual"
+	IntervalMinutes int    `json:"interval_minutes"`
+	DNSProvider     string `json:"dns_provider,omitempty"`
+	RecordDomain    string `json:"record_domain,omitempty"`
+	CertID          *int64 `json:"cert_id,omitempty"`
+	DNSConfigured   bool   `json:"dns_configured,omitempty"`
+	LastIPv4        string `json:"last_ipv4,omitempty"`
+	LastIPv6        string `json:"last_ipv6,omitempty"`
+	LastCheckedAt   int64  `json:"last_checked_at,omitempty"`
+	LastUpdatedAt   int64  `json:"last_updated_at,omitempty"`
+	LastError       string `json:"last_error,omitempty"`
+}
+
 type Node struct {
 	NodeRole               string              `json:"node_role,omitempty"`
 	AccessMode             string              `json:"access_mode,omitempty"`
 	PendingAction          string              `json:"pending_action,omitempty"`
 	StopConfirmed          bool                `json:"stop_confirmed,omitempty"`
 	Routing                *NodeRouting        `json:"routing,omitempty"`
+	DDNS                   *NodeDDNSConfig     `json:"ddns,omitempty"`
 	LastResetMonth         string              `json:"last_reset_month,omitempty"`
 	LastResetAt            *time.Time          `json:"last_reset_at,omitempty"`
 	ID                     int64               `json:"id"`
@@ -221,6 +290,7 @@ type Node struct {
 	LatencyTargets         *NodeLatencyTargets `json:"latency_targets"`
 	Latency                *NodeLatency        `json:"latency,omitempty"`
 	Route                  *NodeRoute          `json:"route,omitempty"`
+	UnlockProbe            *NodeUnlockProbe    `json:"unlock_probe,omitempty"`
 	UpRate                 int64               `json:"up_rate"`
 	DownRate               int64               `json:"down_rate"`
 	ActiveConnections      int                 `json:"active_connections"`

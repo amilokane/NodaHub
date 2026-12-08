@@ -52,11 +52,17 @@ type Job = {
   finished_at?: number;
   admin?: string;
 };
+type PortHopRule = {
+  listen_port: number;
+  port_ranges: string[];
+};
 type Status = {
   supported: boolean;
   writable: boolean;
   reason?: string;
   can_rollback: boolean;
+  port_hop_backend?: string;
+  port_hops?: PortHopRule[];
   current?: Job;
   snapshot?: {
     kernel: string;
@@ -377,6 +383,55 @@ export function HostTuningCard({ node }: { node: Node }) {
               : action.error.message}
           </div>
         )}
+      </Card>
+      <Card className="tuningPanel">
+        <header className="row wrap spread">
+          <div>
+            <h2>{t("tuning.portHoppingTitle")}</h2>
+            <p className="muted" style={{ margin: "4px 0 0" }}>
+              {t("tuning.portHoppingDesc")}
+            </p>
+          </div>
+          {connected && current?.writable && (
+            <Button
+              className="sm subtle"
+              onClick={async () => {
+                try {
+                  const next = await api<Status>(
+                    `nodes/${node.id}/tuning/sync-port-hopping`,
+                    "POST",
+                  );
+                  client.setQueryData([`nodes/${node.id}/tuning`], next);
+                } catch {
+                  // Refetch will show latest status.
+                  void status.refetch();
+                }
+              }}
+            >
+              <RefreshCw size={14} aria-hidden="true" />
+              {t("tuning.syncPortHopping")}
+            </Button>
+          )}
+        </header>
+        <div className="stack" style={{ gap: 8 }}>
+          <div className="row" style={{ gap: 8, alignItems: "center" }}>
+            <span className="muted">{t("tuning.portHopBackend")}:</span>
+            <Badge>{current?.port_hop_backend || "—"}</Badge>
+          </div>
+          {current?.port_hops?.length ? (
+            <div className="row wrap" style={{ gap: 8 }}>
+              {current.port_hops.map((rule) => (
+                <Badge key={rule.listen_port} className="success">
+                  UDP {rule.port_ranges.join(", ")} → :{rule.listen_port}
+                </Badge>
+              ))}
+            </div>
+          ) : (
+            <p className="muted" style={{ margin: 0 }}>
+              {t("tuning.noPortHopRules")}
+            </p>
+          )}
+        </div>
       </Card>
       <Card className="tuningPanel">
         <header className="row wrap spread">

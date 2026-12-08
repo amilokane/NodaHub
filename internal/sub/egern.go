@@ -86,6 +86,9 @@ func (e Endpoint) egernProxy() obj {
 		if c.Hy2UpMbps > 0 {
 			p["bandwidth"] = c.Hy2UpMbps
 		}
+		if c.Hy2HopPorts != "" {
+			p["ports"] = c.Hy2HopPorts
+		}
 		tlsOptions(p)
 	case "tuic":
 		p["uuid"], p["password"] = e.UUID, e.Password

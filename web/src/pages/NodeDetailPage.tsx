@@ -1,5 +1,5 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { Boxes, Network, Route, SlidersHorizontal } from "lucide-react";
+import { Boxes, Network, Radar, Route, SlidersHorizontal } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
@@ -16,6 +16,7 @@ import { ConfirmDialog, ErrorState } from "../components/common";
 import { Card, Dialog, Skeleton } from "../components/ui";
 import { Deployment } from "../features/hosts/Deployment";
 import type { HostAction } from "../features/hosts/HostActions";
+import { HostDDNSCard } from "../features/hosts/HostDDNSCard";
 import { HostDetailHeader } from "../features/hosts/HostDetailHeader";
 import { HostDetailTelemetry } from "../features/hosts/HostDetailTelemetry";
 import { HostLatencyStrip } from "../features/hosts/HostLatencyStrip";
@@ -24,6 +25,7 @@ import {
   HostTuningCard,
   hostTuningStatusOptions,
 } from "../features/hosts/HostTuningCard";
+import { HostUnlockProbeCard } from "../features/hosts/HostUnlockProbeCard";
 import "../features/hosts/hosts.css";
 import "../features/hosts/detail.css";
 import { InboundManager } from "../features/kernels/InboundManager";
@@ -39,6 +41,7 @@ const tabs = [
   ["inbounds", Network],
   ["kernels", Boxes],
   ["routing", Route],
+  ["network", Radar],
   ["tuning", SlidersHorizontal],
 ] as const;
 type DetailTab = (typeof tabs)[number][0];
@@ -81,6 +84,9 @@ function HostTabs({
           ? "WireGuard"
           : unlock.type.toUpperCase()
         : t("hostDetail.direct"),
+    network: node.ddns?.enabled
+      ? "DDNS"
+      : node.unlock_probe?.ipv4?.country_code || undefined,
     tuning:
       congestion?.toLowerCase() === "bbr" ? "BBR" : congestion || undefined,
   };
@@ -245,6 +251,12 @@ function Detail({ id }: { id: number }) {
             <div hidden={active !== "routing"}>
               <HostRoutingCard node={n} />
             </div>
+            {active === "network" && (
+              <div className="hostRouting">
+                <HostUnlockProbeCard node={n} />
+                <HostDDNSCard node={n} />
+              </div>
+            )}
             {active === "tuning" && <HostTuningCard node={n} />}
           </section>
           {(modal === "deploy" || linkedDeploy) && (

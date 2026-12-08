@@ -3,9 +3,15 @@ package protocol
 const HostTuning = "host_tuning"
 const HostTuningAck = "host_tuning_ack"
 
+type PortHopRule struct {
+	ListenPort int      `json:"listen_port"`
+	PortRanges []string `json:"port_ranges"`
+}
+
 type TuningRequest struct {
-	Action      string `json:"action"`
-	OperationID string `json:"operation_id,omitempty"`
+	Action      string        `json:"action"`
+	OperationID string        `json:"operation_id,omitempty"`
+	PortHops    []PortHopRule `json:"port_hops,omitempty"`
 }
 
 type TuningSnapshot struct {
@@ -35,12 +41,14 @@ type TuningOperation struct {
 }
 
 type TuningStatus struct {
-	Supported   bool             `json:"supported"`
-	Writable    bool             `json:"writable"`
-	Reason      string           `json:"reason,omitempty"`
-	Snapshot    *TuningSnapshot  `json:"snapshot,omitempty"`
-	Current     *TuningOperation `json:"current,omitempty"`
-	CanRollback bool             `json:"can_rollback"`
+	Supported      bool             `json:"supported"`
+	Writable       bool             `json:"writable"`
+	Reason         string           `json:"reason,omitempty"`
+	Snapshot       *TuningSnapshot  `json:"snapshot,omitempty"`
+	Current        *TuningOperation `json:"current,omitempty"`
+	CanRollback    bool             `json:"can_rollback"`
+	PortHopBackend string           `json:"port_hop_backend,omitempty"`
+	PortHops       []PortHopRule    `json:"port_hops,omitempty"`
 }
 
 type TuningReply struct {

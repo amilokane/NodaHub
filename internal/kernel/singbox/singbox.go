@@ -7,6 +7,7 @@ import (
 	"github.com/nodahub/nodahub/internal/kernel/spec"
 	"github.com/nodahub/nodahub/internal/model"
 	"net"
+	"net/url"
 	"strconv"
 	"strings"
 )
@@ -21,7 +22,8 @@ func (a Adapter) RenderServerConfig(ctx spec.RenderContext) ([]byte, error) {
 	ins := []obj{}
 	sniff := []string{}
 	routing := ctx.RoutingConfig()
-	sniffAll := routing.BlockBT || routing.Unlock != nil && routing.Unlock.Mode == "rules"
+	blockDomains := spec.ResolveDomains(routing.BlockDomains)
+	sniffAll := routing.BlockBT || len(blockDomains) > 0 || (routing.Unlock != nil && routing.Unlock.Mode == "rules") || len(routing.ExtraUnlocks) > 0
 	for _, i := range ctx.Inbounds {
 		if !i.Enabled || i.KernelType != a.Type() {
 			continue
@@ -131,9 +133,16 @@ func (a Adapter) RenderServerConfig(ctx spec.RenderContext) ([]byte, error) {
 		}
 		ins = append(ins, v)
 	}
-	cfg := obj{"log": obj{"level": "info"}, "dns": obj{"servers": []obj{{"type": "local", "tag": "local"}}}, "inbounds": ins}
+	dnsCfg, defaultDNSTag, err := buildSingboxDNS(routing.CustomDNS, routing.IPStrategy)
+	if err != nil {
+		return nil, err
+	}
+	cfg := obj{"log": obj{"level": "info"}, "dns": dnsCfg, "inbounds": ins}
 	out := []obj{{"type": "direct", "tag": "direct"}}
 	route := obj{}
+	if routing.IPStrategy != "" {
+		route["default_domain_resolver"] = obj{"server": defaultDNSTag, "strategy": routing.IPStrategy}
+	}
 	var rules []obj
 	if len(sniff) > 0 {
 		rules = append(rules, obj{"inbound": sniff, "action": "sniff"})
@@ -155,6 +164,9 @@ func (a Adapter) RenderServerConfig(ctx spec.RenderContext) ([]byte, error) {
 	if routing.BlockPrivate {
 		rules = append(rules, obj{"ip_cidr": spec.PrivateCIDRs, "action": "reject"})
 	}
+	if len(blockDomains) > 0 {
+		rules = append(rules, obj{"domain_suffix": blockDomains, "action": "reject"})
+	}
 	for _, relay := range ctx.Relays {
 		inbounds := []string{fmt.Sprintf("in-%d", relay.EntryInboundID)}
 		if relay.Reject || !spec.SupportsRelay(a.Type(), relay.Target.Protocol, relay.Target.Config.Transport) {
@@ -165,17 +177,18 @@ func (a Adapter) RenderServerConfig(ctx spec.RenderContext) ([]byte, error) {
 		out = append(out, ClientOutbound(relay.Target, tag, relay.Insecure))
 		rules = append(rules, obj{"inbound": inbounds, "outbound": tag})
 	}
-	if u := routing.Unlock; u != nil {
+	var endpoints []obj
+	addUnlock := func(tag string, u *model.NodeUnlockConfig, allowAll bool) error {
 		if u.Type == "wireguard" {
-			ep, err := wireguardEndpoint(u)
+			ep, err := wireguardEndpoint(tag, u)
 			if err != nil {
-				return nil, err
+				return err
 			}
-			cfg["endpoints"] = []obj{ep}
+			endpoints = append(endpoints, ep)
 		} else {
-			proxy, err := unlockOutbound(u)
+			proxy, err := unlockOutbound(tag, u)
 			if err != nil {
-				return nil, err
+				return err
 			}
 			out = append(out, proxy)
 		}
@@ -183,14 +196,32 @@ func (a Adapter) RenderServerConfig(ctx spec.RenderContext) ([]byte, error) {
 		case "rules":
 			domains := spec.ResolveUnlockDomains(u)
 			if len(domains) == 0 {
-				return nil, errors.New("unlock rules mode requires at least one domain")
+				return errors.New("unlock rules mode requires at least one domain")
 			}
-			rules = append(rules, obj{"domain_suffix": domains, "outbound": "unlock"})
+			rules = append(rules, obj{"domain_suffix": domains, "outbound": tag})
 		case "all":
-			route["final"] = "unlock"
+			if !allowAll {
+				return errors.New("extra unlock rules must use rules mode")
+			}
+			route["final"] = tag
 		default:
-			return nil, fmt.Errorf("unknown unlock mode %q", u.Mode)
+			return fmt.Errorf("unknown unlock mode %q", u.Mode)
 		}
+		return nil
+	}
+	for idx := range routing.ExtraUnlocks {
+		u := routing.ExtraUnlocks[idx]
+		if err := addUnlock(fmt.Sprintf("unlock-%d", idx+1), &u, false); err != nil {
+			return nil, err
+		}
+	}
+	if u := routing.Unlock; u != nil {
+		if err := addUnlock("unlock", u, true); err != nil {
+			return nil, err
+		}
+	}
+	if len(endpoints) > 0 {
+		cfg["endpoints"] = endpoints
 	}
 	if len(rules) > 0 {
 		route["rules"] = rules
@@ -200,4 +231,92 @@ func (a Adapter) RenderServerConfig(ctx spec.RenderContext) ([]byte, error) {
 	}
 	cfg["outbounds"] = out
 	return json.MarshalIndent(cfg, "", "  ")
+}
+
+func buildSingboxDNS(custom []string, ipStrategy string) (obj, string, error) {
+	servers := []obj{}
+	needLocal := false
+	for idx, raw := range custom {
+		s := strings.TrimSpace(raw)
+		if s == "" {
+			continue
+		}
+		tag := fmt.Sprintf("dns-%d", idx+1)
+		switch {
+		case strings.HasPrefix(s, "https://"), strings.HasPrefix(s, "tls://"):
+			u, err := url.Parse(s)
+			if err != nil || u.Hostname() == "" {
+				return nil, "", fmt.Errorf("invalid DNS server %q", s)
+			}
+			srv := obj{"tag": tag, "server": u.Hostname()}
+			if u.Scheme == "https" {
+				srv["type"] = "https"
+				port := 443
+				if p := u.Port(); p != "" {
+					if v, err := strconv.Atoi(p); err == nil && v > 0 && v <= 65535 {
+						port = v
+					} else {
+						return nil, "", fmt.Errorf("invalid DNS port in %q", s)
+					}
+				}
+				srv["server_port"] = port
+				if u.Path != "" && u.Path != "/dns-query" {
+					srv["path"] = u.Path
+				}
+			} else {
+				srv["type"] = "tls"
+				port := 853
+				if p := u.Port(); p != "" {
+					if v, err := strconv.Atoi(p); err == nil && v > 0 && v <= 65535 {
+						port = v
+					} else {
+						return nil, "", fmt.Errorf("invalid DNS port in %q", s)
+					}
+				}
+				srv["server_port"] = port
+			}
+			if net.ParseIP(u.Hostname()) == nil {
+				srv["domain_resolver"] = "local"
+				needLocal = true
+			}
+			servers = append(servers, srv)
+		default:
+			host := s
+			port := 53
+			if ip := net.ParseIP(strings.Trim(s, "[]")); ip != nil {
+				host = ip.String()
+			} else if h, p, err := net.SplitHostPort(s); err == nil {
+				if ip := net.ParseIP(h); ip != nil {
+					host = ip.String()
+				} else {
+					return nil, "", fmt.Errorf("invalid DNS server %q", s)
+				}
+				v, err := strconv.Atoi(p)
+				if err != nil || v < 1 || v > 65535 {
+					return nil, "", fmt.Errorf("invalid DNS port in %q", s)
+				}
+				port = v
+			} else {
+				return nil, "", fmt.Errorf("invalid DNS server %q", s)
+			}
+			servers = append(servers, obj{"type": "udp", "tag": tag, "server": host, "server_port": port})
+		}
+	}
+	defaultTag := "local"
+	if len(servers) == 0 {
+		servers = []obj{{"type": "local", "tag": "local"}}
+	} else {
+		defaultTag = servers[0]["tag"].(string)
+		if needLocal {
+			servers = append(servers, obj{"type": "local", "tag": "local"})
+		}
+	}
+	dns := obj{"servers": servers}
+	if defaultTag != "local" {
+		dns["final"] = defaultTag
+	}
+	if ipStrategy != "" {
+		dns["strategy"] = ipStrategy
+	}
+	return dns, defaultTag, nil
 }

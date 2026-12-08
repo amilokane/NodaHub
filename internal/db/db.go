@@ -136,6 +136,15 @@ func (s *Store) migrate() error {
 	if e = migrateExternalSubscriptions(tx); e != nil {
 		return e
 	}
+	if e = migrateAdminSecurityAndAudit(tx); e != nil {
+		return e
+	}
+	if _, e = tx.Exec(unlockProbeSchema); e != nil {
+		return e
+	}
+	if _, e = tx.Exec(ddnsSecretsSchema); e != nil {
+		return e
+	}
 	return tx.Commit()
 }
 func (s *Store) Close() error { return s.DB.Close() }
@@ -153,14 +162,24 @@ func (s *Store) CreateAdmin(user, hash string) (model.Admin, error) {
 	return a, e
 }
 func scanAdmin(r *sql.Row) (a model.Admin, e error) {
-	e = r.Scan(&a.ID, &a.Username, &a.PasswordHash, &a.CreatedAt)
+	var enabled int
+	var hashesJSON string
+	e = r.Scan(&a.ID, &a.Username, &a.PasswordHash, &a.TOTPSecret, &enabled, &hashesJSON, &a.CreatedAt)
+	if e != nil {
+		return
+	}
+	a.TOTPEnabled = enabled != 0
+	if hashesJSON != "" {
+		_ = json.Unmarshal([]byte(hashesJSON), &a.TOTPRecoveryHashes)
+	}
+	a.RecoveryCodesRemaining = len(a.TOTPRecoveryHashes)
 	return
 }
 func (s *Store) AdminByUsername(u string) (model.Admin, error) {
-	return scanAdmin(s.DB.QueryRow(`SELECT id,username,password_hash,created_at FROM admins WHERE username=?`, u))
+	return scanAdmin(s.DB.QueryRow(`SELECT id,username,password_hash,totp_secret,totp_enabled,totp_recovery_hashes,created_at FROM admins WHERE username=?`, u))
 }
 func (s *Store) AdminByID(id int64) (model.Admin, error) {
-	return scanAdmin(s.DB.QueryRow(`SELECT id,username,password_hash,created_at FROM admins WHERE id=?`, id))
+	return scanAdmin(s.DB.QueryRow(`SELECT id,username,password_hash,totp_secret,totp_enabled,totp_recovery_hashes,created_at FROM admins WHERE id=?`, id))
 }
 func affected(r sql.Result, e error) error {
 	if e != nil {
@@ -197,7 +216,7 @@ func (s *Store) CreateNode(n model.Node) (model.Node, error) {
 	if err := n.ValidateAccess(); err != nil {
 		return n, err
 	}
-	n.Latency, n.DiskUsed, n.DiskTotal = nil, 0, 0
+	n.Latency, n.Route, n.UnlockProbe, n.DiskUsed, n.DiskTotal = nil, nil, nil, 0, 0
 	b, e := json.Marshal(n)
 	if e != nil {
 		return n, e
@@ -284,7 +303,7 @@ func (s *Store) updateNode(n model.Node, replaceRouting bool) error {
 	if err := n.ValidateAccess(); err != nil {
 		return err
 	}
-	n.Latency, n.DiskUsed, n.DiskTotal = nil, 0, 0
+	n.Latency, n.Route, n.UnlockProbe, n.DiskUsed, n.DiskTotal = nil, nil, nil, 0, 0
 	n.Token = ""
 	n.Kernels = nil
 	b, e := json.Marshal(n)
@@ -293,6 +312,7 @@ func (s *Store) updateNode(n model.Node, replaceRouting bool) error {
 	}
 	return affected(s.DB.Exec(`UPDATE nodes SET config=json_set(?1,
 		'$.routing',json(CASE WHEN ?2 THEN json_extract(?1,'$.routing') ELSE json_extract(config,'$.routing') END),
+		'$.ddns',json_extract(config,'$.ddns'),
 		'$.upload_used',json_extract(config,'$.upload_used'),
 		'$.download_used',json_extract(config,'$.download_used'),
 		'$.traffic_used',json_extract(config,'$.traffic_used'),

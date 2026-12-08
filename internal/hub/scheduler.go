@@ -107,6 +107,9 @@ func (s *Server) StartScheduler(parent context.Context) func() {
 	start(5*time.Minute, func(now time.Time) error {
 		return s.syncDueExternalSubscriptions(ctx, now)
 	})
+	start(time.Minute, func(now time.Time) error {
+		return s.syncDueDDNS(ctx, now)
+	})
 	return func() { cancel(); wg.Wait() }
 }
 func (s *Server) renewDueCertificates(ctx context.Context, now time.Time) error {
@@ -182,6 +185,9 @@ func (s *Server) pruneHistory(now time.Time) error {
 		return err
 	}
 	if err := s.store.PruneLatencyHistory(now.Add(-7 * 24 * time.Hour).Unix()); err != nil {
+		return err
+	}
+	if err := s.store.PruneAuditLogs(now.AddDate(0, 0, -90).Unix()); err != nil {
 		return err
 	}
 	settings, e := s.store.GetAll()

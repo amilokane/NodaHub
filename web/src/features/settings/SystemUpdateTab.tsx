@@ -157,22 +157,40 @@ export function SystemUpdateTab() {
   );
 
   async function upgradeAllOutdated() {
-    for (const [index, agent] of upgradeableOutdated.entries()) {
-      if (!mounted.current) return;
-      setBatchProgress({
-        current: index + 1,
-        total: upgradeableOutdated.length,
+    if (!upgradeableOutdated.length) return;
+    setBatchProgress({
+      current: 0,
+      total: upgradeableOutdated.length,
+    });
+    try {
+      const res = await api<{
+        results: { node_name: string; status: string; message?: string }[];
+      }>("fleet/upgrade-agents", "POST", {
+        node_ids: upgradeableOutdated.map((a) => a.id),
+        version: data.release_tag || "latest",
       });
-      try {
-        await upgradeAgent.mutateAsync({
-          id: agent.id,
-          version: data.release_tag || "latest",
-        });
-      } catch {
-        // Error toast already shown per node.
+      const okCount = res.results.filter((r) => r.status === "ok").length;
+      const failCount = res.results.filter((r) => r.status === "failed").length;
+      if (okCount > 0) {
+        toast.success(t("systemUpdate.agentUpgrading"));
       }
+      if (failCount > 0) {
+        toast.error(
+          res.results
+            .filter((r) => r.status === "failed")
+            .map((r) => `${r.node_name}: ${r.message}`)
+            .join("; "),
+        );
+      }
+      setTimeout(() => {
+        void client.invalidateQueries({ queryKey: ["system-update"] });
+        void client.invalidateQueries({ queryKey: ["nodes"] });
+      }, 4000);
+    } catch (err) {
+      toast.error((err as Error).message);
+    } finally {
+      if (mounted.current) setBatchProgress(null);
     }
-    if (mounted.current) setBatchProgress(null);
   }
 
   return (

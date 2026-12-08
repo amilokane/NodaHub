@@ -83,6 +83,21 @@ func (b Base) Parse(i model.Inbound) (InboundConfig, error) {
 	if c.Hy2UpMbps < 0 || c.Hy2DownMbps < 0 {
 		return c, errors.New("negative bandwidth")
 	}
+	if strings.TrimSpace(c.Hy2HopPorts) != "" || c.Hy2HopInterval != 0 {
+		if i.Protocol != "hysteria2" {
+			return c, errors.New("port hopping is only supported by hysteria2")
+		}
+		if c.Hy2HopInterval != 0 && (c.Hy2HopInterval < 5 || c.Hy2HopInterval > 3600) {
+			return c, errors.New("hy2_hop_interval must be 0 or between 5 and 3600 seconds")
+		}
+		if strings.TrimSpace(c.Hy2HopPorts) != "" {
+			_, normalized, err := ParsePortHopRanges(c.Hy2HopPorts)
+			if err != nil {
+				return c, err
+			}
+			c.Hy2HopPorts = normalized
+		}
+	}
 	if i.Protocol == "shadowsocks" {
 		if c.ServerPassword == "" {
 			return c, errors.New("shadowsocks requires server_password")
@@ -148,7 +163,7 @@ func (b Base) Parse(i model.Inbound) (InboundConfig, error) {
 					return c, err
 				}
 			}
-			if len(c.ExtraJSON) > 0 {
+			if len(c.ExtraJSON) > 0 && string(bytes.TrimSpace(c.ExtraJSON)) != "null" {
 				var extra map[string]any
 				if err := json.Unmarshal(c.ExtraJSON, &extra); err != nil || extra == nil {
 					return c, errors.New("extra_json must be an object")

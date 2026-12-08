@@ -6,6 +6,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -84,14 +85,45 @@ func validateWireGuard(u *model.NodeUnlockConfig) error {
 	return nil
 }
 
-func validateRouting(r *model.NodeRouting) error {
-	if err := r.ValidateAllowedSources(); err != nil {
-		return err
+func validateDNSServer(raw string) error {
+	s := strings.TrimSpace(raw)
+	if s == "" || len(s) > 256 || strings.ContainsAny(s, " \t\r\n") {
+		return errors.New("invalid DNS server")
 	}
-	if r == nil || r.Unlock == nil || !r.Unlock.Enabled {
+	if strings.HasPrefix(s, "https://") || strings.HasPrefix(s, "tls://") {
+		u, err := url.Parse(s)
+		if err != nil || u.Hostname() == "" || u.User != nil {
+			return errors.New("invalid DNS URL")
+		}
+		if !validProxyHost(u.Hostname()) {
+			return errors.New("invalid DNS hostname")
+		}
+		if p := u.Port(); p != "" {
+			if n, err := strconv.ParseUint(p, 10, 16); err != nil || n == 0 {
+				return errors.New("invalid DNS port")
+			}
+		}
 		return nil
 	}
-	u := r.Unlock
+	if ip, err := netip.ParseAddr(strings.Trim(s, "[]")); err == nil && ip.Zone() == "" {
+		return nil
+	}
+	host, port, err := net.SplitHostPort(s)
+	if err != nil {
+		return errors.New("DNS server must be an IP, IP:port, https:// or tls:// URL")
+	}
+	ip, ipErr := netip.ParseAddr(host)
+	n, portErr := strconv.ParseUint(port, 10, 16)
+	if ipErr != nil || ip.Zone() != "" || portErr != nil || n == 0 {
+		return errors.New("invalid DNS host or port")
+	}
+	return nil
+}
+
+func validateUnlockConfig(u *model.NodeUnlockConfig, allowAll bool) error {
+	if u == nil || !u.Enabled {
+		return nil
+	}
 	switch u.Type {
 	case "socks5", "http":
 		if !validProxyHost(u.Server) || u.Port < 1 || u.Port > 65535 {
@@ -106,6 +138,9 @@ func validateRouting(r *model.NodeRouting) error {
 	}
 	switch u.Mode {
 	case "all":
+		if !allowAll {
+			return errors.New("extra unlock rules must use rules mode")
+		}
 		return nil
 	case "rules":
 		for _, preset := range u.RulePresets {
@@ -124,8 +159,50 @@ func validateRouting(r *model.NodeRouting) error {
 		if len(spec.ResolveUnlockDomains(u)) == 0 {
 			return errors.New("rules mode requires at least one domain")
 		}
+		return nil
 	default:
 		return errors.New("unknown unlock mode")
+	}
+}
+
+func validateRouting(r *model.NodeRouting) error {
+	if err := r.ValidateAllowedSources(); err != nil {
+		return err
+	}
+	if r == nil {
+		return nil
+	}
+	switch r.IPStrategy {
+	case "", "prefer_ipv4", "prefer_ipv6", "ipv4_only", "ipv6_only":
+	default:
+		return errors.New("invalid IP strategy")
+	}
+	if len(r.CustomDNS) > 6 {
+		return errors.New("at most 6 custom DNS servers are allowed")
+	}
+	for _, dns := range r.CustomDNS {
+		if err := validateDNSServer(dns); err != nil {
+			return err
+		}
+	}
+	if len(r.BlockDomains) > 200 {
+		return errors.New("at most 200 blocked domain suffixes are allowed")
+	}
+	for _, domain := range r.BlockDomains {
+		if !model.ValidDomainSuffix(domain) {
+			return errors.New("invalid blocked domain suffix")
+		}
+	}
+	if err := validateUnlockConfig(r.Unlock, true); err != nil {
+		return err
+	}
+	if len(r.ExtraUnlocks) > 8 {
+		return errors.New("at most 8 extra unlock rules are allowed")
+	}
+	for i := range r.ExtraUnlocks {
+		if err := validateUnlockConfig(&r.ExtraUnlocks[i], false); err != nil {
+			return err
+		}
 	}
 	return nil
 }

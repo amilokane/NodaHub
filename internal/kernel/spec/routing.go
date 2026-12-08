@@ -25,6 +25,18 @@ var PrivateCIDRs = []string{
 	"192.168.0.0/16", "100.64.0.0/10", "::1/128", "fc00::/7", "fe80::/10",
 }
 
+func ResolveDomains(raw []string) []string {
+	var domains []string
+	for _, d := range raw {
+		d = strings.ToLower(strings.TrimSuffix(strings.TrimSpace(d), "."))
+		if d != "" {
+			domains = append(domains, d)
+		}
+	}
+	slices.Sort(domains)
+	return slices.Compact(domains)
+}
+
 func ResolveUnlockDomains(u *model.NodeUnlockConfig) []string {
 	if u == nil {
 		return nil
@@ -51,6 +63,15 @@ func (ctx RenderContext) RoutingConfig() model.NodeRouting {
 	r := *ctx.Node.Routing
 	if r.Unlock != nil && !r.Unlock.Enabled {
 		r.Unlock = nil
+	}
+	if len(r.ExtraUnlocks) > 0 {
+		active := make([]model.NodeUnlockConfig, 0, len(r.ExtraUnlocks))
+		for _, u := range r.ExtraUnlocks {
+			if u.Enabled {
+				active = append(active, u)
+			}
+		}
+		r.ExtraUnlocks = active
 	}
 	return r
 }

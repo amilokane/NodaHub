@@ -79,7 +79,7 @@ func relayOutbound(ep spec.ProxyEndpoint, tag string, insecure bool) obj {
 	return obj{"tag": tag, "protocol": ep.Protocol, "settings": settings, "streamSettings": st}
 }
 
-func unlockOutbound(u *model.NodeUnlockConfig) (obj, error) {
+func unlockOutbound(tag string, u *model.NodeUnlockConfig) (obj, error) {
 	settings := obj{}
 	protocol := u.Type
 	switch u.Type {
@@ -107,5 +107,5 @@ func unlockOutbound(u *model.NodeUnlockConfig) (obj, error) {
 	default:
 		return nil, fmt.Errorf("unknown unlock type %q", u.Type)
 	}
-	return obj{"tag": "unlock", "protocol": protocol, "settings": settings}, nil
+	return obj{"tag": tag, "protocol": protocol, "settings": settings}, nil
 }

@@ -145,6 +145,11 @@ func parseShareURL(line string, n *model.ExternalNode, c *model.ExternalNodeConf
 	}
 	if n.Protocol == "hysteria2" {
 		c.Hy2ObfsPass = q.Get("obfs-password")
+		if mp := strings.TrimSpace(q.Get("mport")); mp != "" {
+			c.Hy2HopPorts = mp
+		} else if mp := strings.TrimSpace(q.Get("ports")); mp != "" {
+			c.Hy2HopPorts = mp
+		}
 		for key, target := range map[string]*int{"upmbps": &c.Hy2UpMbps, "downmbps": &c.Hy2DownMbps} {
 			if value := q.Get(key); value != "" {
 				*target, err = strconv.Atoi(value)
@@ -307,7 +312,8 @@ func ExternalNodeToEndpoint(n model.ExternalNode) (Endpoint, error) {
 		XHTTPPath: c.XHTTPPath, XHTTPHost: c.XHTTPHost, XHTTPMode: c.XHTTPMode,
 		Security: c.Security, SNI: c.SNI, ALPN: c.ALPN, RealityPublicKey: c.RealityPublicKey,
 		Fingerprint: c.Fingerprint, Flow: c.Flow, SSMethod: c.SSMethod, Hy2UpMbps: c.Hy2UpMbps,
-		Hy2DownMbps: c.Hy2DownMbps, Hy2ObfsPass: c.Hy2ObfsPass, TUICCongestion: c.TUICCongestion,
+		Hy2DownMbps: c.Hy2DownMbps, Hy2ObfsPass: c.Hy2ObfsPass, Hy2HopPorts: c.Hy2HopPorts,
+		Hy2HopInterval: c.Hy2HopInterval, TUICCongestion: c.TUICCongestion,
 	}
 	if c.RealityShortID != "" {
 		cfg.RealityShortIDs = []string{c.RealityShortID}

@@ -107,6 +107,7 @@ var clashMappedKeys = map[string]bool{
 	"network": true, "ws-opts": true, "grpc-opts": true, "xhttp-opts": true,
 	"reality-opts": true, "obfs": true, "obfs-password": true,
 	"up": true, "down": true, "congestion-controller": true,
+	"ports": true, "hop-interval": true,
 	// Exclude group/proxy-chain references that may not exist in NodaHub templates.
 	"dialer-proxy": true,
 }
@@ -219,6 +220,10 @@ func parseClashProxy(m map[string]any) (model.ExternalNode, error) {
 		c.Hy2ObfsPass = yamlString(m["obfs-password"])
 		c.Hy2UpMbps = parseBandwidthMbps(yamlString(m["up"]))
 		c.Hy2DownMbps = parseBandwidthMbps(yamlString(m["down"]))
+		c.Hy2HopPorts = strings.TrimSpace(yamlString(m["ports"]))
+		if hi := yamlInt(m["hop-interval"]); hi >= 5 && hi <= 3600 {
+			c.Hy2HopInterval = hi
+		}
 		c.Transport = "udp"
 		c.Security = "tls"
 	case "tuic":

@@ -15,6 +15,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 	"github.com/nodahub/nodahub/internal/db"
+	"github.com/nodahub/nodahub/internal/kernel/spec"
 	"github.com/nodahub/nodahub/internal/model"
 	p "github.com/nodahub/nodahub/internal/protocol"
 )
@@ -32,6 +33,96 @@ func (s *Server) tuningRoutes(a chi.Router) {
 	a.Post(base, s.tuningStart)
 	a.Post(base+"/rollback", s.tuningStart)
 	a.Post(base+"/cancel", s.tuningCancel)
+	a.Post(base+"/sync-port-hopping", s.tuningSyncPortHopping)
+}
+
+func (s *Server) nodePortHopRules(nodeID int64) ([]p.PortHopRule, error) {
+	ins, err := s.store.ListInboundsByNode(nodeID)
+	if err != nil {
+		return nil, err
+	}
+	rules := []p.PortHopRule{}
+	for _, in := range ins {
+		if !in.Enabled || in.KernelType != spec.TypeSingbox || in.Protocol != "hysteria2" {
+			continue
+		}
+		var cfg spec.InboundConfig
+		if in.ConfigJSON == "" || json.Unmarshal([]byte(in.ConfigJSON), &cfg) != nil {
+			continue
+		}
+		if strings.TrimSpace(cfg.Hy2HopPorts) == "" {
+			continue
+		}
+		_, norm, err := spec.ParsePortHopRanges(cfg.Hy2HopPorts)
+		if err != nil || norm == "" {
+			continue
+		}
+		rules = append(rules, p.PortHopRule{
+			ListenPort: in.Port,
+			PortRanges: strings.Split(norm, ","),
+		})
+	}
+	return rules, nil
+}
+
+func (s *Server) syncNodePortHopping(ctx context.Context, nodeID int64) (p.TuningReply, error) {
+	n, err := s.store.GetNode(nodeID)
+	if err != nil {
+		return p.TuningReply{}, err
+	}
+	q, reason := s.tuningPeer(n)
+	if q == nil {
+		return p.TuningReply{Error: reason}, errors.New(reason)
+	}
+	rules, err := s.nodePortHopRules(nodeID)
+	if err != nil {
+		return p.TuningReply{}, err
+	}
+	cmdCtx, cancel := context.WithTimeout(ctx, 12*time.Second)
+	defer cancel()
+	env, err := s.WS.sendToPeer(cmdCtx, q, p.HostTuning, p.TuningRequest{
+		Action:   "sync_port_hopping",
+		PortHops: rules,
+	})
+	var response p.TuningReply
+	if err != nil {
+		return response, err
+	}
+	if env.Type != p.HostTuningAck || json.Unmarshal(env.Payload, &response) != nil {
+		return response, errors.New("invalid tuning acknowledgment")
+	}
+	return response, nil
+}
+
+func (s *Server) syncNodePortHoppingAsync(nodeID int64, onlyIfConfigured bool) {
+	s.goBackground(func() {
+		if onlyIfConfigured {
+			rules, err := s.nodePortHopRules(nodeID)
+			if err != nil || len(rules) == 0 {
+				return
+			}
+		}
+		if _, err := s.syncNodePortHopping(context.Background(), nodeID); err != nil {
+			log.Printf("sync port hopping for node %d: %v", nodeID, err)
+		}
+	})
+}
+
+func (s *Server) tuningSyncPortHopping(w http.ResponseWriter, r *http.Request) {
+	n, ok := s.tuningNode(w, r)
+	if !ok {
+		return
+	}
+	resp, err := s.syncNodePortHopping(r.Context(), n.ID)
+	if err != nil {
+		fail(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	if !resp.OK {
+		fail(w, http.StatusBadGateway, resp.Error)
+		return
+	}
+	reply(w, http.StatusOK, resp.Status)
 }
 
 func (s *Server) tuningNode(w http.ResponseWriter, r *http.Request) (model.Node, bool) {

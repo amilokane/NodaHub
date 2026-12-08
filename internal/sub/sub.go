@@ -230,6 +230,9 @@ func (e Endpoint) URI() string {
 			add("obfs", "salamander")
 			add("obfs-password", c.Hy2ObfsPass)
 		}
+		if c.Hy2HopPorts != "" {
+			add("mport", c.Hy2HopPorts)
+		}
 	case "vless", "trojan":
 		if scheme == "vless" {
 			auth = url.User(e.UUID)
@@ -311,6 +314,12 @@ func (e Endpoint) proxy(mih bool) obj {
 		}
 		if c.Hy2DownMbps > 0 {
 			p["down"] = fmt.Sprintf("%d Mbps", c.Hy2DownMbps)
+		}
+		if c.Hy2HopPorts != "" {
+			p["ports"] = c.Hy2HopPorts
+			if c.Hy2HopInterval > 0 {
+				p["hop-interval"] = c.Hy2HopInterval
+			}
 		}
 	}
 	if c.Security == "tls" || c.Security == "reality" {

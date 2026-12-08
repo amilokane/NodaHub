@@ -1,0 +1,387 @@
+package hub
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"log"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/go-chi/chi/v5"
+	"github.com/nodahub/nodahub/internal/model"
+	p "github.com/nodahub/nodahub/internal/protocol"
+)
+
+func (s *Server) SetDDNSClient(c *http.Client) {
+	s.ddnsClient = c
+}
+
+type ddnsPatchRequest struct {
+	Enabled         bool              `json:"enabled"`
+	Mode            string            `json:"mode"`
+	IPFamily        string            `json:"ip_family"`
+	IntervalMinutes int               `json:"interval_minutes"`
+	DNSProvider     string            `json:"dns_provider"`
+	RecordDomain    string            `json:"record_domain"`
+	CertID          *int64            `json:"cert_id"`
+	DNSConfig       map[string]string `json:"dns_config"`
+}
+
+func validateDDNSConfig(cfg model.NodeDDNSConfig, creds map[string]string) error {
+	if !cfg.Enabled {
+		return nil
+	}
+	switch cfg.Mode {
+	case "host_only", "dns_record", "both":
+	default:
+		return errors.New("ddns mode must be host_only, dns_record, or both")
+	}
+	switch cfg.IPFamily {
+	case "ipv4", "ipv6", "dual":
+	default:
+		return errors.New("ddns ip_family must be ipv4, ipv6, or dual")
+	}
+	if cfg.IntervalMinutes < 1 || cfg.IntervalMinutes > 1440 {
+		return errors.New("ddns interval_minutes must be between 1 and 1440")
+	}
+	if cfg.Mode == "dns_record" || cfg.Mode == "both" {
+		if !model.ValidDomainSuffix(cfg.RecordDomain) || !strings.Contains(cfg.RecordDomain, ".") {
+			return errors.New("invalid DDNS record_domain")
+		}
+		switch cfg.DNSProvider {
+		case "cloudflare":
+			if creds["api_token"] == "" {
+				return errors.New("cloudflare DDNS requires api_token or a bound Cloudflare certificate")
+			}
+		case "alidns":
+			if creds["access_key_id"] == "" || creds["access_key_secret"] == "" {
+				return errors.New("alidns DDNS requires access_key_id and access_key_secret or a bound AliDNS certificate")
+			}
+		case "dnspod":
+			if creds["login_token"] == "" {
+				return errors.New("dnspod DDNS requires login_token or a bound DNSPod certificate")
+			}
+		default:
+			return errors.New("ddns dns_provider must be cloudflare, alidns, or dnspod")
+		}
+	}
+	return nil
+}
+
+func (s *Server) resolveDDNSCredentials(nodeID int64, cfg *model.NodeDDNSConfig, override map[string]string) (provider string, creds map[string]string, secretJSON string, err error) {
+	creds = map[string]string{}
+	if cfg.CertID != nil && *cfg.CertID > 0 {
+		cert, err := s.store.GetCertificate(*cfg.CertID)
+		if err != nil {
+			return "", nil, "", errors.New("referenced certificate not found")
+		}
+		var certCreds map[string]string
+		if cert.DNSConfigJSON != "" {
+			_ = json.Unmarshal([]byte(cert.DNSConfigJSON), &certCreds)
+		}
+		creds = normalizeDDNSCreds(certCreds)
+		provider = creds["provider"]
+		if provider == "" {
+			provider = cert.DNSProvider
+		}
+		if provider == "" {
+			provider = cfg.DNSProvider
+		}
+		return provider, creds, "", nil
+	}
+
+	existingRaw, err := s.store.GetNodeDDNSSecret(nodeID)
+	if err != nil {
+		return "", nil, "", err
+	}
+	var existing map[string]string
+	if existingRaw != "" {
+		_ = json.Unmarshal([]byte(existingRaw), &existing)
+	}
+	creds = normalizeDDNSCreds(existing)
+	if len(override) > 0 {
+		patch := normalizeDDNSCreds(override)
+		for k, v := range patch {
+			creds[k] = v
+		}
+	}
+	provider = cfg.DNSProvider
+	rawBytes, err := json.Marshal(creds)
+	return provider, creds, string(rawBytes), err
+}
+
+func (s *Server) nodeDDNS(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(chi.URLParam(r, "id"), 10, 64)
+	if err != nil || id <= 0 {
+		fail(w, http.StatusBadRequest, "invalid node id")
+		return
+	}
+	var in ddnsPatchRequest
+	if !body(w, r, &in) {
+		return
+	}
+	s.gate.Lock()
+	defer s.gate.Unlock()
+	if !s.requestEpochCurrent(w, r) {
+		return
+	}
+	n, err := s.store.GetNode(id)
+	if err != nil {
+		result(w, nil, err)
+		return
+	}
+	cfg := model.NodeDDNSConfig{
+		Enabled:         in.Enabled,
+		Mode:            strings.TrimSpace(in.Mode),
+		IPFamily:        strings.TrimSpace(in.IPFamily),
+		IntervalMinutes: in.IntervalMinutes,
+		DNSProvider:     strings.ToLower(strings.TrimSpace(in.DNSProvider)),
+		RecordDomain:    strings.ToLower(strings.TrimSuffix(strings.TrimSpace(in.RecordDomain), ".")),
+		CertID:          in.CertID,
+	}
+	if cfg.Mode == "" {
+		cfg.Mode = "host_only"
+	}
+	if cfg.IPFamily == "" {
+		cfg.IPFamily = "ipv4"
+	}
+	if cfg.IntervalMinutes == 0 {
+		cfg.IntervalMinutes = 5
+	}
+	if n.DDNS != nil {
+		cfg.LastIPv4 = n.DDNS.LastIPv4
+		cfg.LastIPv6 = n.DDNS.LastIPv6
+		cfg.LastCheckedAt = n.DDNS.LastCheckedAt
+		cfg.LastUpdatedAt = n.DDNS.LastUpdatedAt
+		cfg.LastError = n.DDNS.LastError
+	}
+
+	var secretPtr *string
+	var resolvedCreds map[string]string
+	if cfg.Mode == "dns_record" || cfg.Mode == "both" || cfg.CertID != nil || len(in.DNSConfig) > 0 {
+		prov, creds, secretJSON, err := s.resolveDDNSCredentials(id, &cfg, in.DNSConfig)
+		if err != nil {
+			fail(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		if prov != "" {
+			cfg.DNSProvider = prov
+		}
+		resolvedCreds = creds
+		cfg.DNSConfigured = hasRequiredDDNSCreds(cfg.DNSProvider, creds)
+		if cfg.CertID == nil {
+			secretPtr = &secretJSON
+		}
+	}
+	if err := validateDDNSConfig(cfg, resolvedCreds); err != nil {
+		fail(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if err := s.store.SetNodeDDNS(id, &cfg, secretPtr); err != nil {
+		result(w, nil, err)
+		return
+	}
+	updated, err := s.store.GetNode(id)
+	if err != nil {
+		result(w, nil, err)
+		return
+	}
+	s.WS.merge(&updated)
+	reply(w, http.StatusOK, updated)
+}
+
+func hasRequiredDDNSCreds(provider string, creds map[string]string) bool {
+	switch provider {
+	case "cloudflare":
+		return creds["api_token"] != ""
+	case "alidns":
+		return creds["access_key_id"] != "" && creds["access_key_secret"] != ""
+	case "dnspod":
+		return creds["login_token"] != ""
+	default:
+		return false
+	}
+}
+
+func (s *Server) syncNodeDDNSHandler(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(chi.URLParam(r, "id"), 10, 64)
+	if err != nil || id <= 0 {
+		fail(w, http.StatusBadRequest, "invalid node id")
+		return
+	}
+	node, changed, err := s.syncNodeDDNS(r.Context(), id, true)
+	if err != nil {
+		fail(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	s.WS.merge(&node)
+	reply(w, http.StatusOK, map[string]any{
+		"status":  "ok",
+		"changed": changed,
+		"node":    node,
+	})
+}
+
+func (s *Server) syncNodeDDNS(parent context.Context, nodeID int64, force bool) (model.Node, bool, error) {
+	release, err := s.ddnsSyncOps.acquire(parent, nodeID)
+	if err != nil {
+		return model.Node{}, false, errors.New("DDNS sync already in progress for this node")
+	}
+	defer release()
+
+	n, err := s.store.GetNode(nodeID)
+	if err != nil {
+		return model.Node{}, false, err
+	}
+	if n.DDNS == nil || (!force && !n.DDNS.Enabled) {
+		return n, false, nil
+	}
+	online, supported := s.WS.ipDetectSupport(nodeID)
+	if !online {
+		return n, false, errors.New("node is offline")
+	}
+	if !supported {
+		return n, false, errors.New("Agent upgrade required for dynamic IP detection")
+	}
+
+	cfg := *n.DDNS
+	if cfg.IPFamily == "" {
+		cfg.IPFamily = "ipv4"
+	}
+	if cfg.Mode == "" {
+		cfg.Mode = "host_only"
+	}
+
+	cmdCtx, cancel := context.WithTimeout(parent, 15*time.Second)
+	defer cancel()
+	ack, err := s.WS.SendCommand(cmdCtx, nodeID, p.DetectPublicIP, p.DetectPublicIPPayload{
+		Family:    cfg.IPFamily,
+		TimeoutMs: 5000,
+	})
+	nowUnix := time.Now().Unix()
+	cfg.LastCheckedAt = nowUnix
+	if err != nil {
+		cfg.LastError = err.Error()
+		_ = s.store.SetNodeDDNS(nodeID, &cfg, nil)
+		return n, false, err
+	}
+	var resp p.DetectPublicIPAckPayload
+	if err := json.Unmarshal(ack.Payload, &resp); err != nil {
+		cfg.LastError = "invalid IP detect response"
+		_ = s.store.SetNodeDDNS(nodeID, &cfg, nil)
+		return n, false, errors.New(cfg.LastError)
+	}
+	if !resp.OK {
+		cfg.LastError = resp.Error
+		_ = s.store.SetNodeDDNS(nodeID, &cfg, nil)
+		return n, false, errors.New(resp.Error)
+	}
+
+	ipChanged := (resp.IPv4 != "" && resp.IPv4 != cfg.LastIPv4) || (resp.IPv6 != "" && resp.IPv6 != cfg.LastIPv6)
+	hostUpdated := false
+	dnsUpdated := false
+
+	// 1) Update DNS record if configured.
+	if cfg.Mode == "dns_record" || cfg.Mode == "both" {
+		if force || ipChanged {
+			prov, creds, _, err := s.resolveDDNSCredentials(nodeID, &cfg, nil)
+			if err != nil {
+				cfg.LastError = err.Error()
+				_ = s.store.SetNodeDDNS(nodeID, &cfg, nil)
+				return n, false, err
+			}
+			if prov == "" {
+				prov = cfg.DNSProvider
+			}
+			if (cfg.IPFamily == "ipv4" || cfg.IPFamily == "dual") && resp.IPv4 != "" {
+				if err := upsertDNSRecord(parent, s.ddnsClient, defaultDDNSEndpoints(), prov, creds, cfg.RecordDomain, "A", resp.IPv4); err != nil {
+					cfg.LastError = err.Error()
+					_ = s.store.SetNodeDDNS(nodeID, &cfg, nil)
+					return n, false, err
+				}
+				dnsUpdated = true
+			}
+			if (cfg.IPFamily == "ipv6" || cfg.IPFamily == "dual") && resp.IPv6 != "" {
+				if err := upsertDNSRecord(parent, s.ddnsClient, defaultDDNSEndpoints(), prov, creds, cfg.RecordDomain, "AAAA", resp.IPv6); err != nil {
+					cfg.LastError = err.Error()
+					_ = s.store.SetNodeDDNS(nodeID, &cfg, nil)
+					return n, false, err
+				}
+				dnsUpdated = true
+			}
+		}
+	}
+
+	// 2) Update node.Host if configured.
+	if cfg.Mode == "host_only" || cfg.Mode == "both" {
+		desiredHost := resp.IPv4
+		if cfg.IPFamily == "ipv6" || (desiredHost == "" && resp.IPv6 != "") {
+			desiredHost = resp.IPv6
+		}
+		if cfg.Mode == "both" && cfg.RecordDomain != "" {
+			desiredHost = cfg.RecordDomain
+		}
+		if desiredHost != "" && desiredHost != n.Host {
+			if err := s.store.UpdateNodeHost(nodeID, desiredHost); err != nil {
+				cfg.LastError = err.Error()
+				_ = s.store.SetNodeDDNS(nodeID, &cfg, nil)
+				return n, false, err
+			}
+			hostUpdated = true
+			if deps, err := s.store.SourceDependents(nodeID, 0); err == nil && len(deps) > 0 {
+				s.syncEntries(deps)
+			}
+		}
+	}
+
+	if resp.IPv4 != "" {
+		cfg.LastIPv4 = resp.IPv4
+	}
+	if resp.IPv6 != "" {
+		cfg.LastIPv6 = resp.IPv6
+	}
+	cfg.LastError = ""
+	if ipChanged || hostUpdated || dnsUpdated {
+		cfg.LastUpdatedAt = nowUnix
+	}
+	if err := s.store.SetNodeDDNS(nodeID, &cfg, nil); err != nil {
+		return n, false, err
+	}
+	updated, err := s.store.GetNode(nodeID)
+	return updated, ipChanged || hostUpdated || dnsUpdated, err
+}
+
+func (s *Server) syncDueDDNS(ctx context.Context, now time.Time) error {
+	nodes, err := s.store.ListNodes()
+	if err != nil {
+		return err
+	}
+	for _, n := range nodes {
+		if ctx.Err() != nil {
+			break
+		}
+		if !n.Enabled || n.DDNS == nil || !n.DDNS.Enabled {
+			continue
+		}
+		interval := n.DDNS.IntervalMinutes
+		if interval < 1 {
+			interval = 5
+		}
+		if n.DDNS.LastCheckedAt > 0 && now.Unix()-n.DDNS.LastCheckedAt < int64(interval*60) {
+			continue
+		}
+		online, sup := s.WS.ipDetectSupport(n.ID)
+		if !online || !sup {
+			continue
+		}
+		if _, changed, err := s.syncNodeDDNS(ctx, n.ID, false); err != nil {
+			log.Printf("ddns sync node %d: %v", n.ID, err)
+		} else if changed {
+			log.Printf("ddns updated node %d (%s)", n.ID, n.Name)
+		}
+	}
+	return nil
+}

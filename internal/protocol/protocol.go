@@ -49,6 +49,10 @@ const ProbeRealitySNI = "probe_reality_sni"
 const ProbeRealitySNIAck = "probe_reality_sni_ack"
 const TraceRoute = "trace_route"
 const TraceRouteAck = "trace_route_ack"
+const ProbeUnlock = "probe_unlock"
+const ProbeUnlockAck = "probe_unlock_ack"
+const DetectPublicIP = "detect_public_ip"
+const DetectPublicIPAck = "detect_public_ip_ack"
 
 // These two outcomes allow the Hub to omit an unavailable secondary family.
 const TraceNoIPv6Address = "target has no IPv6 address"
@@ -71,6 +75,8 @@ type HelloPayload struct {
 	SupportsStop          bool                         `json:"supports_stop,omitempty"`
 	SupportsUpgrade       bool                         `json:"supports_upgrade,omitempty"`
 	SupportsRealityProbe  bool                         `json:"supports_reality_probe,omitempty"`
+	SupportsUnlockProbe   bool                         `json:"supports_unlock_probe,omitempty"`
+	SupportsIPDetect      bool                         `json:"supports_ip_detect,omitempty"`
 	AgentVersion          string                       `json:"agent_version"`
 	OS                    string                       `json:"os"`
 	Arch                  string                       `json:"arch"`
@@ -264,4 +270,27 @@ type TraceRouteAckPayload struct {
 	Family  string          `json:"family,omitempty"`
 	Reached bool            `json:"reached"`
 	Hops    []TraceRouteHop `json:"hops"`
+}
+
+type ProbeUnlockPayload struct {
+	Via       string `json:"via,omitempty"` // "direct" or "unlock"
+	ProxyURL  string `json:"proxy_url,omitempty"`
+	TimeoutMs int    `json:"timeout_ms,omitempty"`
+}
+
+type ProbeUnlockAckPayload struct {
+	CommandAckPayload
+	Result model.NodeUnlockProbe `json:"result"`
+}
+
+type DetectPublicIPPayload struct {
+	Family    string `json:"family,omitempty"` // "ipv4", "ipv6", "dual"
+	TimeoutMs int    `json:"timeout_ms,omitempty"`
+}
+
+type DetectPublicIPAckPayload struct {
+	CommandAckPayload
+	IPv4       string `json:"ipv4,omitempty"`
+	IPv6       string `json:"ipv6,omitempty"`
+	DetectedAt int64  `json:"detected_at"`
 }

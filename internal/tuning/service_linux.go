@@ -60,6 +60,11 @@ func Serve(ctx context.Context, args []string) error {
 				return err
 			}
 		}
+		if len(e.state.PortHops) > 0 {
+			if err := e.syncPortHops(ctx, nil); err != nil {
+				return err
+			}
+		}
 		return nil
 	}
 	bootID, err := readText("/proc/sys/kernel/random/boot_id")
@@ -134,7 +139,7 @@ func Serve(ctx context.Context, args []string) error {
 				defer func() { <-slots; conn.Close() }()
 				conn.SetDeadline(time.Now().Add(15 * time.Second))
 				var req p.TuningRequest
-				dec := json.NewDecoder(io.LimitReader(conn, 2048))
+				dec := json.NewDecoder(io.LimitReader(conn, 16384))
 				dec.DisallowUnknownFields()
 				if err := dec.Decode(&req); err != nil {
 					_ = json.NewEncoder(conn).Encode(p.TuningReply{Error: "invalid tuning request"})

@@ -26,7 +26,7 @@ func handleHostTuning(parent context.Context, raw json.RawMessage, socket string
 		return p.TuningReply{Error: "invalid tuning request"}
 	}
 	switch req.Action {
-	case "status":
+	case "status", "sync_port_hopping":
 	case "apply", "rollback", "confirm", "cancel":
 		if _, err := uuid.Parse(req.OperationID); err != nil {
 			return p.TuningReply{Error: "invalid tuning operation ID"}

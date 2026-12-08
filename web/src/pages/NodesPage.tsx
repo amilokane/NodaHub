@@ -1,5 +1,5 @@
 import { useMutation } from "@tanstack/react-query";
-import { Boxes, Plus, Server, X } from "lucide-react";
+import { Boxes, Layers, Plus, Server, X } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, useSearchParams } from "react-router-dom";
@@ -21,6 +21,7 @@ import {
 } from "../components/common/ManagementTools";
 import { Button, Dialog, Skeleton } from "../components/ui";
 import { Deployment } from "../features/hosts/Deployment";
+import { FleetModal } from "../features/hosts/FleetModal";
 import { type HostAction, HostActions } from "../features/hosts/HostActions";
 import { HostCard } from "../features/hosts/HostCard";
 import {
@@ -49,7 +50,7 @@ export default function NodesPage() {
   const [search, find] = useState("");
   const [status, filter] = useState<"all" | "online" | "offline">("all");
   const [localModal, setLocalModal] = useState<{
-    action: HostAction | "create";
+    action: HostAction | "create" | "fleet";
     id?: number;
   } | null>(null);
   const modal =
@@ -161,6 +162,14 @@ export default function NodesPage() {
               onChange={find}
             />
             <ViewSwitch value={view} onChange={chooseView} cardsFirst />
+            {hosts.length > 0 && (
+              <Button
+                className="subtle"
+                onClick={() => open({ action: "fleet" })}
+              >
+                <Layers size={15} aria-hidden="true" /> {t("fleet.button")}
+              </Button>
+            )}
             <Button
               className="primary"
               onClick={() => open({ action: "create" })}
@@ -310,6 +319,9 @@ export default function NodesPage() {
             </tbody>
           </table>
         </div>
+      )}
+      {modal?.action === "fleet" && (
+        <FleetModal hosts={hosts} onClose={() => open(null)} />
       )}
       {modal?.action === "targets" && node && (
         <LatencyTargetsModal

@@ -132,28 +132,6 @@ export default function DashboardPage() {
       <header className="overviewHeader">
         <div className="overviewTitle">
           <h1>{t("home")}</h1>
-          {data &&
-            (healthStatus || todos.length ? (
-              <button
-                className="clusterState"
-                type="button"
-                data-tone={
-                  todos.some((todo) => todo.critical) ? "critical" : "warning"
-                }
-                aria-controls="overview-activity"
-                onClick={showTodos}
-              >
-                <i className="overviewDot" />
-                {healthStatus
-                  ? t("dashboard.healthPending")
-                  : t("dashboard.needsAttention", { count: todos.length })}
-              </button>
-            ) : (
-              <span className="clusterState" data-tone="healthy">
-                <i className="overviewDot" />
-                {t("dashboard.systemHealthy")}
-              </span>
-            ))}
           <span
             className="overviewSync"
             data-state={syncPaused ? "paused" : data ? "live" : "pending"}

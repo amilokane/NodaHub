@@ -123,6 +123,7 @@ function CarrierLatencyPills({
                 data-severity={sev}
                 title={pt.endpoint ? `${label} (${pt.endpoint})` : label}
               >
+                <span className="carrierDot" />
                 <span className="carrierName">{label}</span>
                 <strong>
                   {pt.ok && Number.isFinite(pt.latency_ms) && pt.latency_ms >= 0
@@ -282,7 +283,7 @@ function HostLoad({ node }: { node: Node }) {
   return (
     <div className="fleetLoad">
       {meters.map(({ key, value }) => (
-        <div className="fleetMeter" key={key}>
+        <div className="fleetMeter" data-metric={key} key={key}>
           <span>{t(key)}</span>
           <TrafficBar size="sm" label={t(key)} value={value ?? 0} max={100} />
           <span>
@@ -303,6 +304,11 @@ function HostQuota({ node, now }: { node: Node; now: number }) {
   const { t, i18n } = useTranslation();
   const days = dueDays(Date.parse(node.expire_at ?? ""), now);
   const expired = days !== null && days <= 0;
+  const urgency = expired
+    ? "expired"
+    : days !== null && days <= 7
+      ? "soon"
+      : "normal";
   return (
     <div className="fleetQuota">
       <div className="fleetQuotaText">
@@ -314,6 +320,7 @@ function HostQuota({ node, now }: { node: Node; now: number }) {
           <time
             className="fleetExpiry"
             data-expired={expired}
+            data-urgency={urgency}
             dateTime={node.expire_at}
             title={new Date(node.expire_at).toLocaleString(i18n.language)}
           >

@@ -45,8 +45,11 @@ type Claims struct {
 	AdminID  int64  `json:"admin_id"`
 	Username string `json:"username"`
 	Session  string `json:"session"`
+	Purpose  string `json:"purpose,omitempty"`
 	jwt.RegisteredClaims
 }
+
+const PurposeTwoFAChallenge = "2fa_challenge"
 
 // PasswordSession binds a session to the current password without exposing its hash.
 func PasswordSession(secret, hash string) string {
@@ -56,15 +59,46 @@ func PasswordSession(secret, hash string) string {
 }
 
 func IssueJWT(secret string, id int64, user, session string, ttl time.Duration) (string, error) {
+	return issueToken(secret, id, user, session, "", ttl)
+}
+
+func IssueChallengeJWT(secret string, id int64, user, session string, ttl time.Duration) (string, error) {
+	return issueToken(secret, id, user, session, PurposeTwoFAChallenge, ttl)
+}
+
+func issueToken(secret string, id int64, user, session, purpose string, ttl time.Duration) (string, error) {
 	now := time.Now()
-	return jwt.NewWithClaims(jwt.SigningMethodHS256, Claims{AdminID: id, Username: user, Session: session,
+	return jwt.NewWithClaims(jwt.SigningMethodHS256, Claims{AdminID: id, Username: user, Session: session, Purpose: purpose,
 		RegisteredClaims: jwt.RegisteredClaims{
 			IssuedAt:  jwt.NewNumericDate(now),
 			NotBefore: jwt.NewNumericDate(now.Add(-time.Minute)),
 			ExpiresAt: jwt.NewNumericDate(now.Add(ttl)),
 		}}).SignedString([]byte(secret))
 }
+
 func ParseJWT(secret, token string) (*Claims, error) {
+	c, e := parseToken(secret, token)
+	if e != nil {
+		return nil, e
+	}
+	if c.Purpose != "" {
+		return nil, errors.New("invalid token purpose")
+	}
+	return c, nil
+}
+
+func ParseChallengeJWT(secret, token string) (*Claims, error) {
+	c, e := parseToken(secret, token)
+	if e != nil {
+		return nil, e
+	}
+	if c.Purpose != PurposeTwoFAChallenge {
+		return nil, errors.New("invalid challenge token")
+	}
+	return c, nil
+}
+
+func parseToken(secret, token string) (*Claims, error) {
 	c := new(Claims)
 	_, e := jwt.ParseWithClaims(token, c, func(*jwt.Token) (any, error) { return []byte(secret), nil }, jwt.WithValidMethods([]string{"HS256"}), jwt.WithExpirationRequired())
 	return c, e

@@ -168,6 +168,7 @@ func (s *Server) installBackup(ctx context.Context, b *db.Backup) error {
 	}
 	clear(m.latency)
 	clear(m.routes)
+	clear(m.unlockProbes)
 	m.rates = nil
 	routes, err := s.store.ListNodeRoutes()
 	if err == nil {

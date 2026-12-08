@@ -39,6 +39,13 @@ func ClientOutbound(ep spec.ProxyEndpoint, tag string, insecure bool) map[string
 		if c.Hy2DownMbps > 0 {
 			out["down_mbps"] = c.Hy2DownMbps
 		}
+		if ports := spec.SingboxServerPorts(c.Hy2HopPorts); len(ports) > 0 {
+			delete(out, "server_port")
+			out["server_ports"] = ports
+			if c.Hy2HopInterval > 0 {
+				out["hop_interval"] = fmt.Sprintf("%ds", c.Hy2HopInterval)
+			}
+		}
 	case "anytls", "trojan":
 		out["password"] = ep.Password
 	}
@@ -82,7 +89,7 @@ func ClientOutbound(ep spec.ProxyEndpoint, tag string, insecure bool) map[string
 	return out
 }
 
-func wireguardEndpoint(u *model.NodeUnlockConfig) (obj, error) {
+func wireguardEndpoint(tag string, u *model.NodeUnlockConfig) (obj, error) {
 	host, rawPort, err := net.SplitHostPort(u.WGEndpoint)
 	if err != nil {
 		return nil, fmt.Errorf("invalid WireGuard endpoint: %w", err)
@@ -106,7 +113,7 @@ func wireguardEndpoint(u *model.NodeUnlockConfig) (obj, error) {
 	}
 	return obj{
 		"type":        "wireguard",
-		"tag":         "unlock",
+		"tag":         tag,
 		"address":     u.WGLocalAddrs,
 		"private_key": u.WGPrivateKey,
 		"mtu":         mtu,
@@ -114,8 +121,8 @@ func wireguardEndpoint(u *model.NodeUnlockConfig) (obj, error) {
 	}, nil
 }
 
-func unlockOutbound(u *model.NodeUnlockConfig) (obj, error) {
-	out := obj{"tag": "unlock", "type": u.Type, "server": u.Server, "server_port": u.Port}
+func unlockOutbound(tag string, u *model.NodeUnlockConfig) (obj, error) {
+	out := obj{"tag": tag, "type": u.Type, "server": u.Server, "server_port": u.Port}
 	switch u.Type {
 	case "socks5", "http":
 		if u.Type == "socks5" {

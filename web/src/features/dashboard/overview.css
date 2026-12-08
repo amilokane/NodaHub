@@ -18,7 +18,6 @@
 .overviewRange,
 .overviewTabs,
 .overviewSync,
-.clusterState,
 .overviewPanelHeader,
 .overviewViewAll,
 .kpiHead,
@@ -48,36 +47,14 @@
   letter-spacing: -0.045em;
 }
 
-.clusterState {
-  gap: 6px;
-  padding: 3px 9px;
-  border: 1px solid color-mix(in oklch, currentColor 22%, transparent);
-  border-radius: 20px;
-  background: color-mix(in oklch, currentColor 7%, var(--card));
-  font-size: 11px;
-  font-weight: 560;
-  white-space: nowrap;
-}
-
-.clusterState[data-tone="healthy"] {
-  color: var(--ok-ink);
-}
-
-.clusterState[data-tone="warning"],
 .kpiMetaLinks [data-tone="warning"] {
   color: var(--warn-ink);
 }
 
-.clusterState[data-tone="critical"],
 .kpiMetaLinks [data-tone="critical"] {
   color: var(--danger-ink);
 }
 
-button.clusterState:hover {
-  background: color-mix(in oklch, currentColor 13%, var(--card));
-}
-
-.overviewDot,
 .overviewSync::before {
   width: 6px;
   height: 6px;

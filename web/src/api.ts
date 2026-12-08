@@ -52,6 +52,47 @@ export interface NodeRoute {
   checked_at: number;
   points: RoutePoint[];
 }
+export interface EgressIPInfo {
+  ip: string;
+  country?: string;
+  country_code?: string;
+  region?: string;
+  city?: string;
+  asn?: string;
+  isp?: string;
+  org?: string;
+  ip_type?: "isp" | "hosting" | "unknown" | string;
+}
+export interface UnlockServiceResult {
+  key: string;
+  name: string;
+  status: "unlocked" | "originals" | "blocked" | "error" | string;
+  region?: string;
+  detail?: string;
+  latency_ms?: number;
+}
+export interface NodeUnlockProbe {
+  checked_at: number;
+  via: "direct" | "unlock" | string;
+  ipv4?: EgressIPInfo | null;
+  ipv6?: EgressIPInfo | null;
+  services: UnlockServiceResult[];
+}
+export interface NodeDDNSConfig {
+  enabled: boolean;
+  mode: "host_only" | "dns_record" | "both";
+  ip_family: "ipv4" | "ipv6" | "dual";
+  interval_minutes: number;
+  dns_provider?: "" | "cloudflare" | "alidns" | "dnspod";
+  record_domain?: string;
+  cert_id?: number | null;
+  dns_configured?: boolean;
+  last_ipv4?: string;
+  last_ipv6?: string;
+  last_checked_at?: number;
+  last_updated_at?: number;
+  last_error?: string;
+}
 export interface NodeLatency {
   updated_at: number;
   points: LatencyPointResult[];
@@ -155,6 +196,7 @@ export interface DashboardRelay {
     | "exit_disabled";
 }
 export interface NodeUnlockConfig {
+  name?: string;
   enabled: boolean;
   type: "" | "socks5" | "http" | "wireguard";
   mode: "all" | "rules";
@@ -177,7 +219,11 @@ export interface NodeRouting {
   allowed_source_cidrs?: string[];
   block_bt: boolean;
   block_private: boolean;
+  ip_strategy?: "" | "prefer_ipv4" | "prefer_ipv6" | "ipv4_only" | "ipv6_only";
+  custom_dns?: string[];
+  block_domains?: string[];
   unlock?: NodeUnlockConfig | null;
+  extra_unlocks?: NodeUnlockConfig[];
 }
 export interface ExternalNodeConfig {
   uuid?: string;
@@ -201,6 +247,8 @@ export interface ExternalNodeConfig {
   hy2_up_mbps?: number;
   hy2_down_mbps?: number;
   hy2_obfs_pass?: string;
+  hy2_hop_ports?: string;
+  hy2_hop_interval?: number;
   tuic_congestion?: string;
 }
 export interface ExternalNode {
@@ -266,6 +314,8 @@ export interface Node {
   access_mode?: AccessMode;
   pending_action?: "delete" | "disable";
   routing?: NodeRouting | null;
+  ddns?: NodeDDNSConfig | null;
+  unlock_probe?: NodeUnlockProbe | null;
   id: number;
   name: string;
   host: string;
@@ -341,7 +391,46 @@ export interface Dashboard {
 export interface Admin {
   id: number;
   username: string;
+  totp_enabled?: boolean;
+  recovery_codes_remaining?: number;
   created_at: string;
+}
+export interface AuditLog {
+  id: number;
+  actor: string;
+  action: string;
+  target: string;
+  client_ip: string;
+  user_agent: string;
+  status: "ok" | "failed" | string;
+  detail: string;
+  created_at: number;
+}
+export interface InboundBlueprintItem {
+  key: string;
+  name_suffix: string;
+  kernel_type: string;
+  protocol: string;
+  transport: string;
+  security: string;
+  preferred_port: number;
+  requires_cert: boolean;
+  supports_hop?: boolean;
+}
+export interface InboundBlueprint {
+  id: string;
+  name: string;
+  description: string;
+  requires_cert: boolean;
+  items: InboundBlueprintItem[];
+}
+export interface FleetOpResult {
+  node_id: number;
+  node_name: string;
+  kernel_type?: string;
+  status: "ok" | "skipped" | "failed";
+  message?: string;
+  version?: string;
 }
 export interface Settings {
   telegram: TelegramConfig;

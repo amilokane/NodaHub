@@ -18,7 +18,8 @@ type obj = map[string]any
 func (a Adapter) RenderServerConfig(ctx spec.RenderContext) ([]byte, error) {
 	ins := []obj{}
 	routing := ctx.RoutingConfig()
-	sniffAll := routing.BlockBT || routing.Unlock != nil && routing.Unlock.Mode == "rules"
+	blockDomains := spec.ResolveDomains(routing.BlockDomains)
+	sniffAll := routing.BlockBT || len(blockDomains) > 0 || (routing.Unlock != nil && routing.Unlock.Mode == "rules") || len(routing.ExtraUnlocks) > 0
 	for _, i := range ctx.Inbounds {
 		if !i.Enabled || i.KernelType != a.Type() {
 			continue
@@ -95,7 +96,29 @@ func (a Adapter) RenderServerConfig(ctx spec.RenderContext) ([]byte, error) {
 		ins = append(ins, v)
 	}
 	cfg := obj{"log": obj{"loglevel": "warning"}}
-	out := []obj{{"protocol": "freedom", "tag": "direct"}, {"protocol": "blackhole", "tag": "block"}}
+	if len(routing.CustomDNS) > 0 {
+		servers := make([]string, 0, len(routing.CustomDNS))
+		for _, raw := range routing.CustomDNS {
+			if s := strings.TrimSpace(raw); s != "" {
+				servers = append(servers, s)
+			}
+		}
+		if len(servers) > 0 {
+			cfg["dns"] = obj{"servers": servers}
+		}
+	}
+	directOut := obj{"protocol": "freedom", "tag": "direct"}
+	switch routing.IPStrategy {
+	case "prefer_ipv4":
+		directOut["settings"] = obj{"domainStrategy": "UseIPv4v6"}
+	case "prefer_ipv6":
+		directOut["settings"] = obj{"domainStrategy": "UseIPv6v4"}
+	case "ipv4_only":
+		directOut["settings"] = obj{"domainStrategy": "UseIPv4"}
+	case "ipv6_only":
+		directOut["settings"] = obj{"domainStrategy": "UseIPv6"}
+	}
+	out := []obj{directOut, {"protocol": "blackhole", "tag": "block"}}
 	rules := []obj{}
 	sources, _, err := ctx.SourceRejectRule(a.Type())
 	if err != nil {
@@ -110,6 +133,13 @@ func (a Adapter) RenderServerConfig(ctx spec.RenderContext) ([]byte, error) {
 	if routing.BlockPrivate {
 		rules = append(rules, obj{"type": "field", "ip": spec.PrivateCIDRs, "outboundTag": "block"})
 	}
+	if len(blockDomains) > 0 {
+		prefixed := make([]string, len(blockDomains))
+		for i, d := range blockDomains {
+			prefixed[i] = "domain:" + d
+		}
+		rules = append(rules, obj{"type": "field", "domain": prefixed, "outboundTag": "block"})
+	}
 	for _, relay := range ctx.Relays {
 		tag := "block"
 		if !relay.Reject && spec.SupportsRelay(a.Type(), relay.Target.Protocol, relay.Target.Config.Transport) {
@@ -118,29 +148,45 @@ func (a Adapter) RenderServerConfig(ctx spec.RenderContext) ([]byte, error) {
 		}
 		rules = append(rules, obj{"type": "field", "inboundTag": []string{fmt.Sprintf("in-%d", relay.EntryInboundID)}, "outboundTag": tag})
 	}
-	if u := routing.Unlock; u != nil {
-		proxy, err := unlockOutbound(u)
+	addUnlock := func(tag string, u *model.NodeUnlockConfig, allowAll bool) error {
+		proxy, err := unlockOutbound(tag, u)
 		if err != nil {
-			return nil, err
+			return err
 		}
 		out = append(out, proxy)
-		unlockRule := obj{"type": "field", "outboundTag": "unlock"}
+		unlockRule := obj{"type": "field", "outboundTag": tag}
 		switch u.Mode {
 		case "rules":
 			domains := spec.ResolveUnlockDomains(u)
 			if len(domains) == 0 {
-				return nil, errors.New("unlock rules mode requires at least one domain")
+				return errors.New("unlock rules mode requires at least one domain")
 			}
-			for i := range domains {
-				domains[i] = "domain:" + domains[i]
+			prefixed := make([]string, len(domains))
+			for i, d := range domains {
+				prefixed[i] = "domain:" + d
 			}
-			unlockRule["domain"] = domains
+			unlockRule["domain"] = prefixed
 		case "all":
+			if !allowAll {
+				return errors.New("extra unlock rules must use rules mode")
+			}
 			unlockRule["network"] = "tcp,udp"
 		default:
-			return nil, fmt.Errorf("unknown unlock mode %q", u.Mode)
+			return fmt.Errorf("unknown unlock mode %q", u.Mode)
 		}
 		rules = append(rules, unlockRule)
+		return nil
+	}
+	for idx := range routing.ExtraUnlocks {
+		u := routing.ExtraUnlocks[idx]
+		if err := addUnlock(fmt.Sprintf("unlock-%d", idx+1), &u, false); err != nil {
+			return nil, err
+		}
+	}
+	if u := routing.Unlock; u != nil {
+		if err := addUnlock("unlock", u, true); err != nil {
+			return nil, err
+		}
 	}
 	cfg["routing"] = obj{"domainStrategy": "IPIfNonMatch", "rules": rules}
 	cfg["outbounds"] = out

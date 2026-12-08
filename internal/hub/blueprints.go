@@ -1,0 +1,442 @@
+package hub
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/go-chi/chi/v5"
+	"github.com/nodahub/nodahub/internal/crypto"
+	"github.com/nodahub/nodahub/internal/kernel"
+	"github.com/nodahub/nodahub/internal/kernel/spec"
+	"github.com/nodahub/nodahub/internal/model"
+	p "github.com/nodahub/nodahub/internal/protocol"
+)
+
+type blueprintItemSpec struct {
+	Key           string `json:"key"`
+	NameSuffix    string `json:"name_suffix"`
+	KernelType    string `json:"kernel_type"`
+	Protocol      string `json:"protocol"`
+	Transport     string `json:"transport"`
+	Security      string `json:"security"`
+	PreferredPort int    `json:"preferred_port"`
+	RequiresCert  bool   `json:"requires_cert"`
+	SupportsHop   bool   `json:"supports_hop,omitempty"`
+}
+
+type InboundBlueprint struct {
+	ID           string              `json:"id"`
+	Name         string              `json:"name"`
+	Description  string              `json:"description"`
+	RequiresCert bool                `json:"requires_cert"`
+	Items        []blueprintItemSpec `json:"items"`
+}
+
+var builtinBlueprints = []InboundBlueprint{
+	{
+		ID:           "reality_hy2",
+		Name:         "VLESS Reality + Hysteria2",
+		Description:  "Balanced TCP anti-censorship + high-throughput UDP stack (sing-box).",
+		RequiresCert: true,
+		Items: []blueprintItemSpec{
+			{Key: "vless_reality", NameSuffix: "Reality", KernelType: spec.TypeSingbox, Protocol: "vless", Transport: "tcp", Security: "reality", PreferredPort: 443},
+			{Key: "hysteria2", NameSuffix: "Hy2", KernelType: spec.TypeSingbox, Protocol: "hysteria2", Transport: "udp", Security: "tls", PreferredPort: 443, RequiresCert: true, SupportsHop: true},
+		},
+	},
+	{
+		ID:           "reality_only",
+		Name:         "VLESS Reality Vision",
+		Description:  "Zero-certificate VLESS + Reality + Vision setup, ready in one click.",
+		RequiresCert: false,
+		Items: []blueprintItemSpec{
+			{Key: "vless_reality", NameSuffix: "Reality", KernelType: spec.TypeSingbox, Protocol: "vless", Transport: "tcp", Security: "reality", PreferredPort: 443},
+		},
+	},
+	{
+		ID:           "full_stack",
+		Name:         "Full Stack (Reality + Hy2 + AnyTLS + SS2022)",
+		Description:  "Complete multi-protocol bundle covering desktop, mobile, and router clients.",
+		RequiresCert: true,
+		Items: []blueprintItemSpec{
+			{Key: "vless_reality", NameSuffix: "Reality", KernelType: spec.TypeSingbox, Protocol: "vless", Transport: "tcp", Security: "reality", PreferredPort: 443},
+			{Key: "hysteria2", NameSuffix: "Hy2", KernelType: spec.TypeSingbox, Protocol: "hysteria2", Transport: "udp", Security: "tls", PreferredPort: 443, RequiresCert: true, SupportsHop: true},
+			{Key: "anytls", NameSuffix: "AnyTLS", KernelType: spec.TypeSingbox, Protocol: "anytls", Transport: "tcp", Security: "tls", PreferredPort: 8443, RequiresCert: true},
+			{Key: "ss2022", NameSuffix: "SS2022", KernelType: spec.TypeSingbox, Protocol: "shadowsocks", Transport: "tcp", Security: "none", PreferredPort: 20443},
+		},
+	},
+	{
+		ID:           "residential_exit",
+		Name:         "Residential Exit (SS2022 + Reality)",
+		Description:  "Certificate-free landing stack tailored for residential / relay exits.",
+		RequiresCert: false,
+		Items: []blueprintItemSpec{
+			{Key: "ss2022", NameSuffix: "SS2022", KernelType: spec.TypeSingbox, Protocol: "shadowsocks", Transport: "tcp", Security: "none", PreferredPort: 20443},
+			{Key: "vless_reality", NameSuffix: "Reality", KernelType: spec.TypeSingbox, Protocol: "vless", Transport: "tcp", Security: "reality", PreferredPort: 443},
+		},
+	},
+}
+
+func findBlueprint(id string) (InboundBlueprint, bool) {
+	for _, bp := range builtinBlueprints {
+		if bp.ID == id {
+			return bp, true
+		}
+	}
+	return InboundBlueprint{}, false
+}
+
+func (s *Server) listBlueprints(w http.ResponseWriter, r *http.Request) {
+	reply(w, http.StatusOK, builtinBlueprints)
+}
+
+type applyBlueprintRequest struct {
+	BlueprintID        string  `json:"blueprint_id"`
+	NodeIDs            []int64 `json:"node_ids,omitempty"`
+	KernelType         string  `json:"kernel_type,omitempty"` // optional override for reality_only / residential_exit
+	CertID             *int64  `json:"cert_id,omitempty"`
+	RealitySNI         string  `json:"reality_sni,omitempty"`
+	AutoSNI            bool    `json:"auto_sni,omitempty"`
+	Hy2HopPorts        string  `json:"hy2_hop_ports,omitempty"`
+	Hy2UpMbps          int     `json:"hy2_up_mbps,omitempty"`
+	Hy2DownMbps        int     `json:"hy2_down_mbps,omitempty"`
+	Hy2Obfs            bool    `json:"hy2_obfs,omitempty"`
+	NamePrefix         string  `json:"name_prefix,omitempty"`
+	SkipTLSWithoutCert bool    `json:"skip_tls_without_cert,omitempty"`
+}
+
+type blueprintNodeResult struct {
+	NodeID   int64           `json:"node_id"`
+	NodeName string          `json:"node_name"`
+	SNI      string          `json:"reality_sni,omitempty"`
+	Created  []model.Inbound `json:"created"`
+	Skipped  []string        `json:"skipped,omitempty"`
+	Error    string          `json:"error,omitempty"`
+}
+
+func (s *Server) applyNodeBlueprint(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(chi.URLParam(r, "id"), 10, 64)
+	if err != nil || id <= 0 {
+		fail(w, http.StatusBadRequest, "invalid node id")
+		return
+	}
+	var req applyBlueprintRequest
+	if !body(w, r, &req) {
+		return
+	}
+	bp, ok := findBlueprint(req.BlueprintID)
+	if !ok {
+		fail(w, http.StatusBadRequest, "unknown blueprint_id")
+		return
+	}
+	res, err := s.deployBlueprintToNode(r.Context(), id, bp, req)
+	if err != nil {
+		fail(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	reply(w, http.StatusCreated, res)
+}
+
+func (s *Server) fleetApplyBlueprint(w http.ResponseWriter, r *http.Request) {
+	var req applyBlueprintRequest
+	if !body(w, r, &req) {
+		return
+	}
+	bp, ok := findBlueprint(req.BlueprintID)
+	if !ok {
+		fail(w, http.StatusBadRequest, "unknown blueprint_id")
+		return
+	}
+	if len(req.NodeIDs) == 0 {
+		fail(w, http.StatusBadRequest, "select at least one node")
+		return
+	}
+	nodes, err := s.selectFleetNodes(req.NodeIDs)
+	if err != nil {
+		result(w, nil, err)
+		return
+	}
+	results := make([]blueprintNodeResult, 0, len(nodes))
+	for _, n := range nodes {
+		res, err := s.deployBlueprintToNode(r.Context(), n.ID, bp, req)
+		if err != nil {
+			results = append(results, blueprintNodeResult{NodeID: n.ID, NodeName: n.Name, Created: []model.Inbound{}, Error: err.Error()})
+			continue
+		}
+		results = append(results, res)
+	}
+	reply(w, http.StatusOK, map[string]any{"results": results})
+}
+
+func (s *Server) pickAutoRealitySNI(ctx context.Context, nodeID int64) string {
+	online, supported := s.WS.realityProbeSupport(nodeID)
+	if !online || !supported {
+		return ""
+	}
+	pools := make(map[string][]string, len(realityRegionalPools))
+	for k, list := range realityRegionalPools {
+		doms := make([]string, len(list))
+		for i, e := range list {
+			doms[i] = e.Domain
+		}
+		pools[k] = doms
+	}
+	global := make([]string, len(realityGlobalPool))
+	for i, e := range realityGlobalPool {
+		global[i] = e.Domain
+	}
+	cmdCtx, cancel := context.WithTimeout(ctx, 12*time.Second)
+	defer cancel()
+	ack, err := s.WS.SendCommand(cmdCtx, nodeID, p.ProbeRealitySNI, p.ProbeRealitySNIPayload{
+		RegionalPools: pools,
+		GlobalPool:    global,
+		DetectCountry: true,
+		CheckHTTP:     true,
+		TimeoutMs:     3000,
+	})
+	if err != nil {
+		return ""
+	}
+	var resp p.ProbeRealitySNIAckPayload
+	if json.Unmarshal(ack.Payload, &resp) != nil || !resp.OK {
+		return ""
+	}
+	var best string
+	var bestRTT int64 = 1<<62 - 1
+	for _, item := range resp.Results {
+		if item.OK && !item.IsCloudflare && !item.IsRedirect && item.TLSVersion == "TLS 1.3" {
+			if item.RTTMs > 0 && item.RTTMs < bestRTT {
+				bestRTT = item.RTTMs
+				best = item.Domain
+			}
+		}
+	}
+	if best == "" {
+		for _, item := range resp.Results {
+			if item.OK {
+				return item.Domain
+			}
+		}
+	}
+	return best
+}
+
+func (s *Server) autoMatchCert(node model.Node, reqCertID *int64) (*model.Certificate, error) {
+	if reqCertID != nil && *reqCertID > 0 {
+		c, err := s.store.GetCertificate(*reqCertID)
+		if err != nil {
+			return nil, errors.New("selected certificate not found")
+		}
+		return &c, nil
+	}
+	certs, err := s.store.ListCertificates()
+	if err != nil {
+		return nil, err
+	}
+	host := strings.ToLower(strings.TrimSpace(node.Host))
+	if host != "" {
+		for i := range certs {
+			c := certs[i]
+			if strings.EqualFold(c.Domain, host) {
+				return &c, nil
+			}
+			for _, san := range c.SANDomains {
+				if strings.EqualFold(san, host) || (strings.HasPrefix(san, "*.") && strings.HasSuffix(host, san[1:])) {
+					return &c, nil
+				}
+			}
+		}
+	}
+	return nil, nil
+}
+
+func allocateFreePort(existing []model.Inbound, preferred int, nets []string) int {
+	used := func(port int) bool {
+		for _, other := range existing {
+			if !other.Enabled || other.Port != port {
+				continue
+			}
+			a, ok := kernel.Default.Get(other.KernelType)
+			if !ok {
+				continue
+			}
+			for _, on := range a.PortNetworks(other) {
+				if slices.Contains(nets, on) {
+					return true
+				}
+			}
+		}
+		return false
+	}
+	if preferred >= 1 && preferred <= 65535 && !used(preferred) {
+		return preferred
+	}
+	candidates := []int{8443, 20443, 20843, 24443, 30443}
+	for _, p := range candidates {
+		if !used(p) {
+			return p
+		}
+	}
+	for p := 21000; p <= 60000; p++ {
+		if !used(p) {
+			return p
+		}
+	}
+	return 0
+}
+
+func (s *Server) deployBlueprintToNode(ctx context.Context, nodeID int64, bp InboundBlueprint, req applyBlueprintRequest) (blueprintNodeResult, error) {
+	node, err := s.store.GetNode(nodeID)
+	if err != nil {
+		return blueprintNodeResult{}, err
+	}
+	if strings.TrimSpace(req.Hy2HopPorts) != "" {
+		if _, _, err := spec.ParsePortHopRanges(req.Hy2HopPorts); err != nil {
+			return blueprintNodeResult{}, err
+		}
+	}
+	cert, err := s.autoMatchCert(node, req.CertID)
+	if err != nil {
+		return blueprintNodeResult{}, err
+	}
+	sni := strings.TrimSpace(req.RealitySNI)
+	if sni == "" && req.AutoSNI {
+		sni = s.pickAutoRealitySNI(ctx, nodeID)
+	}
+	if sni == "" {
+		sni = "www.openssl.org"
+	}
+
+	s.inboundMu.Lock()
+	defer s.inboundMu.Unlock()
+
+	existing, err := s.store.ListInboundsByNode(nodeID)
+	if err != nil {
+		return blueprintNodeResult{}, err
+	}
+	prefix := strings.TrimSpace(req.NamePrefix)
+	if prefix == "" {
+		prefix = node.Name
+	}
+
+	res := blueprintNodeResult{
+		NodeID:   node.ID,
+		NodeName: node.Name,
+		SNI:      sni,
+		Created:  []model.Inbound{},
+	}
+	var createdEntries []model.Inbound
+	hasHy2 := false
+
+	for _, item := range bp.Items {
+		kt := item.KernelType
+		if req.KernelType != "" && (req.KernelType == spec.TypeSingbox || req.KernelType == spec.TypeXray) {
+			if spec.SupportsRelay(req.KernelType, item.Protocol, item.Transport) {
+				kt = req.KernelType
+			}
+		}
+		adapter, ok := kernel.Default.Get(kt)
+		if !ok {
+			res.Skipped = append(res.Skipped, item.Key+": unsupported kernel")
+			continue
+		}
+		if item.RequiresCert && cert == nil {
+			if req.SkipTLSWithoutCert {
+				res.Skipped = append(res.Skipped, item.Key+": no TLS certificate selected")
+				continue
+			}
+			return blueprintNodeResult{}, fmt.Errorf("blueprint %q requires a TLS certificate for %s", bp.Name, item.Protocol)
+		}
+
+		cfg := spec.InboundConfig{
+			Transport: item.Transport,
+			Security:  item.Security,
+			Sniff:     true,
+		}
+		var certID *int64
+		switch item.Protocol {
+		case "vless":
+			priv, pub, err := crypto.RealityKeyPair()
+			if err != nil {
+				return blueprintNodeResult{}, err
+			}
+			cfg.Flow = "xtls-rprx-vision"
+			cfg.Fingerprint = "chrome"
+			cfg.RealityDest = sni + ":443"
+			cfg.RealityServerNames = []string{sni}
+			cfg.RealityPrivateKey = priv
+			cfg.RealityPublicKey = pub
+			cfg.RealityShortIDs = []string{crypto.RandomHex(8)}
+		case "hysteria2":
+			cid := cert.ID
+			certID = &cid
+			cfg.SNI = cert.Domain
+			cfg.Hy2UpMbps = req.Hy2UpMbps
+			cfg.Hy2DownMbps = req.Hy2DownMbps
+			if req.Hy2Obfs {
+				cfg.Hy2ObfsPass = crypto.RandomHex(12)
+			}
+			if strings.TrimSpace(req.Hy2HopPorts) != "" {
+				cfg.Hy2HopPorts = strings.TrimSpace(req.Hy2HopPorts)
+			}
+			hasHy2 = true
+		case "anytls":
+			cid := cert.ID
+			certID = &cid
+			cfg.SNI = cert.Domain
+		case "shadowsocks":
+			psk, err := crypto.SS2022PSK(32)
+			if err != nil {
+				return blueprintNodeResult{}, err
+			}
+			cfg.SSMethod = "2022-blake3-aes-256-gcm"
+			cfg.ServerPassword = psk
+		}
+
+		cfgRaw, err := json.Marshal(cfg)
+		if err != nil {
+			return blueprintNodeResult{}, err
+		}
+		probeInbound := model.Inbound{
+			NodeID:     nodeID,
+			KernelType: kt,
+			Name:       fmt.Sprintf("%s-%s", prefix, item.NameSuffix),
+			Protocol:   item.Protocol,
+			Listen:     "0.0.0.0",
+			Port:       item.PreferredPort,
+			CertID:     certID,
+			ConfigJSON: string(cfgRaw),
+			Enabled:    true,
+		}
+		port := allocateFreePort(existing, item.PreferredPort, adapter.PortNetworks(probeInbound))
+		if port == 0 {
+			res.Skipped = append(res.Skipped, item.Key+": no free port")
+			continue
+		}
+		probeInbound.Port = port
+		if err := adapter.NormalizeInbound(&probeInbound); err != nil {
+			return blueprintNodeResult{}, err
+		}
+		created, err := s.store.CreateInbound(probeInbound)
+		if err != nil {
+			return blueprintNodeResult{}, err
+		}
+		existing = append(existing, created)
+		createdEntries = append(createdEntries, created)
+		res.Created = append(res.Created, created)
+	}
+
+	if len(createdEntries) > 0 {
+		s.syncEntries(createdEntries)
+	}
+	if hasHy2 {
+		s.syncNodePortHoppingAsync(nodeID, false)
+	}
+	return res, nil
+}

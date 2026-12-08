@@ -1,5 +1,5 @@
 import { useMutation } from "@tanstack/react-query";
-import { Plus } from "lucide-react";
+import { Layers, Plus } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, useSearchParams } from "react-router-dom";
@@ -18,6 +18,7 @@ import {
 } from "../../components/common/ManagementTools";
 import { QRCodeSvg } from "../../components/common/QRCodeSvg";
 import { Badge, Button, Dialog, Input, Select } from "../../components/ui";
+import { BlueprintModal } from "./BlueprintModal";
 import { InboundForm } from "./InboundForm";
 import { InboundRow } from "./InboundRow";
 import { invalidateInbounds } from "./invalidateInbounds";
@@ -26,6 +27,7 @@ import type { Inbound, InboundConfig, KernelCapabilities } from "./types";
 
 type Modal =
   | { action: "newInbound" }
+  | { action: "blueprint" }
   | { action: "editInbound"; item: Inbound; initial: InboundConfig }
   | { action: "deleteInbound"; item: Inbound }
   | {
@@ -229,6 +231,14 @@ export function InboundManager({
             }}
           />
           <Button
+            className="subtle"
+            disabled={!hosts.length || !kernels.length}
+            onClick={() => open({ action: "blueprint" })}
+          >
+            <Layers size={15} />
+            {t("blueprints.button")}
+          </Button>
+          <Button
             className="primary"
             disabled={!hosts.length || !kernels.length}
             onClick={() => open({ action: "newInbound" })}
@@ -299,48 +309,53 @@ export function InboundManager({
           onConfirm={() => remove.mutate(modal.item)}
         />
       )}
-      {modal && modal.action !== "deleteInbound" && (
-        <Dialog title={t(modal.action)} onClose={dismiss}>
-          {modal.action === "management.share" ? (
-            <div className="stack inboundShare">
-              <div className="row wrap">
-                <strong>{modal.name}</strong>
-                <Badge>{stackLabel(modal.protocol, t)}</Badge>
-              </div>
-              {modal.uri ? (
-                <>
-                  <QRCodeSvg value={modal.uri} />
-                  <Input
-                    readOnly
-                    value={modal.uri}
-                    aria-label={t("uri")}
-                    onFocus={(e) => e.target.select()}
-                  />
-                  <CopyButton
-                    value={modal.uri}
-                    label={t("management.copyUri")}
-                  />
-                </>
-              ) : (
-                <output>{t("loading")}</output>
-              )}
-            </div>
-          ) : (
-            <InboundForm
-              nodes={hosts}
-              nodeId={nodeId}
-              initialNodeId={owner}
-              caps={kernels}
-              preferred={kernel}
-              initial={modal.action === "editInbound" ? modal.initial : {}}
-              item={modal.action === "editInbound" ? modal.item : undefined}
-              onNavigate={dismiss}
-              onCancel={dismiss}
-              done={saved}
-            />
-          )}
-        </Dialog>
+      {modal?.action === "blueprint" && (
+        <BlueprintModal hosts={hosts} defaultNodeId={owner} onClose={dismiss} />
       )}
+      {modal &&
+        modal.action !== "deleteInbound" &&
+        modal.action !== "blueprint" && (
+          <Dialog title={t(modal.action)} onClose={dismiss}>
+            {modal.action === "management.share" ? (
+              <div className="stack inboundShare">
+                <div className="row wrap">
+                  <strong>{modal.name}</strong>
+                  <Badge>{stackLabel(modal.protocol, t)}</Badge>
+                </div>
+                {modal.uri ? (
+                  <>
+                    <QRCodeSvg value={modal.uri} />
+                    <Input
+                      readOnly
+                      value={modal.uri}
+                      aria-label={t("uri")}
+                      onFocus={(e) => e.target.select()}
+                    />
+                    <CopyButton
+                      value={modal.uri}
+                      label={t("management.copyUri")}
+                    />
+                  </>
+                ) : (
+                  <output>{t("loading")}</output>
+                )}
+              </div>
+            ) : (
+              <InboundForm
+                nodes={hosts}
+                nodeId={nodeId}
+                initialNodeId={owner}
+                caps={kernels}
+                preferred={kernel}
+                initial={modal.action === "editInbound" ? modal.initial : {}}
+                item={modal.action === "editInbound" ? modal.item : undefined}
+                onNavigate={dismiss}
+                onCancel={dismiss}
+                done={saved}
+              />
+            )}
+          </Dialog>
+        )}
     </>
   );
 }

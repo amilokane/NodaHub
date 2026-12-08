@@ -47,12 +47,17 @@ type Server struct {
 	syncLocks             [32]sync.Mutex
 	latencyProbes         nodeProbeLock
 	routeProbes           nodeProbeLock
+	unlockProbes          nodeProbeLock
+	ddnsSyncOps           nodeProbeLock
 	subSyncOps            nodeProbeLock
 	classifier            *routeClassifier
 	tuningMu              sync.Mutex
 	tuningJobs            map[int64]*tuningJob
 	notificationClient    *http.Client
 	externalSubClient     *http.Client
+	warpClient            *http.Client
+	warpEndpointURL       string
+	ddnsClient            *http.Client
 	notificationsInFlight sync.Map
 	offlineGrace          time.Duration
 	offline               map[int64]*offlineAlert // protected by WS.mu
@@ -227,8 +232,13 @@ func NewServer(cfg config.HubConfig, store *db.Store, webFS fs.FS) *Server {
 		log.Printf("restore node routes: %v", err)
 		routes = make(map[int64]model.NodeRoute)
 	}
+	unlockProbes, err := store.ListNodeUnlockProbes()
+	if err != nil {
+		log.Printf("restore node unlock probes: %v", err)
+		unlockProbes = make(map[int64]model.NodeUnlockProbe)
+	}
 	s := &Server{Handler: r, cfg: cfg, store: store, classifier: newRouteClassifier(nil),
-		WS:           &WSManager{peers: map[int64]*peer{}, retired: map[string]*peer{}, latency: latest, routes: routes},
+		WS:           &WSManager{peers: map[int64]*peer{}, retired: map[string]*peer{}, latency: latest, routes: routes, unlockProbes: unlockProbes},
 		loginLimiter: newLoginGuard(),
 		subLimiter:   newIPLimiter(2, 30),
 		wsLimiter:    newIPLimiter(2, 30)}
@@ -297,10 +307,17 @@ func NewServer(cfg config.HubConfig, store *db.Store, webFS fs.FS) *Server {
 	r.Get("/.well-known/acme-challenge/{token}", issuer.ServeHTTP)
 	r.Get("/ws/agent", s.gateway)
 	r.Post("/api/auth/login", s.login)
-	a := r.With(s.auth)
+	r.Post("/api/auth/login/2fa", s.login2FA)
+	a := r.With(s.auth, s.auditMiddleware)
+	s.securityRoutes(a)
 	s.tuningRoutes(a)
 	s.kernelRoutes(a)
+	s.fleetRoutes(a)
 	a.Put("/api/nodes/{id}/routing", s.nodeRouting)
+	a.Put("/api/nodes/{id}/ddns", s.nodeDDNS)
+	a.Post("/api/nodes/{id}/ddns/sync", s.syncNodeDDNSHandler)
+	a.Post("/api/tools/warp/register", s.registerWarpHandler)
+	a.Post("/api/tools/warp/parse-conf", s.parseWireGuardConfHandler)
 	a.Get("/api/external-nodes", s.externalNodes)
 	a.Post("/api/external-nodes", s.externalNodes)
 	a.Post("/api/external-nodes/import", s.importExternalNodes)
@@ -336,6 +353,8 @@ func NewServer(cfg config.HubConfig, store *db.Store, webFS fs.FS) *Server {
 	a.Post("/api/nodes/{id}/reality-sni/verify", s.verifyRealitySNI)
 	a.Get("/api/nodes/{id}/route", s.getNodeRoute)
 	a.Post("/api/nodes/{id}/route/probe", s.probeNodeRoute)
+	a.Get("/api/nodes/{id}/unlock-probe", s.getNodeUnlockProbe)
+	a.Post("/api/nodes/{id}/unlock-probe", s.probeNodeUnlock)
 	a.Put("/api/nodes/{id}/latency-targets", s.nodeLatencyTargets)
 	a.Get("/api/nodes/{id}/latency/history", s.latencyHistory)
 	a.Get("/api/nodes/{id}/install", s.install)
@@ -391,7 +410,12 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	var in struct{ Username, Password string }
+	var in struct {
+		Username string `json:"username"`
+		Password string `json:"password"`
+		TOTPCode string `json:"totp_code"`
+		Code     string `json:"code"`
+	}
 	if !body(w, r, &in) {
 		return
 	}
@@ -407,6 +431,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		if s.loginLimiter != nil {
 			s.loginLimiter.recordFailure(ip, in.Username, now)
 		}
+		s.recordAudit(r, in.Username, "auth.login_failed", "admin:"+in.Username, "failed", "invalid credentials")
 		fail(w, 401, "invalid credentials")
 		return
 	}
@@ -414,12 +439,41 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		if s.loginLimiter != nil {
 			s.loginLimiter.recordFailure(ip, in.Username, now)
 		}
+		s.recordAudit(r, a.Username, "auth.login_failed", "admin:"+a.Username, "failed", "invalid credentials")
 		fail(w, 401, "invalid credentials")
 		return
+	}
+	if a.TOTPEnabled {
+		code := strings.TrimSpace(in.TOTPCode)
+		if code == "" {
+			code = strings.TrimSpace(in.Code)
+		}
+		if code == "" {
+			ch, err := crypto.IssueChallengeJWT(s.cfg.JWTSecret, a.ID, a.Username, crypto.PasswordSession(s.cfg.JWTSecret, a.PasswordHash), 5*time.Minute)
+			result(w, map[string]any{"requires_2fa": true, "challenge_token": ch}, err)
+			return
+		}
+		usedRecovery, ok, err := s.verifyAdminSecondFactor(a, code)
+		if err != nil {
+			result(w, nil, err)
+			return
+		}
+		if !ok {
+			if s.loginLimiter != nil {
+				s.loginLimiter.recordFailure(ip, a.Username, now)
+			}
+			s.recordAudit(r, a.Username, "auth.2fa_failed", "admin:"+a.Username, "failed", "invalid 2FA code")
+			fail(w, 401, "invalid verification code")
+			return
+		}
+		if usedRecovery {
+			a, _ = s.store.AdminByID(a.ID)
+		}
 	}
 	if s.loginLimiter != nil {
 		s.loginLimiter.recordSuccess(ip, in.Username)
 	}
+	s.recordAudit(r, a.Username, "auth.login", "admin:"+a.Username, "ok", "logged in")
 	t, e := crypto.IssueJWT(s.cfg.JWTSecret, a.ID, a.Username, crypto.PasswordSession(s.cfg.JWTSecret, a.PasswordHash), 24*time.Hour)
 	result(w, map[string]any{"token": t, "admin": a}, e)
 }
@@ -448,6 +502,7 @@ func (s *Server) password(w http.ResponseWriter, r *http.Request) {
 		result(w, nil, e)
 		return
 	}
+	s.recordAudit(r, a.Username, "auth.password_change", "admin:"+a.Username, "ok", "password updated")
 	t, e := crypto.IssueJWT(s.cfg.JWTSecret, a.ID, a.Username, crypto.PasswordSession(s.cfg.JWTSecret, h), 24*time.Hour)
 	result(w, map[string]string{"status": "ok", "token": t}, e)
 }
