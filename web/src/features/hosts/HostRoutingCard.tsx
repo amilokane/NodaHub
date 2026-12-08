@@ -573,36 +573,22 @@ export function HostRoutingCard({ node }: { node: Node }) {
             </h2>
             <small>{t("routingCard.extraUnlocksHint")}</small>
           </div>
-          <Button
-            className="sm subtle"
-            disabled={save.isPending || values.extra_unlocks.length >= 8}
-            onClick={addExtra}
-          >
-            <Plus size={14} aria-hidden="true" />
-            {t("routingCard.addExtraUnlock")}
-          </Button>
+          <div className="routingPanelActions">
+            <Button
+              className="sm subtle"
+              disabled={save.isPending || values.extra_unlocks.length >= 8}
+              onClick={addExtra}
+            >
+              <Plus size={14} aria-hidden="true" />
+              {t("routingCard.addExtraUnlock")}
+            </Button>
+          </div>
         </header>
         {values.extra_unlocks.length > 0 && (
-          <div className="stack" style={{ gap: 16 }}>
+          <div className="routingPanelBody">
             {values.extra_unlocks.map((item, idx) => (
-              <div
-                key={item._id}
-                className="stack"
-                style={{
-                  padding: 14,
-                  borderRadius: 10,
-                  border: "1px solid var(--border)",
-                  gap: 12,
-                }}
-              >
-                <div
-                  className="row"
-                  style={{
-                    justifyContent: "space-between",
-                    alignItems: "center",
-                    gap: 8,
-                  }}
-                >
+              <div key={item._id} className="extraUnlockItem">
+                <div className="extraUnlockHead">
                   <Input
                     value={item.name}
                     placeholder={`Unlock ${idx + 1}`}

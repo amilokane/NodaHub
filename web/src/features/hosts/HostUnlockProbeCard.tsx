@@ -10,6 +10,7 @@ import {
 } from "../../api";
 import { Badge, Button, Card } from "../../components/ui";
 import { updateNodeCaches } from "../latency/latencyModel";
+import "./routing.css";
 
 const ipTypeLabels = {
   isp: "unlockProbe.ipType.isp",
@@ -30,20 +31,8 @@ function IPBlock({
 }: { label: string; info?: EgressIPInfo | null }) {
   const { t } = useTranslation();
   return (
-    <div
-      className="stack"
-      style={{
-        flex: "1 1 260px",
-        padding: 12,
-        borderRadius: 10,
-        border: "1px solid var(--border)",
-        gap: 6,
-      }}
-    >
-      <div
-        className="row"
-        style={{ justifyContent: "space-between", alignItems: "center" }}
-      >
+    <div className="unlockIpBox">
+      <div className="unlockIpHead">
         <strong>{label}</strong>
         {info?.ip_type && info.ip_type !== "unknown" && (
           <Badge className={info.ip_type === "isp" ? "success" : ""}>
@@ -56,9 +45,7 @@ function IPBlock({
       </div>
       {info?.ip ? (
         <>
-          <code style={{ fontSize: 13, wordBreak: "break-all" }}>
-            {info.ip}
-          </code>
+          <code className="unlockIpAddr">{info.ip}</code>
           <small className="muted">
             {[info.country_code, info.country, info.region, info.city]
               .filter(Boolean)
@@ -103,10 +90,7 @@ export function HostUnlockProbeCard({ node }: { node: Node }) {
 
   return (
     <Card className="routingPanel">
-      <header
-        className="routingPanelHead"
-        style={{ flexWrap: "wrap", gap: 10 }}
-      >
+      <header className="routingPanelHead">
         <span className="routingPanelIcon">
           <Radar size={18} aria-hidden="true" />
         </span>
@@ -114,15 +98,7 @@ export function HostUnlockProbeCard({ node }: { node: Node }) {
           <h2>{t("unlockProbe.title")}</h2>
           <small>{t("unlockProbe.desc")}</small>
         </div>
-        <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
-          <Button
-            className="sm primary"
-            disabled={!node.online || probe.isPending}
-            onClick={() => probe.mutate("direct")}
-          >
-            <RefreshCw size={14} aria-hidden="true" />
-            {t(probe.isPending ? "loading" : "unlockProbe.probeDirect")}
-          </Button>
+        <div className="routingPanelActions">
           {hasDialableUnlock && (
             <Button
               className="sm subtle"
@@ -133,97 +109,73 @@ export function HostUnlockProbeCard({ node }: { node: Node }) {
               {t("unlockProbe.probeUnlock")}
             </Button>
           )}
+          <Button
+            className="sm primary"
+            disabled={!node.online || probe.isPending}
+            onClick={() => probe.mutate("direct")}
+          >
+            <RefreshCw size={14} aria-hidden="true" />
+            {t(probe.isPending ? "loading" : "unlockProbe.probeDirect")}
+          </Button>
         </div>
       </header>
 
-      {!data ? (
-        <p className="muted" style={{ margin: 0 }}>
-          {t("unlockProbe.empty")}
-        </p>
-      ) : (
-        <div className="stack" style={{ gap: 14 }}>
-          <div
-            className="row"
-            style={{ gap: 10, alignItems: "center", flexWrap: "wrap" }}
-          >
-            <Badge className={data.via === "unlock" ? "info" : ""}>
-              <Globe size={12} aria-hidden="true" style={{ marginRight: 4 }} />
-              {t(
-                data.via === "unlock"
-                  ? "unlockProbe.viaUnlock"
-                  : "unlockProbe.viaDirect",
-              )}
-            </Badge>
-            <small className="muted">
-              {t("unlockProbe.checkedAt", {
-                time: new Date(data.checked_at * 1000).toLocaleString(
-                  i18n.language,
-                ),
-              })}
-            </small>
-          </div>
+      <div className="routingPanelBody">
+        {!data ? (
+          <p className="unlockEmpty">{t("unlockProbe.empty")}</p>
+        ) : (
+          <>
+            <div className="unlockMetaRow">
+              <Badge className={data.via === "unlock" ? "info" : ""}>
+                <Globe size={12} aria-hidden="true" />
+                {t(
+                  data.via === "unlock"
+                    ? "unlockProbe.viaUnlock"
+                    : "unlockProbe.viaDirect",
+                )}
+              </Badge>
+              <small className="muted">
+                {t("unlockProbe.checkedAt", {
+                  time: new Date(data.checked_at * 1000).toLocaleString(
+                    i18n.language,
+                  ),
+                })}
+              </small>
+            </div>
 
-          <div className="row" style={{ gap: 12, flexWrap: "wrap" }}>
-            <IPBlock label="IPv4" info={data.ipv4} />
-            <IPBlock label="IPv6" info={data.ipv6} />
-          </div>
+            <div className="unlockIpGrid">
+              <IPBlock label="IPv4" info={data.ipv4} />
+              <IPBlock label="IPv6" info={data.ipv6} />
+            </div>
 
-          <div
-            style={{
-              display: "grid",
-              gridTemplateColumns: "repeat(auto-fill, minmax(190px, 1fr))",
-              gap: 10,
-            }}
-          >
-            {data.services?.map((svc) => (
-              <div
-                key={svc.key}
-                style={{
-                  padding: "10px 12px",
-                  borderRadius: 10,
-                  border: "1px solid var(--border)",
-                  display: "flex",
-                  flexDirection: "column",
-                  gap: 6,
-                }}
-              >
-                <div
-                  className="row"
-                  style={{
-                    justifyContent: "space-between",
-                    alignItems: "center",
-                    gap: 6,
-                  }}
-                >
-                  <strong style={{ fontSize: 13 }}>{svc.name}</strong>
-                  <Badge className={statusTone[svc.status] ?? ""}>
-                    {t(
-                      statusLabels[svc.status as keyof typeof statusLabels] ??
-                        "unlockProbe.status.error",
-                    )}
-                  </Badge>
-                </div>
-                <div
-                  className="row"
-                  style={{
-                    justifyContent: "space-between",
-                    alignItems: "center",
-                  }}
-                >
-                  <small className="muted">
-                    {svc.region ? svc.region : svc.detail || "—"}
-                  </small>
-                  {svc.latency_ms ? (
-                    <small className="muted tabular-nums">
-                      {svc.latency_ms} ms
+            <div className="unlockSvcGrid">
+              {data.services?.map((svc) => (
+                <div key={svc.key} className="unlockSvcCard">
+                  <div className="unlockSvcTop">
+                    <strong>{svc.name}</strong>
+                    <Badge className={statusTone[svc.status] ?? ""}>
+                      {t(
+                        statusLabels[svc.status as keyof typeof statusLabels] ??
+                          "unlockProbe.status.error",
+                      )}
+                    </Badge>
+                  </div>
+                  <div className="unlockSvcMeta">
+                    <small className="muted">
+                      {svc.region ? svc.region : svc.detail || "—"}
                     </small>
-                  ) : null}
+                    {svc.latency_ms ? (
+                      <small className="muted tabular-nums">
+                        {svc.latency_ms} ms
+                      </small>
+                    ) : null}
+                  </div>
                 </div>
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
+              ))}
+            </div>
+          </>
+        )}
+      </div>
     </Card>
   );
 }

@@ -1,6 +1,6 @@
 import { useMutation } from "@tanstack/react-query";
 import { RefreshCw, Save, Waypoints } from "lucide-react";
-import { useState } from "react";
+import { useId, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import {
@@ -20,6 +20,7 @@ import {
   Switch,
 } from "../../components/ui";
 import { updateNodeCaches } from "../latency/latencyModel";
+import "./routing.css";
 
 interface DDNSFormState {
   enabled: boolean;
@@ -53,6 +54,7 @@ function initialDDNS(cfg?: NodeDDNSConfig | null): DDNSFormState {
 
 export function HostDDNSCard({ node }: { node: Node }) {
   const { t, i18n } = useTranslation();
+  const id = useId();
   const certs = useResource<Certificate[]>("certificates");
   const dnsCerts = (certs.data ?? []).filter(
     (c) => c.provider === "acme" && c.acme_challenge === "dns-01",
@@ -118,210 +120,233 @@ export function HostDDNSCard({ node }: { node: Node }) {
 
   const needsDNS = form.mode === "dns_record" || form.mode === "both";
   const status = node.ddns;
+  const hasStatusBar = Boolean(
+    status && (status.last_ipv4 || status.last_ipv6 || status.last_error),
+  );
 
   return (
     <Card className="routingPanel">
-      <header
-        className="routingPanelHead"
-        style={{ flexWrap: "wrap", gap: 10 }}
-      >
-        <span className="routingPanelIcon">
-          <Waypoints size={18} aria-hidden="true" />
-        </span>
-        <div className="routingToggleCopy">
-          <h2>{t("ddns.title")}</h2>
-          <small>{t("ddns.desc")}</small>
-        </div>
-        <div className="row" style={{ gap: 8, alignItems: "center" }}>
-          <Button
-            className="sm subtle"
-            disabled={!node.online || !status?.enabled || syncNow.isPending}
-            onClick={() => syncNow.mutate()}
-          >
-            <RefreshCw size={14} aria-hidden="true" />
-            {t(syncNow.isPending ? "loading" : "ddns.syncNow")}
-          </Button>
-          <Switch
-            checked={form.enabled}
-            onChange={(e) => patch({ enabled: e.target.checked })}
-          />
-        </div>
-      </header>
-
-      {status &&
-        (status.last_ipv4 || status.last_ipv6 || status.last_error) && (
-          <div
-            className="row"
-            style={{
-              gap: 10,
-              flexWrap: "wrap",
-              padding: "8px 12px",
-              borderRadius: 8,
-              background: "var(--surface-subtle, var(--panel-2))",
-              alignItems: "center",
-            }}
-          >
-            {status.last_ipv4 && <Badge>IPv4: {status.last_ipv4}</Badge>}
-            {status.last_ipv6 && <Badge>IPv6: {status.last_ipv6}</Badge>}
-            {status.last_checked_at ? (
-              <small className="muted">
-                {t("ddns.lastChecked", {
-                  time: new Date(status.last_checked_at * 1000).toLocaleString(
-                    i18n.language,
-                  ),
-                })}
-              </small>
-            ) : null}
-            {status.last_error && (
-              <Badge className="danger">{status.last_error}</Badge>
-            )}
-          </div>
-        )}
-
       <form
-        className="stack"
-        style={{ gap: 12 }}
         onSubmit={(e) => {
           e.preventDefault();
+          if (!draft || save.isPending) return;
           save.mutate();
         }}
       >
-        <div className="routingFields">
-          <div className="routingField">
-            <Label>{t("ddns.mode")}</Label>
-            <Select
-              value={form.mode}
-              onChange={(e) =>
-                patch({ mode: e.target.value as DDNSFormState["mode"] })
-              }
-            >
-              <option value="host_only">{t("ddns.modeHostOnly")}</option>
-              <option value="dns_record">{t("ddns.modeDnsRecord")}</option>
-              <option value="both">{t("ddns.modeBoth")}</option>
-            </Select>
+        <header className="routingPanelHead">
+          <span className="routingPanelIcon">
+            <Waypoints size={18} aria-hidden="true" />
+          </span>
+          <div className="routingToggleCopy">
+            <h2>
+              <label htmlFor={`${id}-ddns-enabled`}>{t("ddns.title")}</label>
+            </h2>
+            <small>{t("ddns.desc")}</small>
           </div>
-          <div className="routingField">
-            <Label>{t("ddns.ipFamily")}</Label>
-            <Select
-              value={form.ip_family}
-              onChange={(e) =>
-                patch({
-                  ip_family: e.target.value as DDNSFormState["ip_family"],
-                })
-              }
-            >
-              <option value="ipv4">IPv4</option>
-              <option value="ipv6">IPv6</option>
-              <option value="dual">{t("ddns.dualStack")}</option>
-            </Select>
-          </div>
-          <div className="routingField">
-            <Label>{t("ddns.interval")}</Label>
-            <Input
-              type="number"
-              min={1}
-              max={1440}
-              value={form.interval_minutes}
-              onChange={(e) => patch({ interval_minutes: e.target.value })}
+          <div className="routingPanelActions">
+            {status?.enabled && (
+              <Button
+                className="sm subtle"
+                disabled={!node.online || syncNow.isPending}
+                onClick={() => syncNow.mutate()}
+              >
+                <RefreshCw size={14} aria-hidden="true" />
+                {t(syncNow.isPending ? "loading" : "ddns.syncNow")}
+              </Button>
+            )}
+            <Switch
+              id={`${id}-ddns-enabled`}
+              checked={form.enabled}
+              disabled={save.isPending}
+              onChange={(e) => patch({ enabled: e.target.checked })}
             />
           </div>
-        </div>
+        </header>
 
-        {needsDNS && (
-          <div className="routingFields">
-            <div className="routingField">
-              <Label>{t("ddns.recordDomain")}</Label>
-              <Input
-                value={form.record_domain}
-                placeholder="home.example.com"
-                onChange={(e) => patch({ record_domain: e.target.value })}
-              />
-            </div>
-            <div className="routingField">
-              <Label>{t("ddns.reuseCert")}</Label>
-              <Select
-                value={form.cert_id}
-                onChange={(e) => patch({ cert_id: e.target.value })}
-              >
-                <option value="">{t("ddns.manualCredentials")}</option>
-                {dnsCerts.map((c) => (
-                  <option key={c.id} value={String(c.id)}>
-                    {c.name} ({c.dns_provider || "DNS-01"})
-                  </option>
-                ))}
-              </Select>
-            </div>
-            {!form.cert_id && (
+        {(form.enabled || hasStatusBar) && (
+          <div className="routingPanelBody">
+            {hasStatusBar && status && (
+              <div className="ddnsStatusBar">
+                {status.last_ipv4 && <Badge>IPv4: {status.last_ipv4}</Badge>}
+                {status.last_ipv6 && <Badge>IPv6: {status.last_ipv6}</Badge>}
+                {status.last_checked_at ? (
+                  <small className="muted">
+                    {t("ddns.lastChecked", {
+                      time: new Date(
+                        status.last_checked_at * 1000,
+                      ).toLocaleString(i18n.language),
+                    })}
+                  </small>
+                ) : null}
+                {status.last_error && (
+                  <Badge className="danger">{status.last_error}</Badge>
+                )}
+              </div>
+            )}
+
+            {form.enabled && (
               <>
-                <div className="routingField">
-                  <Label>{t("ddns.provider")}</Label>
-                  <Select
-                    value={form.dns_provider}
-                    onChange={(e) =>
-                      patch({
-                        dns_provider: e.target
-                          .value as DDNSFormState["dns_provider"],
-                      })
-                    }
-                  >
-                    <option value="cloudflare">Cloudflare</option>
-                    <option value="alidns">AliDNS</option>
-                    <option value="dnspod">DNSPod</option>
-                  </Select>
-                </div>
-                {form.dns_provider === "cloudflare" && (
+                <div className="routingFields3">
                   <div className="routingField">
-                    <Label>Cloudflare API Token</Label>
-                    <Input
-                      type="password"
-                      value={form.cf_token}
-                      placeholder={
-                        status?.dns_configured
-                          ? t("ddns.secretKeepHint")
-                          : "CF_DNS_API_TOKEN"
+                    <Label>{t("ddns.mode")}</Label>
+                    <Select
+                      value={form.mode}
+                      onChange={(e) =>
+                        patch({ mode: e.target.value as DDNSFormState["mode"] })
                       }
-                      onChange={(e) => patch({ cf_token: e.target.value })}
+                    >
+                      <option value="host_only">
+                        {t("ddns.modeHostOnly")}
+                      </option>
+                      <option value="dns_record">
+                        {t("ddns.modeDnsRecord")}
+                      </option>
+                      <option value="both">{t("ddns.modeBoth")}</option>
+                    </Select>
+                  </div>
+                  <div className="routingField">
+                    <Label>{t("ddns.ipFamily")}</Label>
+                    <Select
+                      value={form.ip_family}
+                      onChange={(e) =>
+                        patch({
+                          ip_family: e.target
+                            .value as DDNSFormState["ip_family"],
+                        })
+                      }
+                    >
+                      <option value="ipv4">IPv4</option>
+                      <option value="ipv6">IPv6</option>
+                      <option value="dual">{t("ddns.dualStack")}</option>
+                    </Select>
+                  </div>
+                  <div className="routingField">
+                    <Label>{t("ddns.interval")}</Label>
+                    <Input
+                      type="number"
+                      min={1}
+                      max={1440}
+                      value={form.interval_minutes}
+                      onChange={(e) =>
+                        patch({ interval_minutes: e.target.value })
+                      }
                     />
                   </div>
-                )}
-                {form.dns_provider === "alidns" && (
-                  <>
+                </div>
+
+                {needsDNS && (
+                  <div className="routingFields">
                     <div className="routingField">
-                      <Label>AliDNS AccessKey ID</Label>
+                      <Label>{t("ddns.recordDomain")}</Label>
                       <Input
-                        value={form.ali_id}
-                        placeholder={
-                          status?.dns_configured ? t("ddns.secretKeepHint") : ""
+                        value={form.record_domain}
+                        placeholder="home.example.com"
+                        onChange={(e) =>
+                          patch({ record_domain: e.target.value })
                         }
-                        onChange={(e) => patch({ ali_id: e.target.value })}
                       />
                     </div>
                     <div className="routingField">
-                      <Label>AliDNS AccessKey Secret</Label>
-                      <Input
-                        type="password"
-                        value={form.ali_secret}
-                        placeholder={
-                          status?.dns_configured ? t("ddns.secretKeepHint") : ""
-                        }
-                        onChange={(e) => patch({ ali_secret: e.target.value })}
-                      />
+                      <Label>{t("ddns.reuseCert")}</Label>
+                      <Select
+                        value={form.cert_id}
+                        onChange={(e) => patch({ cert_id: e.target.value })}
+                      >
+                        <option value="">{t("ddns.manualCredentials")}</option>
+                        {dnsCerts.map((c) => (
+                          <option key={c.id} value={String(c.id)}>
+                            {c.name} ({c.dns_provider || "DNS-01"})
+                          </option>
+                        ))}
+                      </Select>
                     </div>
-                  </>
-                )}
-                {form.dns_provider === "dnspod" && (
-                  <div className="routingField">
-                    <Label>DNSPod Login Token</Label>
-                    <Input
-                      type="password"
-                      value={form.pod_token}
-                      placeholder={
-                        status?.dns_configured
-                          ? t("ddns.secretKeepHint")
-                          : "id,token"
-                      }
-                      onChange={(e) => patch({ pod_token: e.target.value })}
-                    />
+                    {!form.cert_id && (
+                      <>
+                        <div className="routingField">
+                          <Label>{t("ddns.provider")}</Label>
+                          <Select
+                            value={form.dns_provider}
+                            onChange={(e) =>
+                              patch({
+                                dns_provider: e.target
+                                  .value as DDNSFormState["dns_provider"],
+                              })
+                            }
+                          >
+                            <option value="cloudflare">Cloudflare</option>
+                            <option value="alidns">AliDNS</option>
+                            <option value="dnspod">DNSPod</option>
+                          </Select>
+                        </div>
+                        {form.dns_provider === "cloudflare" && (
+                          <div className="routingField">
+                            <Label>Cloudflare API Token</Label>
+                            <Input
+                              type="password"
+                              value={form.cf_token}
+                              placeholder={
+                                status?.dns_configured
+                                  ? t("ddns.secretKeepHint")
+                                  : "CF_DNS_API_TOKEN"
+                              }
+                              onChange={(e) =>
+                                patch({ cf_token: e.target.value })
+                              }
+                            />
+                          </div>
+                        )}
+                        {form.dns_provider === "alidns" && (
+                          <>
+                            <div className="routingField">
+                              <Label>AliDNS AccessKey ID</Label>
+                              <Input
+                                value={form.ali_id}
+                                placeholder={
+                                  status?.dns_configured
+                                    ? t("ddns.secretKeepHint")
+                                    : ""
+                                }
+                                onChange={(e) =>
+                                  patch({ ali_id: e.target.value })
+                                }
+                              />
+                            </div>
+                            <div className="routingField">
+                              <Label>AliDNS AccessKey Secret</Label>
+                              <Input
+                                type="password"
+                                value={form.ali_secret}
+                                placeholder={
+                                  status?.dns_configured
+                                    ? t("ddns.secretKeepHint")
+                                    : ""
+                                }
+                                onChange={(e) =>
+                                  patch({ ali_secret: e.target.value })
+                                }
+                              />
+                            </div>
+                          </>
+                        )}
+                        {form.dns_provider === "dnspod" && (
+                          <div className="routingField">
+                            <Label>DNSPod Login Token</Label>
+                            <Input
+                              type="password"
+                              value={form.pod_token}
+                              placeholder={
+                                status?.dns_configured
+                                  ? t("ddns.secretKeepHint")
+                                  : "id,token"
+                              }
+                              onChange={(e) =>
+                                patch({ pod_token: e.target.value })
+                              }
+                            />
+                          </div>
+                        )}
+                      </>
+                    )}
                   </div>
                 )}
               </>
@@ -329,25 +354,32 @@ export function HostDDNSCard({ node }: { node: Node }) {
           </div>
         )}
 
-        <div className="row" style={{ justifyContent: "flex-end", gap: 8 }}>
-          {draft && (
+        {(form.enabled || draft) && (
+          <footer className="routingPanelFooter">
+            {draft && (
+              <>
+                <output className="routingDirty">
+                  {t("hostDetail.routing.unsaved")}
+                </output>
+                <Button
+                  className="ghost sm"
+                  disabled={save.isPending}
+                  onClick={() => setDraft(null)}
+                >
+                  {t("hostDetail.routing.discard")}
+                </Button>
+              </>
+            )}
             <Button
-              className="ghost sm"
-              disabled={save.isPending}
-              onClick={() => setDraft(null)}
+              type="submit"
+              className={draft ? "primary sm" : "subtle sm"}
+              disabled={!draft || save.isPending}
             >
-              {t("cancel")}
+              <Save size={14} aria-hidden="true" />
+              {t(save.isPending ? "loading" : "save")}
             </Button>
-          )}
-          <Button
-            type="submit"
-            className={draft ? "primary sm" : "subtle sm"}
-            disabled={!draft || save.isPending}
-          >
-            <Save size={14} aria-hidden="true" />
-            {t(save.isPending ? "loading" : "save")}
-          </Button>
-        </div>
+          </footer>
+        )}
       </form>
     </Card>
   );
