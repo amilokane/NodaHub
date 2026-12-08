@@ -55,6 +55,7 @@ func migrateAdminSecurityAndAudit(tx *sql.Tx) error {
 		{"totp_secret", `ALTER TABLE admins ADD COLUMN totp_secret TEXT NOT NULL DEFAULT ''`},
 		{"totp_enabled", `ALTER TABLE admins ADD COLUMN totp_enabled INTEGER NOT NULL DEFAULT 0`},
 		{"totp_recovery_hashes", `ALTER TABLE admins ADD COLUMN totp_recovery_hashes TEXT NOT NULL DEFAULT '[]'`},
+		{"totp_last_step", `ALTER TABLE admins ADD COLUMN totp_last_step INTEGER NOT NULL DEFAULT 0`},
 	}
 	for _, a := range alters {
 		if !cols[a.col] {
@@ -67,7 +68,7 @@ func migrateAdminSecurityAndAudit(tx *sql.Tx) error {
 	return err
 }
 
-func (s *Store) EnableAdminTOTP(id int64, secret string, recoveryHashes []string) error {
+func (s *Store) EnableAdminTOTP(id int64, secret string, recoveryHashes []string, lastStep int64) error {
 	if recoveryHashes == nil {
 		recoveryHashes = []string{}
 	}
@@ -76,16 +77,30 @@ func (s *Store) EnableAdminTOTP(id int64, secret string, recoveryHashes []string
 		return err
 	}
 	return affected(s.DB.Exec(
-		`UPDATE admins SET totp_secret=?, totp_enabled=1, totp_recovery_hashes=? WHERE id=?`,
-		secret, string(raw), id,
+		`UPDATE admins SET totp_secret=?, totp_enabled=1, totp_recovery_hashes=?, totp_last_step=? WHERE id=?`,
+		secret, string(raw), lastStep, id,
 	))
 }
 
 func (s *Store) DisableAdminTOTP(id int64) error {
 	return affected(s.DB.Exec(
-		`UPDATE admins SET totp_secret='', totp_enabled=0, totp_recovery_hashes='[]' WHERE id=?`,
+		`UPDATE admins SET totp_secret='', totp_enabled=0, totp_recovery_hashes='[]', totp_last_step=0 WHERE id=?`,
 		id,
 	))
+}
+
+// ConsumeAdminTOTPStep atomically records a used TOTP time step and returns
+// false if the step (or a newer one) was already consumed.
+func (s *Store) ConsumeAdminTOTPStep(id, step int64) (bool, error) {
+	r, err := s.DB.Exec(
+		`UPDATE admins SET totp_last_step=? WHERE id=? AND totp_last_step<?`,
+		step, id, step,
+	)
+	if err != nil {
+		return false, err
+	}
+	n, err := r.RowsAffected()
+	return n > 0, err
 }
 
 func (s *Store) UpdateAdminRecoveryHashes(id int64, hashes []string) error {
@@ -116,20 +131,45 @@ func (s *Store) AddAuditLog(entry model.AuditLog) error {
 	return err
 }
 
-func (s *Store) ListAuditLogs(limit int, action, query string) ([]model.AuditLog, error) {
+type AuditLogFilter struct {
+	Limit    int
+	BeforeID int64
+	Action   string
+	Status   string
+	Query    string
+}
+
+func (s *Store) QueryAuditLogs(filter AuditLogFilter, maxLimit int) ([]model.AuditLog, error) {
+	if maxLimit <= 0 {
+		maxLimit = 200
+	}
+	limit := filter.Limit
 	if limit <= 0 {
 		limit = 50
 	}
-	if limit > 200 {
-		limit = 200
+	if limit > maxLimit {
+		limit = maxLimit
 	}
 	var where []string
 	var args []any
-	if a := strings.TrimSpace(action); a != "" {
-		where = append(where, `action = ?`)
-		args = append(args, a)
+	if filter.BeforeID > 0 {
+		where = append(where, `id < ?`)
+		args = append(args, filter.BeforeID)
 	}
-	if q := strings.TrimSpace(query); q != "" {
+	if a := strings.TrimSpace(filter.Action); a != "" {
+		if strings.HasSuffix(a, ".") {
+			where = append(where, `action LIKE ?`)
+			args = append(args, a+"%")
+		} else {
+			where = append(where, `action = ?`)
+			args = append(args, a)
+		}
+	}
+	if st := strings.TrimSpace(filter.Status); st != "" {
+		where = append(where, `status = ?`)
+		args = append(args, st)
+	}
+	if q := strings.TrimSpace(filter.Query); q != "" {
 		like := "%" + q + "%"
 		where = append(where, `(actor LIKE ? OR action LIKE ? OR target LIKE ? OR client_ip LIKE ? OR detail LIKE ?)`)
 		args = append(args, like, like, like, like, like)
@@ -138,7 +178,7 @@ func (s *Store) ListAuditLogs(limit int, action, query string) ([]model.AuditLog
 	if len(where) > 0 {
 		stmt += ` WHERE ` + strings.Join(where, " AND ")
 	}
-	stmt += ` ORDER BY created_at DESC, id DESC LIMIT ?`
+	stmt += ` ORDER BY id DESC LIMIT ?`
 	args = append(args, limit)
 	rows, err := s.DB.Query(stmt, args...)
 	if err != nil {
@@ -154,6 +194,10 @@ func (s *Store) ListAuditLogs(limit int, action, query string) ([]model.AuditLog
 		out = append(out, item)
 	}
 	return out, rows.Err()
+}
+
+func (s *Store) ListAuditLogs(limit int, action, query string) ([]model.AuditLog, error) {
+	return s.QueryAuditLogs(AuditLogFilter{Limit: limit, Action: action, Query: query}, 200)
 }
 
 func (s *Store) PruneAuditLogs(beforeUnix int64) error {

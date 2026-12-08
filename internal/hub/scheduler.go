@@ -149,6 +149,13 @@ func (s *Server) renewDueCertificates(ctx context.Context, now time.Time) error 
 			}
 			if err := s.renewCertificate(ctx, epoch, &current); err != nil {
 				log.Printf("certificate %d renewal failed", current.ID)
+				s.notifyEvent(
+					"cert_renew_failed",
+					fmt.Sprintf("cert:%d", current.ID),
+					"NodaHub certificate renewal failed",
+					fmt.Sprintf("Certificate %s (%s, #%d) auto-renewal failed: %s.", current.Name, current.Domain, current.ID, err.Error()),
+					12*time.Hour,
+				)
 			}
 			return nil
 		})

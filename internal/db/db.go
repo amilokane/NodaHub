@@ -164,7 +164,7 @@ func (s *Store) CreateAdmin(user, hash string) (model.Admin, error) {
 func scanAdmin(r *sql.Row) (a model.Admin, e error) {
 	var enabled int
 	var hashesJSON string
-	e = r.Scan(&a.ID, &a.Username, &a.PasswordHash, &a.TOTPSecret, &enabled, &hashesJSON, &a.CreatedAt)
+	e = r.Scan(&a.ID, &a.Username, &a.PasswordHash, &a.TOTPSecret, &enabled, &hashesJSON, &a.TOTPLastStep, &a.CreatedAt)
 	if e != nil {
 		return
 	}
@@ -176,10 +176,10 @@ func scanAdmin(r *sql.Row) (a model.Admin, e error) {
 	return
 }
 func (s *Store) AdminByUsername(u string) (model.Admin, error) {
-	return scanAdmin(s.DB.QueryRow(`SELECT id,username,password_hash,totp_secret,totp_enabled,totp_recovery_hashes,created_at FROM admins WHERE username=?`, u))
+	return scanAdmin(s.DB.QueryRow(`SELECT id,username,password_hash,totp_secret,totp_enabled,totp_recovery_hashes,totp_last_step,created_at FROM admins WHERE username=?`, u))
 }
 func (s *Store) AdminByID(id int64) (model.Admin, error) {
-	return scanAdmin(s.DB.QueryRow(`SELECT id,username,password_hash,totp_secret,totp_enabled,totp_recovery_hashes,created_at FROM admins WHERE id=?`, id))
+	return scanAdmin(s.DB.QueryRow(`SELECT id,username,password_hash,totp_secret,totp_enabled,totp_recovery_hashes,totp_last_step,created_at FROM admins WHERE id=?`, id))
 }
 func affected(r sql.Result, e error) error {
 	if e != nil {

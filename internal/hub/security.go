@@ -2,6 +2,8 @@ package hub
 
 import (
 	"context"
+	"encoding/csv"
+	"encoding/json"
 	"fmt"
 	"log"
 	"net/http"
@@ -11,6 +13,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/nodahub/nodahub/internal/crypto"
+	"github.com/nodahub/nodahub/internal/db"
 	"github.com/nodahub/nodahub/internal/model"
 )
 
@@ -102,6 +105,8 @@ func classifyAuditAction(method, rawPath string) (action, target string) {
 		}
 	}
 	switch parts[0] {
+	case "auth":
+		return "auth." + strings.ReplaceAll(strings.Join(parts[1:], "_"), "-", "_"), "admin"
 	case "backup":
 		if len(parts) >= 2 {
 			return "backup." + parts[1], "hub"
@@ -194,10 +199,18 @@ func (s *Server) securityRoutes(a chi.Router) {
 	a.Post("/api/auth/2fa/disable", s.disable2FA)
 	a.Post("/api/auth/2fa/recovery-codes", s.regenerateRecoveryCodes)
 	a.Get("/api/audit-logs", s.listAuditLogs)
+	a.Get("/api/audit-logs/export", s.exportAuditLogs)
 }
 
 func (s *Server) verifyAdminSecondFactor(a model.Admin, code string) (usedRecovery bool, ok bool, err error) {
-	if crypto.VerifyTOTP(a.TOTPSecret, code, time.Now()) {
+	if step, matched := crypto.VerifyTOTPAtStep(a.TOTPSecret, code, time.Now()); matched {
+		consumed, err := s.store.ConsumeAdminTOTPStep(a.ID, step)
+		if err != nil {
+			return false, false, err
+		}
+		if !consumed {
+			return false, false, nil
+		}
 		return false, true, nil
 	}
 	rem, matched := crypto.ConsumeRecoveryCode(a.TOTPRecoveryHashes, code)
@@ -307,7 +320,8 @@ func (s *Server) enable2FA(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	if !crypto.VerifyTOTP(secret, in.Code, time.Now()) {
+	step, ok := crypto.VerifyTOTPAtStep(secret, in.Code, time.Now())
+	if !ok {
 		s.recordAudit(r, a.Username, "auth.2fa_enable", "admin:"+a.Username, "failed", "invalid verification code")
 		fail(w, http.StatusBadRequest, "invalid verification code")
 		return
@@ -317,7 +331,7 @@ func (s *Server) enable2FA(w http.ResponseWriter, r *http.Request) {
 		result(w, nil, err)
 		return
 	}
-	if err := s.store.EnableAdminTOTP(a.ID, secret, hashes); err != nil {
+	if err := s.store.EnableAdminTOTP(a.ID, secret, hashes, step); err != nil {
 		result(w, nil, err)
 		return
 	}
@@ -376,6 +390,14 @@ func (s *Server) disable2FA(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) regenerateRecoveryCodes(w http.ResponseWriter, r *http.Request) {
+	ip := s.subscriptionClientIP(r)
+	now := time.Now()
+	if s.loginLimiter != nil {
+		if ok, retry := s.loginLimiter.allowIP(ip, now); !ok {
+			writeRateLimited(w, retry)
+			return
+		}
+	}
 	var in struct {
 		CurrentPassword string `json:"current_password"`
 		Code            string `json:"code"`
@@ -388,13 +410,44 @@ func (s *Server) regenerateRecoveryCodes(w http.ResponseWriter, r *http.Request)
 		fail(w, http.StatusBadRequest, "2FA is not enabled")
 		return
 	}
+	if s.loginLimiter != nil {
+		if locked, retry := s.loginLimiter.checkLockout(ip, a.Username, now); locked {
+			writeRateLimited(w, retry)
+			return
+		}
+	}
 	if !crypto.CheckPassword(a.PasswordHash, in.CurrentPassword) {
+		if s.loginLimiter != nil {
+			s.loginLimiter.recordFailure(ip, a.Username, now)
+		}
+		s.recordAudit(r, a.Username, "auth.2fa_recovery_rotate", "admin:"+a.Username, "failed", "incorrect current password")
 		fail(w, http.StatusBadRequest, "current password is incorrect")
 		return
 	}
-	if !crypto.VerifyTOTP(a.TOTPSecret, in.Code, time.Now()) {
+	step, ok := crypto.VerifyTOTPAtStep(a.TOTPSecret, in.Code, now)
+	if !ok {
+		if s.loginLimiter != nil {
+			s.loginLimiter.recordFailure(ip, a.Username, now)
+		}
+		s.recordAudit(r, a.Username, "auth.2fa_recovery_rotate", "admin:"+a.Username, "failed", "invalid verification code")
 		fail(w, http.StatusBadRequest, "invalid verification code")
 		return
+	}
+	consumed, err := s.store.ConsumeAdminTOTPStep(a.ID, step)
+	if err != nil {
+		result(w, nil, err)
+		return
+	}
+	if !consumed {
+		if s.loginLimiter != nil {
+			s.loginLimiter.recordFailure(ip, a.Username, now)
+		}
+		s.recordAudit(r, a.Username, "auth.2fa_recovery_rotate", "admin:"+a.Username, "failed", "verification code already used")
+		fail(w, http.StatusBadRequest, "verification code already used; wait for the next code")
+		return
+	}
+	if s.loginLimiter != nil {
+		s.loginLimiter.recordSuccess(ip, a.Username)
 	}
 	plain, hashes, err := crypto.GenerateRecoveryCodes(8)
 	if err != nil {
@@ -418,17 +471,99 @@ func (s *Server) regenerateRecoveryCodes(w http.ResponseWriter, r *http.Request)
 	})
 }
 
-func (s *Server) listAuditLogs(w http.ResponseWriter, r *http.Request) {
+func parseAuditFilter(r *http.Request, defaultLimit, maxLimit int) (db.AuditLogFilter, error) {
 	q := r.URL.Query()
-	limit := 50
+	filter := db.AuditLogFilter{
+		Limit:  defaultLimit,
+		Action: strings.TrimSpace(q.Get("action")),
+		Status: strings.TrimSpace(q.Get("status")),
+		Query:  strings.TrimSpace(q.Get("q")),
+	}
+	if filter.Status != "" && filter.Status != "ok" && filter.Status != "failed" {
+		return filter, fmt.Errorf("invalid status")
+	}
 	if raw := strings.TrimSpace(q.Get("limit")); raw != "" {
 		v, err := strconv.Atoi(raw)
 		if err != nil || v < 1 {
-			fail(w, http.StatusBadRequest, "invalid limit")
-			return
+			return filter, fmt.Errorf("invalid limit")
 		}
-		limit = min(v, 200)
+		filter.Limit = min(v, maxLimit)
 	}
-	rows, err := s.store.ListAuditLogs(limit, q.Get("action"), q.Get("q"))
+	if raw := strings.TrimSpace(q.Get("before_id")); raw != "" {
+		v, err := strconv.ParseInt(raw, 10, 64)
+		if err != nil || v < 1 {
+			return filter, fmt.Errorf("invalid before_id")
+		}
+		filter.BeforeID = v
+	}
+	return filter, nil
+}
+
+func (s *Server) listAuditLogs(w http.ResponseWriter, r *http.Request) {
+	filter, err := parseAuditFilter(r, 50, 200)
+	if err != nil {
+		fail(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	rows, err := s.store.QueryAuditLogs(filter, 200)
 	result(w, rows, err)
+}
+
+func safeCSVCell(s string) string {
+	if s == "" {
+		return ""
+	}
+	switch s[0] {
+	case '=', '+', '-', '@', '\t', '\r':
+		return "'" + s
+	default:
+		return s
+	}
+}
+
+func (s *Server) exportAuditLogs(w http.ResponseWriter, r *http.Request) {
+	filter, err := parseAuditFilter(r, 500, 2000)
+	if err != nil {
+		fail(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	format := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("format")))
+	if format == "" {
+		format = "csv"
+	}
+	if format != "csv" && format != "json" {
+		fail(w, http.StatusBadRequest, "format must be csv or json")
+		return
+	}
+	rows, err := s.store.QueryAuditLogs(filter, 2000)
+	if err != nil {
+		result(w, nil, err)
+		return
+	}
+	stamp := time.Now().UTC().Format("20060102-150405")
+	w.Header().Set("Cache-Control", "no-store")
+	if format == "json" {
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="nodahub-audit-logs-%s.json"`, stamp))
+		_ = json.NewEncoder(w).Encode(rows)
+		return
+	}
+	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
+	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="nodahub-audit-logs-%s.csv"`, stamp))
+	cw := csv.NewWriter(w)
+	_ = cw.Write([]string{"id", "time_utc", "actor", "action", "target", "client_ip", "status", "detail", "user_agent"})
+	for _, entry := range rows {
+		_ = cw.Write([]string{
+			strconv.FormatInt(entry.ID, 10),
+			time.Unix(entry.CreatedAt, 0).UTC().Format(time.RFC3339),
+			safeCSVCell(entry.Actor),
+			safeCSVCell(entry.Action),
+			safeCSVCell(entry.Target),
+			safeCSVCell(entry.ClientIP),
+			safeCSVCell(entry.Status),
+			safeCSVCell(entry.Detail),
+			safeCSVCell(entry.UserAgent),
+		})
+	}
+	cw.Flush()
 }

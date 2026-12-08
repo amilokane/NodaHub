@@ -69,6 +69,62 @@ func (s *Server) getNodeUnlockProbe(w http.ResponseWriter, r *http.Request) {
 	result(w, res, err)
 }
 
+func (s *Server) runNodeUnlockProbe(ctx context.Context, n model.Node, via string) (model.NodeUnlockProbe, int, error) {
+	online, supported := s.WS.unlockProbeSupport(n.ID)
+	if !online {
+		return model.NodeUnlockProbe{}, http.StatusBadGateway, errors.New("node is offline")
+	}
+	if !supported {
+		return model.NodeUnlockProbe{}, http.StatusBadRequest, errors.New("Agent upgrade required to run exit IP & unlock probes")
+	}
+
+	payload := p.ProbeUnlockPayload{Via: via, TimeoutMs: 6000}
+	if via == "unlock" {
+		if n.Routing == nil || n.Routing.Unlock == nil || !n.Routing.Unlock.Enabled {
+			return model.NodeUnlockProbe{}, http.StatusBadRequest, errors.New("node does not have an active unlock outbound configured")
+		}
+		u := n.Routing.Unlock
+		switch u.Type {
+		case "socks5", "http":
+			proxyURL := &url.URL{
+				Scheme: u.Type,
+				Host:   net.JoinHostPort(u.Server, strconv.Itoa(u.Port)),
+			}
+			if u.Username != "" || u.Password != "" {
+				proxyURL.User = url.UserPassword(u.Username, u.Password)
+			}
+			payload.ProxyURL = proxyURL.String()
+		default:
+			return model.NodeUnlockProbe{}, http.StatusBadRequest, fmt.Errorf("unlock probe via %s is not directly dialable; use direct probe or SOCKS5/HTTP unlock outbound", u.Type)
+		}
+	}
+
+	release, err := s.unlockProbes.acquire(ctx, n.ID)
+	if err != nil {
+		return model.NodeUnlockProbe{}, http.StatusConflict, errors.New("an unlock probe is already running for this node")
+	}
+	defer release()
+
+	cmdCtx, cancel := context.WithTimeout(ctx, 28*time.Second)
+	defer cancel()
+	ack, err := s.WS.SendCommand(cmdCtx, n.ID, p.ProbeUnlock, payload)
+	if err != nil {
+		return model.NodeUnlockProbe{}, http.StatusBadGateway, err
+	}
+	var resp p.ProbeUnlockAckPayload
+	if err := json.Unmarshal(ack.Payload, &resp); err != nil {
+		return model.NodeUnlockProbe{}, http.StatusBadGateway, errors.New("invalid unlock probe response")
+	}
+	if !resp.OK {
+		return model.NodeUnlockProbe{}, http.StatusBadGateway, errors.New(resp.Error)
+	}
+	if err := s.store.SetNodeUnlockProbe(n.ID, resp.Result); err != nil {
+		return model.NodeUnlockProbe{}, http.StatusInternalServerError, err
+	}
+	s.WS.setUnlockProbe(n.ID, resp.Result)
+	return resp.Result, http.StatusOK, nil
+}
+
 func (s *Server) probeNodeUnlock(w http.ResponseWriter, r *http.Request) {
 	id, err := strconv.ParseInt(chi.URLParam(r, "id"), 10, 64)
 	if err != nil || id <= 0 {
@@ -94,66 +150,14 @@ func (s *Server) probeNodeUnlock(w http.ResponseWriter, r *http.Request) {
 		result(w, nil, err)
 		return
 	}
-	online, supported := s.WS.unlockProbeSupport(id)
-	if !online {
-		fail(w, http.StatusBadGateway, "node is offline")
-		return
-	}
-	if !supported {
-		fail(w, http.StatusBadRequest, "Agent upgrade required to run exit IP & unlock probes")
-		return
-	}
-
-	payload := p.ProbeUnlockPayload{Via: via, TimeoutMs: 6000}
-	if via == "unlock" {
-		if n.Routing == nil || n.Routing.Unlock == nil || !n.Routing.Unlock.Enabled {
-			fail(w, http.StatusBadRequest, "node does not have an active unlock outbound configured")
+	res, status, err := s.runNodeUnlockProbe(r.Context(), n, via)
+	if err != nil {
+		if status == http.StatusInternalServerError {
+			result(w, nil, err)
 			return
 		}
-		u := n.Routing.Unlock
-		switch u.Type {
-		case "socks5", "http":
-			proxyURL := &url.URL{
-				Scheme: u.Type,
-				Host:   net.JoinHostPort(u.Server, strconv.Itoa(u.Port)),
-			}
-			if u.Username != "" || u.Password != "" {
-				proxyURL.User = url.UserPassword(u.Username, u.Password)
-			}
-			payload.ProxyURL = proxyURL.String()
-		default:
-			fail(w, http.StatusBadRequest, fmt.Sprintf("unlock probe via %s is not directly dialable; use direct probe or SOCKS5/HTTP unlock outbound", u.Type))
-			return
-		}
-	}
-
-	release, err := s.unlockProbes.acquire(r.Context(), id)
-	if err != nil {
-		fail(w, http.StatusConflict, "an unlock probe is already running for this node")
+		fail(w, status, err.Error())
 		return
 	}
-	defer release()
-
-	cmdCtx, cancel := context.WithTimeout(r.Context(), 28*time.Second)
-	defer cancel()
-	ack, err := s.WS.SendCommand(cmdCtx, id, p.ProbeUnlock, payload)
-	if err != nil {
-		fail(w, http.StatusBadGateway, err.Error())
-		return
-	}
-	var resp p.ProbeUnlockAckPayload
-	if err := json.Unmarshal(ack.Payload, &resp); err != nil {
-		fail(w, http.StatusBadGateway, "invalid unlock probe response")
-		return
-	}
-	if !resp.OK {
-		fail(w, http.StatusBadGateway, resp.Error)
-		return
-	}
-	if err := s.store.SetNodeUnlockProbe(id, resp.Result); err != nil {
-		result(w, nil, err)
-		return
-	}
-	s.WS.setUnlockProbe(id, resp.Result)
-	reply(w, http.StatusOK, resp.Result)
+	reply(w, http.StatusOK, res)
 }

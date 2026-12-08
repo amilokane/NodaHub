@@ -3,10 +3,15 @@ package hub
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
+
+	"github.com/nodahub/nodahub/internal/model"
 )
 
 func TestDDNSCloudflareUpsert(t *testing.T) {
@@ -111,5 +116,61 @@ func TestDDNSAliDNSAndDNSPodUpsert(t *testing.T) {
 	}
 	if !podCreated {
 		t.Fatal("expected DNSPod Record.Create")
+	}
+}
+
+func TestTelegramDDNSAndCertEvents(t *testing.T) {
+	var sent atomic.Int32
+	s := notificationServer(t, func(w http.ResponseWriter, r *http.Request) {
+		sent.Add(1)
+		fmt.Fprint(w, `{"ok":true}`)
+	})
+
+	node := model.Node{
+		ID:   7,
+		Name: "Home-ISP",
+		DDNS: &model.NodeDDNSConfig{Enabled: true, Mode: "dns_record", RecordDomain: "home.example.com"},
+	}
+	if !<-s.notifyDDNSChange(node, "198.51.100.1", "", "198.51.100.2", "") {
+		t.Fatal("expected ddns_change notification to succeed")
+	}
+	if !<-s.notifyDDNSError(node, "Cloudflare API HTTP 500") {
+		t.Fatal("expected ddns_error notification to succeed")
+	}
+	if !<-s.notifyEvent("cert_renew_failed", "cert:9", "NodaHub certificate renewal failed", "renewal failed", time.Hour) {
+		t.Fatal("expected cert_renew_failed notification to succeed")
+	}
+	if sent.Load() != 3 {
+		t.Fatalf("expected 3 Telegram deliveries, got %d", sent.Load())
+	}
+	logs, err := s.store.NotificationLogs(10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := map[string]bool{}
+	for _, l := range logs {
+		seen[l.EventType] = true
+	}
+	for _, want := range []string{"ddns_change", "ddns_error", "cert_renew_failed"} {
+		if !seen[want] {
+			t.Fatalf("expected notification event %q in %+v", want, seen)
+		}
+	}
+
+	// Disabling ddns_alert and cert_alert suppresses further alerts.
+	m, err := s.store.GetAll()
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.Telegram.Events.DDNSAlert = false
+	m.Telegram.Events.CertAlert = false
+	if err := s.store.SetManyWithProbeChanges(m, nil); err != nil {
+		t.Fatal(err)
+	}
+	if <-s.notifyEvent("ddns_change", "node:8", "changed", "ip changed", 0) {
+		t.Fatal("disabled ddns_alert should not send")
+	}
+	if <-s.notifyEvent("cert_renew_failed", "cert:10", "failed", "cert failed", 0) {
+		t.Fatal("disabled cert_alert should not send")
 	}
 }

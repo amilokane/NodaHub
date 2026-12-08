@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log"
 	"net/http"
 	"strconv"
@@ -13,10 +14,18 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/nodahub/nodahub/internal/model"
 	p "github.com/nodahub/nodahub/internal/protocol"
+	"golang.org/x/sync/errgroup"
 )
 
 func (s *Server) SetDDNSClient(c *http.Client) {
 	s.ddnsClient = c
+}
+
+func (s *Server) ddnsEndpoints() ddnsEndpoints {
+	if s.ddnsEndpointOverride != nil {
+		return *s.ddnsEndpointOverride
+	}
+	return defaultDDNSEndpoints()
 }
 
 type ddnsPatchRequest struct {
@@ -266,51 +275,69 @@ func (s *Server) syncNodeDDNS(parent context.Context, nodeID int64, force bool) 
 	if err != nil {
 		cfg.LastError = err.Error()
 		_ = s.store.SetNodeDDNS(nodeID, &cfg, nil)
+		if !force {
+			s.notifyDDNSError(n, cfg.LastError)
+		}
 		return n, false, err
 	}
 	var resp p.DetectPublicIPAckPayload
 	if err := json.Unmarshal(ack.Payload, &resp); err != nil {
 		cfg.LastError = "invalid IP detect response"
 		_ = s.store.SetNodeDDNS(nodeID, &cfg, nil)
+		if !force {
+			s.notifyDDNSError(n, cfg.LastError)
+		}
 		return n, false, errors.New(cfg.LastError)
 	}
 	if !resp.OK {
 		cfg.LastError = resp.Error
 		_ = s.store.SetNodeDDNS(nodeID, &cfg, nil)
+		if !force {
+			s.notifyDDNSError(n, cfg.LastError)
+		}
 		return n, false, errors.New(resp.Error)
 	}
 
+	oldV4, oldV6 := cfg.LastIPv4, cfg.LastIPv6
 	ipChanged := (resp.IPv4 != "" && resp.IPv4 != cfg.LastIPv4) || (resp.IPv6 != "" && resp.IPv6 != cfg.LastIPv6)
 	hostUpdated := false
 	dnsUpdated := false
+	v4Failed := false
+	v6Failed := false
+	var dnsErrs []string
 
-	// 1) Update DNS record if configured.
+	// 1) Update DNS records if configured; handle IPv4 and IPv6 independently so
+	// a partial dual-stack failure still preserves whichever family succeeded.
 	if cfg.Mode == "dns_record" || cfg.Mode == "both" {
 		if force || ipChanged {
 			prov, creds, _, err := s.resolveDDNSCredentials(nodeID, &cfg, nil)
 			if err != nil {
 				cfg.LastError = err.Error()
 				_ = s.store.SetNodeDDNS(nodeID, &cfg, nil)
+				if !force {
+					s.notifyDDNSError(n, err.Error())
+				}
 				return n, false, err
 			}
 			if prov == "" {
 				prov = cfg.DNSProvider
 			}
+			ep := s.ddnsEndpoints()
 			if (cfg.IPFamily == "ipv4" || cfg.IPFamily == "dual") && resp.IPv4 != "" {
-				if err := upsertDNSRecord(parent, s.ddnsClient, defaultDDNSEndpoints(), prov, creds, cfg.RecordDomain, "A", resp.IPv4); err != nil {
-					cfg.LastError = err.Error()
-					_ = s.store.SetNodeDDNS(nodeID, &cfg, nil)
-					return n, false, err
+				if err := upsertDNSRecord(parent, s.ddnsClient, ep, prov, creds, cfg.RecordDomain, "A", resp.IPv4); err != nil {
+					v4Failed = true
+					dnsErrs = append(dnsErrs, "A: "+err.Error())
+				} else {
+					dnsUpdated = true
 				}
-				dnsUpdated = true
 			}
 			if (cfg.IPFamily == "ipv6" || cfg.IPFamily == "dual") && resp.IPv6 != "" {
-				if err := upsertDNSRecord(parent, s.ddnsClient, defaultDDNSEndpoints(), prov, creds, cfg.RecordDomain, "AAAA", resp.IPv6); err != nil {
-					cfg.LastError = err.Error()
-					_ = s.store.SetNodeDDNS(nodeID, &cfg, nil)
-					return n, false, err
+				if err := upsertDNSRecord(parent, s.ddnsClient, ep, prov, creds, cfg.RecordDomain, "AAAA", resp.IPv6); err != nil {
+					v6Failed = true
+					dnsErrs = append(dnsErrs, "AAAA: "+err.Error())
+				} else {
+					dnsUpdated = true
 				}
-				dnsUpdated = true
 			}
 		}
 	}
@@ -328,6 +355,9 @@ func (s *Server) syncNodeDDNS(parent context.Context, nodeID int64, force bool) 
 			if err := s.store.UpdateNodeHost(nodeID, desiredHost); err != nil {
 				cfg.LastError = err.Error()
 				_ = s.store.SetNodeDDNS(nodeID, &cfg, nil)
+				if !force {
+					s.notifyDDNSError(n, err.Error())
+				}
 				return n, false, err
 			}
 			hostUpdated = true
@@ -337,12 +367,25 @@ func (s *Server) syncNodeDDNS(parent context.Context, nodeID int64, force bool) 
 		}
 	}
 
-	if resp.IPv4 != "" {
+	if resp.IPv4 != "" && !v4Failed {
 		cfg.LastIPv4 = resp.IPv4
 	}
-	if resp.IPv6 != "" {
+	if resp.IPv6 != "" && !v6Failed {
 		cfg.LastIPv6 = resp.IPv6
 	}
+	if len(dnsErrs) > 0 {
+		cfg.LastError = strings.Join(dnsErrs, "; ")
+		if dnsUpdated || hostUpdated {
+			cfg.LastUpdatedAt = nowUnix
+		}
+		_ = s.store.SetNodeDDNS(nodeID, &cfg, nil)
+		if !force {
+			s.notifyDDNSError(n, cfg.LastError)
+		}
+		updated, _ := s.store.GetNode(nodeID)
+		return updated, dnsUpdated || hostUpdated, errors.New(cfg.LastError)
+	}
+
 	cfg.LastError = ""
 	if ipChanged || hostUpdated || dnsUpdated {
 		cfg.LastUpdatedAt = nowUnix
@@ -351,7 +394,48 @@ func (s *Server) syncNodeDDNS(parent context.Context, nodeID int64, force bool) 
 		return n, false, err
 	}
 	updated, err := s.store.GetNode(nodeID)
+	if err == nil && ipChanged {
+		s.notifyDDNSChange(updated, oldV4, oldV6, cfg.LastIPv4, cfg.LastIPv6)
+	}
 	return updated, ipChanged || hostUpdated || dnsUpdated, err
+}
+
+func (s *Server) notifyDDNSChange(n model.Node, oldV4, oldV6, newV4, newV6 string) <-chan bool {
+	var parts []string
+	if newV4 != "" && newV4 != oldV4 {
+		if oldV4 != "" {
+			parts = append(parts, fmt.Sprintf("IPv4 %s -> %s", oldV4, newV4))
+		} else {
+			parts = append(parts, fmt.Sprintf("IPv4 %s", newV4))
+		}
+	}
+	if newV6 != "" && newV6 != oldV6 {
+		if oldV6 != "" {
+			parts = append(parts, fmt.Sprintf("IPv6 %s -> %s", oldV6, newV6))
+		} else {
+			parts = append(parts, fmt.Sprintf("IPv6 %s", newV6))
+		}
+	}
+	if len(parts) == 0 {
+		ch := make(chan bool)
+		close(ch)
+		return ch
+	}
+	msg := fmt.Sprintf("Host %s (#%d) public IP updated: %s.", n.Name, n.ID, strings.Join(parts, ", "))
+	if n.DDNS != nil && n.DDNS.RecordDomain != "" && (n.DDNS.Mode == "dns_record" || n.DDNS.Mode == "both") {
+		msg += fmt.Sprintf(" DNS record %s synced.", n.DDNS.RecordDomain)
+	}
+	return s.notifyEvent("ddns_change", fmt.Sprintf("node:%d", n.ID), "NodaHub DDNS IP updated", msg, time.Minute)
+}
+
+func (s *Server) notifyDDNSError(n model.Node, reason string) <-chan bool {
+	return s.notifyEvent(
+		"ddns_error",
+		fmt.Sprintf("node:%d", n.ID),
+		"NodaHub DDNS sync failed",
+		fmt.Sprintf("Host %s (#%d) DDNS sync failed: %s.", n.Name, n.ID, reason),
+		-1,
+	)
 }
 
 func (s *Server) syncDueDDNS(ctx context.Context, now time.Time) error {
@@ -359,10 +443,13 @@ func (s *Server) syncDueDDNS(ctx context.Context, now time.Time) error {
 	if err != nil {
 		return err
 	}
-	for _, n := range nodes {
+	var group errgroup.Group
+	group.SetLimit(4)
+	for _, item := range nodes {
 		if ctx.Err() != nil {
 			break
 		}
+		n := item
 		if !n.Enabled || n.DDNS == nil || !n.DDNS.Enabled {
 			continue
 		}
@@ -377,11 +464,14 @@ func (s *Server) syncDueDDNS(ctx context.Context, now time.Time) error {
 		if !online || !sup {
 			continue
 		}
-		if _, changed, err := s.syncNodeDDNS(ctx, n.ID, false); err != nil {
-			log.Printf("ddns sync node %d: %v", n.ID, err)
-		} else if changed {
-			log.Printf("ddns updated node %d (%s)", n.ID, n.Name)
-		}
+		group.Go(func() error {
+			if _, changed, err := s.syncNodeDDNS(ctx, n.ID, false); err != nil {
+				log.Printf("ddns sync node %d: %v", n.ID, err)
+			} else if changed {
+				log.Printf("ddns updated node %d (%s)", n.ID, n.Name)
+			}
+			return nil
+		})
 	}
-	return nil
+	return group.Wait()
 }

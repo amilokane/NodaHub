@@ -60,3 +60,35 @@ func ValidatePortHopRules(rules []p.PortHopRule) ([]p.PortHopRule, error) {
 	slices.SortFunc(out, func(a, b p.PortHopRule) int { return a.ListenPort - b.ListenPort })
 	return out, nil
 }
+
+// syncPortHopsWithFallback applies port hopping rules preferring nftables, and
+// transparently falls back to iptables when nft is installed on a host whose
+// kernel lacks nf_tables support.
+func syncPortHopsWithFallback(
+	ctx context.Context,
+	hasNFT, hasIPT bool,
+	applyNFT, applyIPT func(context.Context, []p.PortHopRule) error,
+	rules []p.PortHopRule,
+) (backend string, err error) {
+	if hasNFT {
+		nftErr := applyNFT(ctx, rules)
+		if nftErr == nil {
+			return "nftables", nil
+		}
+		if hasIPT {
+			if iptErr := applyIPT(ctx, rules); iptErr == nil {
+				return "iptables", nil
+			} else {
+				return "nftables", fmt.Errorf("nftables failed (%w); iptables fallback failed (%w)", nftErr, iptErr)
+			}
+		}
+		return "nftables", nftErr
+	}
+	if hasIPT {
+		return "iptables", applyIPT(ctx, rules)
+	}
+	if len(rules) == 0 {
+		return "none", nil
+	}
+	return "none", errors.New("neither nft nor iptables is installed on host")
+}

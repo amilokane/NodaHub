@@ -107,6 +107,10 @@ func eventEnabled(c model.TelegramConfig, event string) bool {
 		return c.Events.LatencyAlert
 	case "expiry_alert":
 		return c.Events.ExpiryAlert
+	case "ddns_change", "ddns_error":
+		return c.Events.DDNSAlert
+	case "cert_renew_failed":
+		return c.Events.CertAlert
 	}
 	return false
 }

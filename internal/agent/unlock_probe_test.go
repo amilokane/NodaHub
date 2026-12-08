@@ -101,3 +101,90 @@ func TestRunUnlockProbeAndDetectIP(t *testing.T) {
 		t.Fatalf("unexpected detectPublicIP result: %+v", ipAck)
 	}
 }
+
+func TestUnlockProbeRedirectsLargeYouTubeAndMetadataFallback(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/trace-v4":
+			_, _ = w.Write([]byte("ip=198.51.100.22\nloc=US\n"))
+		case strings.HasPrefix(r.URL.Path, "/meta-primary/"):
+			w.WriteHeader(429) // Simulate ipwho.is rate limit
+		case strings.HasPrefix(r.URL.Path, "/meta-fallback/"):
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"country_name": "United States",
+				"country_code": "US",
+				"region":       "California",
+				"city":         "San Jose",
+				"asn":          "AS7922",
+				"org":          "Comcast Cable Communications, LLC",
+			})
+		case r.URL.Path == "/openai-trace":
+			_, _ = w.Write([]byte("loc=US\n"))
+		case r.URL.Path == "/openai-api":
+			w.WriteHeader(401)
+		case r.URL.Path == "/claude-trace":
+			_, _ = w.Write([]byte("loc=US\n"))
+		case r.URL.Path == "/claude-home":
+			http.Redirect(w, r, "/app-unavailable-in-region", http.StatusFound)
+		case r.URL.Path == "/app-unavailable-in-region":
+			w.WriteHeader(200)
+			_, _ = w.Write([]byte("<html>landing</html>"))
+		case r.URL.Path == "/gemini":
+			http.Redirect(w, r, "/unsupported-country", http.StatusFound)
+		case r.URL.Path == "/unsupported-country":
+			w.WriteHeader(200)
+			_, _ = w.Write([]byte("<html>page</html>"))
+		case r.URL.Path == "/disney":
+			http.Redirect(w, r, "/unavailable", http.StatusFound)
+		case r.URL.Path == "/unavailable":
+			w.WriteHeader(200)
+			_, _ = w.Write([]byte("<html>sorry</html>"))
+		case r.URL.Path == "/nf-full":
+			w.WriteHeader(200)
+		case r.URL.Path == "/yt":
+			w.WriteHeader(200)
+			// Place region token well beyond 128 KiB to verify raised body limit.
+			_, _ = w.Write([]byte(strings.Repeat("a", 200<<10) + `{"INNERTUBE_CONTEXT_GL":"US"}`))
+		case r.URL.Path == "/tiktok":
+			w.WriteHeader(200)
+			_, _ = w.Write([]byte(`{"region":"US"}`))
+		default:
+			w.WriteHeader(404)
+		}
+	}))
+	defer srv.Close()
+
+	ep := unlockProbeEndpoints{
+		TraceV4:           srv.URL + "/trace-v4",
+		TraceV6:           srv.URL + "/missing",
+		IPMetaURL:         srv.URL + "/meta-primary/%s",
+		IPMetaFallbackURL: srv.URL + "/meta-fallback/%s",
+		OpenAITrace:       srv.URL + "/openai-trace",
+		OpenAIAPI:         srv.URL + "/openai-api",
+		ClaudeTrace:       srv.URL + "/claude-trace",
+		ClaudeHome:        srv.URL + "/claude-home",
+		GeminiHome:        srv.URL + "/gemini",
+		NetflixOrig:       srv.URL + "/nf-full",
+		NetflixFull:       srv.URL + "/nf-full",
+		DisneyHome:        srv.URL + "/disney",
+		YouTubePrem:       srv.URL + "/yt",
+		TikTokHome:        srv.URL + "/tiktok",
+	}
+	res, err := runUnlockProbe(context.Background(), p.ProbeUnlockPayload{Via: "direct", TimeoutMs: 3000}, ep)
+	if err != nil {
+		t.Fatalf("runUnlockProbe failed: %v", err)
+	}
+	if res.IPv4 == nil || res.IPv4.ASN != "AS7922" || res.IPv4.Country != "United States" || res.IPv4.IPType != "isp" {
+		t.Fatalf("expected fallback metadata, got: %+v", res.IPv4)
+	}
+	byKey := map[string]string{}
+	for _, s := range res.Services {
+		byKey[s.Key] = s.Status + ":" + s.Region
+	}
+	if byKey["claude"] != "blocked:US" || byKey["gemini"] != "blocked:" || byKey["disney"] != "blocked:" {
+		t.Fatalf("expected redirect-followed services to be blocked, got: %+v", byKey)
+	}
+	if byKey["youtube"] != "unlocked:US" {
+		t.Fatalf("expected YouTube >128KiB body region US, got: %q", byKey["youtube"])
+	}
+}

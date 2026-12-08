@@ -20,6 +20,7 @@ import {
   Switch,
 } from "../../components/ui";
 import { invalidateInbounds } from "./invalidateInbounds";
+import "./kernels.css";
 
 export function BlueprintModal({
   hosts,
@@ -55,7 +56,7 @@ export function BlueprintModal({
           blueprint_id: blueprintId,
           cert_id: certId ? Number(certId) : null,
           auto_sni: autoSni,
-          reality_sni: realitySni.trim() || undefined,
+          reality_sni: autoSni ? undefined : realitySni.trim() || undefined,
           hy2_hop_ports: hy2HopPorts.trim() || undefined,
           hy2_obfs: hy2Obfs,
           skip_tls_without_cert: skipTlsWithoutCert,
@@ -115,28 +116,11 @@ export function BlueprintModal({
                 <button
                   key={bp.id}
                   type="button"
+                  className="blueprintOption"
+                  aria-pressed={active}
                   onClick={() => setBlueprintId(bp.id)}
-                  style={{
-                    textAlign: "left",
-                    padding: "10px 12px",
-                    borderRadius: 10,
-                    border: active
-                      ? "1.5px solid var(--accent)"
-                      : "1px solid var(--border)",
-                    background: active
-                      ? "var(--accent-soft, var(--panel-2))"
-                      : "transparent",
-                    cursor: "pointer",
-                  }}
                 >
-                  <div
-                    className="row"
-                    style={{
-                      justifyContent: "space-between",
-                      alignItems: "center",
-                      gap: 8,
-                    }}
-                  >
+                  <div className="row spread" style={{ gap: 8 }}>
                     <strong>
                       <Layers
                         size={14}
@@ -167,10 +151,7 @@ export function BlueprintModal({
                 </option>
               ))}
             </Select>
-            <Label
-              className="row"
-              style={{ justifyContent: "space-between", alignItems: "center" }}
-            >
+            <Label className="row spread">
               <span>{t("blueprints.skipTlsWithoutCert")}</span>
               <Switch
                 checked={skipTlsWithoutCert}
@@ -180,11 +161,8 @@ export function BlueprintModal({
           </div>
         )}
 
-        <div className="stack" style={{ gap: 8 }}>
-          <Label
-            className="row"
-            style={{ justifyContent: "space-between", alignItems: "center" }}
-          >
+        <div className="stack" style={{ gap: 6 }}>
+          <Label className="row spread">
             <span>
               <Sparkles
                 size={14}
@@ -198,14 +176,18 @@ export function BlueprintModal({
               onChange={(e) => setAutoSni(e.target.checked)}
             />
           </Label>
-          <div className="stack" style={{ gap: 4 }}>
-            <Label>{t("blueprints.customSni")}</Label>
-            <Input
-              value={realitySni}
-              placeholder="www.openssl.org"
-              onChange={(e) => setRealitySni(e.target.value)}
-            />
-          </div>
+          {autoSni ? (
+            <small className="muted">{t("blueprints.autoSniHint")}</small>
+          ) : (
+            <div className="stack" style={{ gap: 4 }}>
+              <Label>{t("blueprints.customSni")}</Label>
+              <Input
+                value={realitySni}
+                placeholder="www.openssl.org"
+                onChange={(e) => setRealitySni(e.target.value)}
+              />
+            </div>
+          )}
         </div>
 
         {hasHy2 && (
@@ -218,10 +200,7 @@ export function BlueprintModal({
                 onChange={(e) => setHy2HopPorts(e.target.value)}
               />
             </div>
-            <Label
-              className="row"
-              style={{ justifyContent: "space-between", alignItems: "center" }}
-            >
+            <Label className="row spread">
               <span>{t("blueprints.hy2Obfs")}</span>
               <Switch
                 checked={hy2Obfs}

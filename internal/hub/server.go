@@ -58,6 +58,7 @@ type Server struct {
 	warpClient            *http.Client
 	warpEndpointURL       string
 	ddnsClient            *http.Client
+	ddnsEndpointOverride  *ddnsEndpoints
 	notificationsInFlight sync.Map
 	offlineGrace          time.Duration
 	offline               map[int64]*offlineAlert // protected by WS.mu

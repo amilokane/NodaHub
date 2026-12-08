@@ -29,8 +29,20 @@ const rules = [
   "latency_alert",
   "quota_alert",
   "expiry_alert",
+  "ddns_alert",
+  "cert_alert",
 ] as const;
-const eventTypes = [...rules, "host_online", "test"] as const;
+const eventTypes = [
+  "host_offline",
+  "host_online",
+  "latency_alert",
+  "quota_alert",
+  "expiry_alert",
+  "ddns_change",
+  "ddns_error",
+  "cert_renew_failed",
+  "test",
+] as const;
 const thresholds = [
   { name: "cooldown_minutes", min: 1, max: 1440, unit: "minutes" },
   { name: "latency_threshold_ms", min: 10, max: undefined, unit: "ms" },

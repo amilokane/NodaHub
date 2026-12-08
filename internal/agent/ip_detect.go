@@ -65,7 +65,7 @@ func detectPublicIP(parent context.Context, req p.DetectPublicIPPayload, sources
 			return
 		}
 		for _, u := range urls {
-			code, _, body, _, err := probeHTTPGet(ctx, client, u)
+			code, _, _, body, _, err := probeHTTPGet(ctx, client, u)
 			if err != nil || code != 200 {
 				continue
 			}

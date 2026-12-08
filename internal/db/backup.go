@@ -41,6 +41,7 @@ type BackupData struct {
 	Sequences             map[string]int64             `json:"sequences,omitempty"`
 	TrafficStreams        []backupTrafficStream        `json:"traffic_streams,omitempty"`
 	ExternalSubscriptions []model.ExternalSubscription `json:"external_subscriptions,omitempty"`
+	NodeDDNSSecrets       []backupNodeDDNSSecret       `json:"node_ddns_secrets,omitempty"`
 	Settings              map[string]string            `json:"settings"`
 	Certificates          []BackupRow                  `json:"certificates"`
 	Nodes                 []BackupRow                  `json:"nodes"`
@@ -50,6 +51,11 @@ type BackupData struct {
 	Templates             []BackupRow                  `json:"sub_templates"`
 	ExternalNodes         []BackupRow                  `json:"external_nodes"`
 	Relays                []BackupRow                  `json:"relays"`
+}
+
+type backupNodeDDNSSecret struct {
+	NodeID        int64  `json:"node_id"`
+	DNSConfigJSON string `json:"dns_config_json"`
 }
 
 // Only configuration tables with AUTOINCREMENT travel in a backup.
@@ -86,6 +92,9 @@ func (d *BackupData) Counts() map[string]int {
 		counts[table.name] = len(*table.rows)
 	}
 	counts["external_subscriptions"] = len(d.ExternalSubscriptions)
+	if len(d.NodeDDNSSecrets) > 0 {
+		counts["node_ddns_secrets"] = len(d.NodeDDNSSecrets)
+	}
 	return counts
 }
 func (s *Store) ExportBackup(ctx context.Context) (*Backup, error) {
@@ -141,6 +150,21 @@ func (s *Store) ExportBackup(ctx context.Context) (*Backup, error) {
 	}
 	if len(extSubs) > 0 {
 		data.ExternalSubscriptions = extSubs
+	}
+	ddnsRows, err := tx.QueryContext(ctx, "SELECT node_id,dns_config_json FROM node_ddns_secrets ORDER BY node_id")
+	if err != nil {
+		return nil, err
+	}
+	defer ddnsRows.Close()
+	for ddnsRows.Next() {
+		var sec backupNodeDDNSSecret
+		if err = ddnsRows.Scan(&sec.NodeID, &sec.DNSConfigJSON); err != nil {
+			return nil, err
+		}
+		data.NodeDDNSSecrets = append(data.NodeDDNSSecrets, sec)
+	}
+	if err = ddnsRows.Err(); err != nil {
+		return nil, err
 	}
 	for _, table := range data.tables() {
 		if err := exportRows(ctx, tx, table); err != nil {
@@ -323,6 +347,15 @@ func (b *Backup) Validate() error {
 	if b.Counts != nil && b.Counts["external_subscriptions"] != len(b.Data.ExternalSubscriptions) {
 		return invalidField("counts", "external_subscriptions")
 	}
+	if b.Counts != nil && b.Counts["node_ddns_secrets"] != len(b.Data.NodeDDNSSecrets) {
+		return invalidField("counts", "node_ddns_secrets")
+	}
+	for _, sec := range b.Data.NodeDDNSSecrets {
+		var creds map[string]string
+		if sec.NodeID <= 0 || sec.NodeID == math.MaxInt64 || json.Unmarshal([]byte(sec.DNSConfigJSON), &creds) != nil || creds == nil {
+			return invalidField("node_ddns_secrets", "row")
+		}
+	}
 	for _, m := range b.Data.TrafficStreams {
 		if _, err := uuid.Parse(m.Stream); err != nil || m.Sequence <= 0 || m.Node <= 0 {
 			return invalidField("traffic_streams", "watermark")
@@ -413,7 +446,7 @@ func (s *Store) RestoreBackup(ctx context.Context, b *Backup, connectedTokens ..
 	if err := retainStopTokens(ctx, tx, b.Data.Nodes, connectedTokens); err != nil {
 		return err
 	}
-	for _, name := range []string{"relays", "external_nodes", "external_subscriptions", "inbounds", "node_kernels", "node_latency_latest", "node_latency_history", "node_routes", "traffic_hourly", "sub_pull_logs", "nodes", "certificates", "users", "sub_templates", "settings"} {
+	for _, name := range []string{"relays", "external_nodes", "external_subscriptions", "inbounds", "node_kernels", "node_latency_latest", "node_latency_history", "node_routes", "node_unlock_probes", "node_ddns_secrets", "traffic_hourly", "sub_pull_logs", "nodes", "certificates", "users", "sub_templates", "settings"} {
 		if _, err := tx.ExecContext(ctx, "DELETE FROM "+name); err != nil {
 			return err
 		}
@@ -440,6 +473,15 @@ func (s *Store) RestoreBackup(ctx context.Context, b *Backup, connectedTokens ..
 	}
 	for _, table := range b.Data.tables() {
 		if err := restoreRows(ctx, tx, table); err != nil {
+			return err
+		}
+	}
+	for _, sec := range b.Data.NodeDDNSSecrets {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO node_ddns_secrets(node_id,dns_config_json) VALUES(?,?)`, sec.NodeID, sec.DNSConfigJSON); err != nil {
+			var se *sqlite.Error
+			if errors.As(err, &se) && se.Code()&0xff == sqlite3.SQLITE_CONSTRAINT {
+				return invalidField("node_ddns_secrets", "node_id")
+			}
 			return err
 		}
 	}

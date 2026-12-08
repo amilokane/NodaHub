@@ -69,3 +69,31 @@ func TestPortHopValidationAndEngine(t *testing.T) {
 		t.Fatalf("expected boot to replay port hops: %+v", host2.applied)
 	}
 }
+
+func TestPortHopNFTFallbackToIPTables(t *testing.T) {
+	rules := []p.PortHopRule{{ListenPort: 443, PortRanges: []string{"20000-20999"}}}
+	var iptCalled bool
+	backend, err := syncPortHopsWithFallback(
+		context.Background(),
+		true,
+		true,
+		func(context.Context, []p.PortHopRule) error { return context.DeadlineExceeded },
+		func(context.Context, []p.PortHopRule) error { iptCalled = true; return nil },
+		rules,
+	)
+	if err != nil || backend != "iptables" || !iptCalled {
+		t.Fatalf("expected fallback to iptables, got backend=%q err=%v iptCalled=%v", backend, err, iptCalled)
+	}
+	// When both fail, return combined error.
+	_, err = syncPortHopsWithFallback(
+		context.Background(),
+		true,
+		true,
+		func(context.Context, []p.PortHopRule) error { return context.DeadlineExceeded },
+		func(context.Context, []p.PortHopRule) error { return context.Canceled },
+		rules,
+	)
+	if err == nil {
+		t.Fatal("expected error when both nftables and iptables fail")
+	}
+}

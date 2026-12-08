@@ -5,11 +5,11 @@ package tuning
 import (
 	"bytes"
 	"context"
-	"errors"
 	"fmt"
 	"os/exec"
 	"strconv"
 	"strings"
+	"sync/atomic"
 
 	"github.com/nodahub/nodahub/internal/kernel/spec"
 	p "github.com/nodahub/nodahub/internal/protocol"
@@ -20,7 +20,12 @@ const (
 	iptChainName = "NODAHUB_HY2_HOP"
 )
 
+var activePortHopBackend atomic.Value
+
 func (linuxHost) portHopBackend() string {
+	if v, ok := activePortHopBackend.Load().(string); ok && v != "" {
+		return v
+	}
 	if _, err := exec.LookPath("nft"); err == nil {
 		return "nftables"
 	}
@@ -31,17 +36,13 @@ func (linuxHost) portHopBackend() string {
 }
 
 func (h linuxHost) syncPortHops(ctx context.Context, rules []p.PortHopRule) error {
-	switch h.portHopBackend() {
-	case "nftables":
-		return applyPortHopsNFT(ctx, rules)
-	case "iptables":
-		return applyPortHopsIPTables(ctx, rules)
-	default:
-		if len(rules) == 0 {
-			return nil
-		}
-		return errors.New("neither nft nor iptables is installed on host")
+	_, hasNFT := exec.LookPath("nft")
+	_, hasIPT := exec.LookPath("iptables")
+	backend, err := syncPortHopsWithFallback(ctx, hasNFT == nil, hasIPT == nil, applyPortHopsNFT, applyPortHopsIPTables, rules)
+	if err == nil {
+		activePortHopBackend.Store(backend)
 	}
+	return err
 }
 
 func buildNFTPortHopScript(rules []p.PortHopRule) (string, error) {

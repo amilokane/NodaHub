@@ -81,15 +81,16 @@ func TOTPCode(secret string, at time.Time) (string, error) {
 	return totpCounter(secret, uint64(at.Unix()/totpPeriod))
 }
 
-// VerifyTOTP checks a 6-digit code against the current, previous, and next 30-second windows.
-func VerifyTOTP(secret, code string, now time.Time) bool {
+// VerifyTOTPAtStep checks a 6-digit code against the current, previous, and next
+// 30-second windows, returning the matched time step for replay protection.
+func VerifyTOTPAtStep(secret, code string, now time.Time) (int64, bool) {
 	cleaned := strings.ReplaceAll(strings.ReplaceAll(strings.TrimSpace(code), " ", ""), "-", "")
 	if len(cleaned) != totpDigits {
-		return false
+		return 0, false
 	}
 	for _, ch := range cleaned {
 		if ch < '0' || ch > '9' {
-			return false
+			return 0, false
 		}
 	}
 	base := now.Unix() / totpPeriod
@@ -100,10 +101,16 @@ func VerifyTOTP(secret, code string, now time.Time) bool {
 		}
 		expected, err := totpCounter(secret, uint64(step))
 		if err == nil && EqualConstantTime(expected, cleaned) {
-			return true
+			return step, true
 		}
 	}
-	return false
+	return 0, false
+}
+
+// VerifyTOTP checks a 6-digit code against the current, previous, and next 30-second windows.
+func VerifyTOTP(secret, code string, now time.Time) bool {
+	_, ok := VerifyTOTPAtStep(secret, code, now)
+	return ok
 }
 
 const recoveryAlphabet = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ"

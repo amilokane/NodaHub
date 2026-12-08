@@ -118,6 +118,8 @@ export interface TelegramEvents {
   latency_alert: boolean;
   quota_alert: boolean;
   expiry_alert: boolean;
+  ddns_alert?: boolean;
+  cert_alert?: boolean;
 }
 export interface TelegramConfig {
   enabled: boolean;
@@ -531,6 +533,22 @@ export async function downloadBackup() {
   const filename = /filename\s*=\s*(?:"([^"]+)"|([^;\s]+))/i.exec(disposition);
   const link = document.createElement("a");
   link.download = filename?.[1] ?? filename?.[2] ?? "nodahub-backup.json";
+  link.href = URL.createObjectURL(await res.blob());
+  document.body.append(link);
+  link.click();
+  link.remove();
+  window.setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+}
+export async function downloadAuditLogs(params: URLSearchParams) {
+  const format = params.get("format") === "json" ? "json" : "csv";
+  const res = await authenticatedFetch(
+    `audit-logs/export?${params.toString()}`,
+  );
+  const disposition = res.headers.get("Content-Disposition") ?? "";
+  const filename = /filename\s*=\s*(?:"([^"]+)"|([^;\s]+))/i.exec(disposition);
+  const link = document.createElement("a");
+  link.download =
+    filename?.[1] ?? filename?.[2] ?? `nodahub-audit-logs.${format}`;
   link.href = URL.createObjectURL(await res.blob());
   document.body.append(link);
   link.click();

@@ -61,6 +61,9 @@ func TestSecurity2FAAndAudit(t *testing.T) {
 	f.request("GET", "/api/nodes", "", 401, nil)
 	f.token = ""
 
+	// Replaying the TOTP code already used during enable must be rejected.
+	f.request("POST", "/api/auth/login/2fa", fmt.Sprintf(`{"challenge_token":%q,"code":%q}`, loginResp.ChallengeToken, code), 401, nil)
+
 	// Invalid TOTP fails.
 	f.request("POST", "/api/auth/login/2fa", fmt.Sprintf(`{"challenge_token":%q,"code":"000000"}`, loginResp.ChallengeToken), 401, nil)
 
@@ -81,30 +84,66 @@ func TestSecurity2FAAndAudit(t *testing.T) {
 	f.token = twoFAResp.Token
 	f.request("POST", "/api/nodes", `{"name":"audit-node","host":"1.2.3.4"}`, 201, nil)
 
-	// Regenerate recovery codes with fresh TOTP.
-	code, _ = crypto.TOTPCode(setupResp.Secret, time.Now())
+	// Regenerate recovery codes with next TOTP step (+30s within clock-skew window).
+	nextCode, _ := crypto.TOTPCode(setupResp.Secret, time.Now().Add(30*time.Second))
 	var regenResp struct {
 		RecoveryCodes []string    `json:"recovery_codes"`
 		Admin         model.Admin `json:"admin"`
 	}
-	f.request("POST", "/api/auth/2fa/recovery-codes", fmt.Sprintf(`{"current_password":"first-password","code":%q}`, code), 200, &regenResp)
+	f.request("POST", "/api/auth/2fa/recovery-codes", fmt.Sprintf(`{"current_password":"first-password","code":%q}`, nextCode), 200, &regenResp)
 	if len(regenResp.RecoveryCodes) != 8 || regenResp.Admin.RecoveryCodesRemaining != 8 {
 		t.Fatalf("unexpected regen response: %+v", regenResp)
 	}
+	// Replaying the same step again on recovery-codes must fail and record failed audit.
+	f.request("POST", "/api/auth/2fa/recovery-codes", fmt.Sprintf(`{"current_password":"first-password","code":%q}`, nextCode), 400, nil)
 
 	// Disable 2FA.
 	f.request("POST", "/api/auth/2fa/disable", fmt.Sprintf(`{"current_password":"first-password","code":%q}`, regenResp.RecoveryCodes[0]), 200, nil)
 
-	// Verify audit logs captured auth and write operations.
+	// Verify audit logs captured auth and write operations, plus filtering, pagination, and export.
 	var logs []model.AuditLog
 	f.request("GET", "/api/audit-logs?limit=50", "", 200, &logs)
 	actions := map[string]bool{}
 	for _, entry := range logs {
 		actions[entry.Action] = true
 	}
-	for _, expected := range []string{"auth.login_failed", "auth.login", "auth.2fa_enable", "auth.2fa_failed", "node.create", "auth.2fa_disable"} {
+	for _, expected := range []string{"auth.login_failed", "auth.login", "auth.2fa_enable", "auth.2fa_failed", "auth.2fa_recovery_rotate", "node.create", "auth.2fa_disable"} {
 		if !actions[expected] {
 			t.Fatalf("expected audit action %q in %+v", expected, actions)
 		}
+	}
+
+	// Category prefix + status filter.
+	var failedAuth []model.AuditLog
+	f.request("GET", "/api/audit-logs?action=auth.&status=failed&limit=50", "", 200, &failedAuth)
+	if len(failedAuth) == 0 {
+		t.Fatal("expected failed auth audit entries")
+	}
+	for _, entry := range failedAuth {
+		if !strings.HasPrefix(entry.Action, "auth.") || entry.Status != "failed" {
+			t.Fatalf("unexpected filtered audit entry: %+v", entry)
+		}
+	}
+
+	// Cursor pagination with before_id.
+	var page1, page2 []model.AuditLog
+	f.request("GET", "/api/audit-logs?limit=2", "", 200, &page1)
+	if len(page1) != 2 {
+		t.Fatalf("expected 2 entries on page 1, got %d", len(page1))
+	}
+	f.request("GET", fmt.Sprintf("/api/audit-logs?limit=2&before_id=%d", page1[1].ID), "", 200, &page2)
+	if len(page2) == 0 || page2[0].ID >= page1[1].ID {
+		t.Fatalf("expected older entries on page 2, got %+v after %+v", page2, page1)
+	}
+
+	// Export CSV & JSON.
+	csvBody := f.request("GET", "/api/audit-logs/export?format=csv&action=auth.", "", 200, nil)
+	if !strings.HasPrefix(csvBody, "id,time_utc,actor,action,target,client_ip,status,detail,user_agent") || !strings.Contains(csvBody, "auth.2fa_enable") {
+		t.Fatalf("unexpected audit CSV export: %s", csvBody)
+	}
+	var exported []model.AuditLog
+	f.request("GET", "/api/audit-logs/export?format=json&status=failed", "", 200, &exported)
+	if len(exported) == 0 {
+		t.Fatal("expected JSON audit export entries")
 	}
 }

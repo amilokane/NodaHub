@@ -3,6 +3,7 @@ import {
   ArrowUpCircle,
   Boxes,
   Layers,
+  Radar,
   RefreshCw,
   RotateCw,
 } from "lucide-react";
@@ -24,13 +25,17 @@ import {
   Input,
   Label,
   Select,
+  Switch,
 } from "../../components/ui";
+import "./hosts.css";
+import "./routing.css";
 
 type FleetAction =
   | "upgrade_agents"
   | "upgrade_kernels"
   | "sync_kernels"
   | "restart_kernels"
+  | "unlock_probe"
   | "apply_blueprint";
 
 export function FleetModal({
@@ -48,6 +53,8 @@ export function FleetModal({
   const [action, setAction] = useState<FleetAction>("sync_kernels");
   const [kernelType, setKernelType] = useState("singbox");
   const [version, setVersion] = useState("latest");
+  const [onlyOutdated, setOnlyOutdated] = useState(true);
+  const [probeVia, setProbeVia] = useState<"direct" | "unlock">("direct");
   const [blueprintId, setBlueprintId] = useState("reality_only");
   const [results, setResults] = useState<FleetOpResult[] | null>(null);
 
@@ -65,7 +72,7 @@ export function FleetModal({
           {
             node_ids: selectedIds,
             version: version.trim() || "latest",
-            force: true,
+            force: !onlyOutdated,
           },
         );
         return res.results;
@@ -95,6 +102,14 @@ export function FleetModal({
           "fleet/kernels/restart",
           "POST",
           { node_ids: selectedIds, kernel_type: kernelType || undefined },
+        );
+        return res.results;
+      }
+      if (action === "unlock_probe") {
+        const res = await api<{ results: FleetOpResult[] }>(
+          "fleet/unlock-probe",
+          "POST",
+          { node_ids: selectedIds, via: probeVia },
         );
         return res.results;
       }
@@ -140,10 +155,7 @@ export function FleetModal({
         </p>
 
         <div className="stack" style={{ gap: 6 }}>
-          <div
-            className="row"
-            style={{ justifyContent: "space-between", alignItems: "center" }}
-          >
+          <div className="row spread">
             <Label>
               {t("fleet.selectHosts", { count: selectedIds.length })}
             </Label>
@@ -167,29 +179,9 @@ export function FleetModal({
               </Button>
             </div>
           </div>
-          <div
-            style={{
-              maxHeight: 160,
-              overflowY: "auto",
-              padding: 8,
-              border: "1px solid var(--border)",
-              borderRadius: 8,
-              display: "grid",
-              gridTemplateColumns: "repeat(auto-fill, minmax(170px, 1fr))",
-              gap: 6,
-            }}
-          >
+          <div className="fleetHostGrid">
             {hosts.map((h) => (
-              <label
-                key={h.id}
-                className="row"
-                style={{
-                  gap: 6,
-                  alignItems: "center",
-                  cursor: "pointer",
-                  fontSize: 13,
-                }}
-              >
+              <label key={h.id} className="fleetHostItem">
                 <input
                   type="checkbox"
                   checked={selectedIds.includes(h.id)}
@@ -198,15 +190,14 @@ export function FleetModal({
                 <span
                   className={h.online ? "statusDot isOnline" : "statusDot"}
                 />
-                <span
-                  style={{
-                    overflow: "hidden",
-                    textOverflow: "ellipsis",
-                    whiteSpace: "nowrap",
-                  }}
-                >
+                <span className="fleetHostName" title={h.name}>
                   {h.name}
                 </span>
+                {h.agent_version && (
+                  <span className="fleetHostVer">
+                    v{h.agent_version.replace(/^v/, "")}
+                  </span>
+                )}
               </label>
             ))}
           </div>
@@ -223,6 +214,7 @@ export function FleetModal({
           >
             <option value="sync_kernels">{t("fleet.actionSync")}</option>
             <option value="restart_kernels">{t("fleet.actionRestart")}</option>
+            <option value="unlock_probe">{t("fleet.actionUnlockProbe")}</option>
             <option value="upgrade_agents">
               {t("fleet.actionUpgradeAgents")}
             </option>
@@ -266,13 +258,37 @@ export function FleetModal({
         )}
 
         {action === "upgrade_agents" && (
+          <div className="stack" style={{ gap: 8 }}>
+            <div className="stack" style={{ gap: 4 }}>
+              <Label>{t("version")}</Label>
+              <Input
+                value={version}
+                placeholder="latest"
+                onChange={(e) => setVersion(e.target.value)}
+              />
+            </div>
+            <Label className="row spread">
+              <span>{t("fleet.onlyOutdated")}</span>
+              <Switch
+                checked={onlyOutdated}
+                onChange={(e) => setOnlyOutdated(e.target.checked)}
+              />
+            </Label>
+          </div>
+        )}
+
+        {action === "unlock_probe" && (
           <div className="stack" style={{ gap: 4 }}>
-            <Label>{t("version")}</Label>
-            <Input
-              value={version}
-              placeholder="latest"
-              onChange={(e) => setVersion(e.target.value)}
-            />
+            <Label>{t("fleet.probeVia")}</Label>
+            <Select
+              value={probeVia}
+              onChange={(e) =>
+                setProbeVia(e.target.value as "direct" | "unlock")
+              }
+            >
+              <option value="direct">{t("unlockProbe.viaDirect")}</option>
+              <option value="unlock">{t("unlockProbe.viaUnlock")}</option>
+            </Select>
           </div>
         )}
 
@@ -293,33 +309,17 @@ export function FleetModal({
         )}
 
         {results && (
-          <div
-            className="stack"
-            style={{
-              maxHeight: 180,
-              overflowY: "auto",
-              border: "1px solid var(--border)",
-              borderRadius: 8,
-              padding: 8,
-              gap: 6,
-            }}
-          >
+          <div className="fleetResultList">
             {results.map((r, i) => (
               <div
                 key={`${r.node_id}-${r.kernel_type ?? i}`}
-                className="row"
-                style={{
-                  justifyContent: "space-between",
-                  alignItems: "center",
-                  gap: 8,
-                  fontSize: 13,
-                }}
+                className="fleetResultRow"
               >
                 <span>
                   <strong>{r.node_name}</strong>
                   {r.kernel_type ? ` (${r.kernel_type})` : ""}
                 </span>
-                <div className="row" style={{ gap: 6, alignItems: "center" }}>
+                <div className="row" style={{ gap: 6 }}>
                   <small className="muted">{r.message || "—"}</small>
                   <Badge className={tone(r.status)}>{r.status}</Badge>
                 </div>
@@ -343,6 +343,8 @@ export function FleetModal({
               <Boxes size={14} aria-hidden="true" />
             ) : action === "restart_kernels" ? (
               <RotateCw size={14} aria-hidden="true" />
+            ) : action === "unlock_probe" ? (
+              <Radar size={14} aria-hidden="true" />
             ) : action === "apply_blueprint" ? (
               <Layers size={14} aria-hidden="true" />
             ) : (

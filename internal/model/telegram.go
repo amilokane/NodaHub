@@ -12,6 +12,8 @@ type TelegramEvents struct {
 	LatencyAlert bool `json:"latency_alert"`
 	QuotaAlert   bool `json:"quota_alert"`
 	ExpiryAlert  bool `json:"expiry_alert"`
+	DDNSAlert    bool `json:"ddns_alert"`
+	CertAlert    bool `json:"cert_alert"`
 }
 
 type TelegramConfig struct {
@@ -29,7 +31,7 @@ type TelegramConfig struct {
 
 func DefaultTelegramConfig() TelegramConfig {
 	return TelegramConfig{CooldownMinutes: 30, LatencyThresholdMs: 300, LossThresholdPct: 30, QuotaThresholdPct: 80,
-		Events: TelegramEvents{HostOffline: true, LatencyAlert: true, QuotaAlert: true, ExpiryAlert: true}}
+		Events: TelegramEvents{HostOffline: true, LatencyAlert: true, QuotaAlert: true, ExpiryAlert: true, DDNSAlert: true, CertAlert: true}}
 }
 
 func (c TelegramConfig) Validate() error {

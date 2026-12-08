@@ -241,6 +241,60 @@
 .settingsPassword form > button {
   justify-self: end;
 }
+.securityRecoveryBox {
+  display: grid;
+  gap: 10px;
+  padding: 14px 16px;
+  border-radius: 10px;
+  border: 1px solid color-mix(in oklch, var(--info) 32%, var(--border));
+  background: color-mix(in oklch, var(--muted) 65%, var(--card));
+}
+.securityRecoveryBox p {
+  margin: 0;
+  font-size: 12px;
+}
+.securityRecoveryGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
+  gap: 8px;
+}
+.securityRecoveryCode {
+  padding: 7px 8px;
+  text-align: center;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--card);
+  color: var(--foreground);
+  font: 600 12.5px / 1.4 var(--font-mono);
+  letter-spacing: 0.04em;
+}
+.auditToolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.auditToolbar input {
+  flex: 1 1 180px;
+  min-width: 150px;
+}
+.auditToolbar select {
+  flex: 0 1 auto;
+  min-width: 120px;
+}
+.auditToolbarActions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-inline-start: auto;
+}
+.auditLoadMore {
+  display: flex;
+  justify-content: center;
+  padding-top: 12px;
+}
 @container (max-width: 610px) {
   .settingsRow {
     grid-template-columns: minmax(0, 1fr);

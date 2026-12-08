@@ -11,11 +11,70 @@ import {
   HostTraffic,
 } from "./HostSummary";
 
+const unlockShortNames: Record<string, string> = {
+  openai: "GPT",
+  claude: "Claude",
+  gemini: "Gemini",
+  netflix: "NF",
+  disney: "Disney+",
+  youtube: "YT",
+  tiktok: "TikTok",
+};
+
 export function HostInboundLink({ node }: { node: Node }) {
   const { t } = useTranslation();
   return (
     <Link className="hostInboundLink" to={`/inbounds?host=${node.id}`}>
       {t("hostViews.inbounds", { count: node.inbound_count ?? 0 })}
+    </Link>
+  );
+}
+
+function HostNetworkPills({ node }: { node: Node }) {
+  const { t } = useTranslation();
+  const ddns = node.ddns;
+  const services = (node.unlock_probe?.services ?? []).filter(
+    (s) => s.status === "unlocked" || s.status === "originals",
+  );
+  if (!ddns?.enabled && services.length === 0) return null;
+
+  const shown = services.slice(0, 4);
+  const overflow = services.length - shown.length;
+
+  return (
+    <Link
+      className="hostNetRow"
+      to={`/nodes/${node.id}?tab=network`}
+      aria-label={t("hostDetail.tabs.network")}
+    >
+      {ddns?.enabled && (
+        <span
+          className={`hostNetPill ${ddns.last_error ? "isDdnsError" : "isDdns"}`}
+          title={
+            ddns.last_error ||
+            ddns.record_domain ||
+            ddns.last_ipv4 ||
+            ddns.last_ipv6 ||
+            "DDNS"
+          }
+        >
+          {ddns.last_error ? "DDNS !" : "DDNS"}
+        </span>
+      )}
+      {shown.map((svc) => {
+        const short = unlockShortNames[svc.key] ?? svc.name;
+        const label = svc.region ? `${short} ${svc.region}` : short;
+        return (
+          <span
+            key={svc.key}
+            className={`hostNetPill ${svc.status === "originals" ? "isOriginals" : "isUnlocked"}`}
+            title={`${svc.name}${svc.region ? ` (${svc.region})` : ""}`}
+          >
+            {label}
+          </span>
+        );
+      })}
+      {overflow > 0 && <span className="hostNetPill">+{overflow}</span>}
     </Link>
   );
 }
@@ -53,6 +112,7 @@ export function HostCard({
         <HostActions node={node} onAction={onAction} />
       </div>
       <HostMetadata node={node} />
+      <HostNetworkPills node={node} />
       <HostLoad node={node} />
       <HostTraffic node={node} showRate />
       <div className="hostCardFoot">

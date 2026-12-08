@@ -84,4 +84,11 @@ func TestInboundBlueprintsAndPortAllocation(t *testing.T) {
 	if len(fleetResp.Results) != 1 || fleetResp.Results[0].Status != "skipped" {
 		t.Fatalf("unexpected fleet sync result: %+v", fleetResp)
 	}
+
+	// Fleet unlock probe on offline node should report skipped, and invalid via rejected.
+	f.request("POST", "/api/fleet/unlock-probe", `{"via":"invalid"}`, 400, nil)
+	f.request("POST", "/api/fleet/unlock-probe", fmt.Sprintf(`{"node_ids":[%d],"via":"direct"}`, node.ID), 200, &fleetResp)
+	if len(fleetResp.Results) != 1 || fleetResp.Results[0].Status != "skipped" {
+		t.Fatalf("unexpected fleet unlock probe result: %+v", fleetResp)
+	}
 }

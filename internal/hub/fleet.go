@@ -3,6 +3,7 @@ package hub
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"slices"
 	"strings"
@@ -33,6 +34,7 @@ func (s *Server) fleetRoutes(a chi.Router) {
 	a.Post("/api/fleet/kernels/upgrade", s.fleetUpgradeKernels)
 	a.Post("/api/fleet/kernels/sync", s.fleetSyncKernels)
 	a.Post("/api/fleet/kernels/restart", s.fleetRestartKernels)
+	a.Post("/api/fleet/unlock-probe", s.fleetUnlockProbe)
 	a.Get("/api/blueprints", s.listBlueprints)
 	a.Post("/api/nodes/{id}/blueprints/apply", s.applyNodeBlueprint)
 	a.Post("/api/fleet/blueprints/apply", s.fleetApplyBlueprint)
@@ -43,18 +45,23 @@ func (s *Server) selectFleetNodes(ids []int64) ([]model.Node, error) {
 	if err != nil {
 		return nil, err
 	}
+	var out []model.Node
 	if len(ids) == 0 {
-		return all, nil
-	}
-	want := make(map[int64]bool, len(ids))
-	for _, id := range ids {
-		want[id] = true
-	}
-	out := make([]model.Node, 0, len(ids))
-	for _, n := range all {
-		if want[n.ID] {
-			out = append(out, n)
+		out = all
+	} else {
+		want := make(map[int64]bool, len(ids))
+		for _, id := range ids {
+			want[id] = true
 		}
+		out = make([]model.Node, 0, len(ids))
+		for _, n := range all {
+			if want[n.ID] {
+				out = append(out, n)
+			}
+		}
+	}
+	for i := range out {
+		s.WS.merge(&out[i])
 	}
 	return out, nil
 }
@@ -110,7 +117,7 @@ func (s *Server) fleetUpgradeAgents(w http.ResponseWriter, r *http.Request) {
 				results[idx] = res
 				return nil
 			}
-			if !in.Force && len(in.NodeIDs) == 0 && node.AgentVersion != "" && compareTarget != "" && updater.CompareVersions(node.AgentVersion, compareTarget) >= 0 {
+			if !in.Force && node.AgentVersion != "" && compareTarget != "" && updater.CompareVersions(node.AgentVersion, compareTarget) >= 0 {
 				res.Status = "skipped"
 				res.Message = "already up to date (" + node.AgentVersion + ")"
 				results[idx] = res
@@ -345,6 +352,80 @@ func (s *Server) fleetKernelBatchOp(w http.ResponseWriter, r *http.Request, op s
 				return nil
 			})
 		}
+	}
+	_ = wg.Wait()
+	reply(w, http.StatusOK, map[string]any{"results": results})
+}
+
+func (s *Server) fleetUnlockProbe(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		NodeIDs []int64 `json:"node_ids"`
+		Via     string  `json:"via"`
+	}
+	if !optionalBody(w, r, &in) {
+		return
+	}
+	via := strings.ToLower(strings.TrimSpace(in.Via))
+	if via == "" {
+		via = "direct"
+	}
+	if via != "direct" && via != "unlock" {
+		fail(w, http.StatusBadRequest, "via must be direct or unlock")
+		return
+	}
+	nodes, err := s.selectFleetNodes(in.NodeIDs)
+	if err != nil {
+		result(w, nil, err)
+		return
+	}
+	results := make([]fleetOpResult, len(nodes))
+	var wg errgroup.Group
+	wg.SetLimit(4)
+	for i, n := range nodes {
+		idx, node := i, n
+		wg.Go(func() error {
+			res := fleetOpResult{NodeID: node.ID, NodeName: node.Name}
+			online, supported := s.WS.unlockProbeSupport(node.ID)
+			if !online {
+				res.Status = "skipped"
+				res.Message = "node is offline"
+				results[idx] = res
+				return nil
+			}
+			if !supported {
+				res.Status = "skipped"
+				res.Message = "agent upgrade required"
+				results[idx] = res
+				return nil
+			}
+			probe, _, err := s.runNodeUnlockProbe(r.Context(), node, via)
+			if err != nil {
+				res.Status = "failed"
+				res.Message = err.Error()
+				results[idx] = res
+				return nil
+			}
+			unlocked := 0
+			for _, svc := range probe.Services {
+				if svc.Status == "unlocked" {
+					unlocked++
+				}
+			}
+			cc := ""
+			if probe.IPv4 != nil && probe.IPv4.CountryCode != "" {
+				cc = probe.IPv4.CountryCode
+			} else if probe.IPv6 != nil && probe.IPv6.CountryCode != "" {
+				cc = probe.IPv6.CountryCode
+			}
+			if cc != "" {
+				res.Message = fmt.Sprintf("%s · %d/%d", cc, unlocked, len(probe.Services))
+			} else {
+				res.Message = fmt.Sprintf("%d/%d", unlocked, len(probe.Services))
+			}
+			res.Status = "ok"
+			results[idx] = res
+			return nil
+		})
 	}
 	_ = wg.Wait()
 	reply(w, http.StatusOK, map[string]any{"results": results})
