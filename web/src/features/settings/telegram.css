@@ -1,211 +1,314 @@
-.settingsStack.telegramForm {
+.tgPage,
+.tgFormStack {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
   min-width: 0;
   margin: 0;
 }
-.settingsRow.telegramToggle {
+
+/* Top Status Banner */
+.tgHeroBar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px 20px;
+  border-color: var(--border);
+}
+
+.tgHeroBar[data-enabled="true"] {
+  border-color: color-mix(in oklch, var(--success) 34%, var(--border));
+  background: linear-gradient(
+    135deg,
+    color-mix(in oklch, var(--success) 6%, var(--card)) 0%,
+    var(--card) 52%
+  );
+}
+
+.tgHeroLeft {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.tgHeroDot {
+  flex: none;
+  width: 10px;
+  height: 10px;
+  border-radius: 99px;
+  background: var(--muted-foreground);
+  box-shadow: 0 0 0 4px
+    color-mix(in oklch, var(--muted-foreground) 16%, transparent);
+}
+
+.tgHeroDot[data-active="true"] {
+  background: var(--success);
+  box-shadow: 0 0 0 4px color-mix(in oklch, var(--success) 20%, transparent);
+}
+
+.tgHeroCopy {
+  min-width: 0;
+}
+
+.tgHeroTitleRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.tgHeroTitleRow h2 {
+  margin: 0;
+  font-size: 16px;
+  line-height: 1.35;
+}
+
+.tgHeroCopy p {
+  margin: 4px 0 0;
+  font-size: 12.5px;
+  color: var(--muted-foreground);
+}
+
+.tgHeroActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+/* Shared Panel Header + Icon Tiles */
+.tgPanelCard {
+  display: grid;
+  align-content: start;
+  gap: 16px;
+  min-width: 0;
+}
+
+.tgPanelHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px 14px;
+}
+
+.tgPanelTitle {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  min-width: 0;
+}
+
+.tgPanelTitle h2 {
+  margin: 0;
+  font-size: 15.5px;
+  line-height: 1.35;
+}
+
+.tgPanelTitle p {
+  margin: 3px 0 0;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--muted-foreground);
+}
+
+.tgIconTile {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
+  border: 1px solid var(--border);
+  background: color-mix(in oklch, var(--muted) 75%, var(--card));
+  color: var(--foreground);
+}
+
+.tgIconTile.sm {
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+}
+
+.tgIconTile.info {
+  border-color: color-mix(in oklch, var(--info) 30%, var(--border));
+  background: color-mix(in oklch, var(--info) 12%, var(--card));
+  color: color-mix(in oklch, var(--info) 74%, var(--foreground));
+}
+
+.tgIconTile.warning {
+  border-color: color-mix(in oklch, var(--warning) 32%, var(--border));
+  background: color-mix(in oklch, var(--warning) 12%, var(--card));
+  color: color-mix(in oklch, var(--warning) 74%, var(--foreground));
+}
+
+.tgIconTile.danger {
+  border-color: color-mix(in oklch, var(--destructive) 30%, var(--border));
+  background: color-mix(in oklch, var(--destructive) 11%, var(--card));
+  color: color-mix(in oklch, var(--destructive) 76%, var(--foreground));
+}
+
+/* Two-column Workbench */
+.tgWorkbench {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr);
+  gap: 16px;
+  align-items: stretch;
+}
+
+@container (max-width: 760px) {
+  .tgWorkbench {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.tgBotFields {
+  display: grid;
+  gap: 14px;
+}
+
+.tgEnableTile {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: color-mix(in oklch, var(--muted) 42%, var(--card));
+  cursor: pointer;
 }
-.telegramToken,
-.telegramNumber {
+
+.tgEnableTile[data-enabled="true"] {
+  border-color: color-mix(in oklch, var(--success) 38%, var(--border));
+  background: color-mix(in oklch, var(--success) 7%, var(--card));
+}
+
+.tgEnableTile strong {
+  display: block;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--foreground);
+}
+
+.tgEnableTile small {
+  display: block;
+  margin-top: 2px;
+  font-size: 11.5px;
+  color: var(--muted-foreground);
+  font-weight: 400;
+}
+
+.tgFieldGroup {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+
+.tgFieldGroup label {
+  font-size: 12.5px;
+  font-weight: 550;
+  color: var(--foreground);
+}
+
+.tgFieldGroup input {
+  width: 100%;
+  font-size: 12.5px;
+}
+
+.tgFieldLabelRow {
   display: flex;
   align-items: center;
-  min-width: 0;
-  gap: 6px;
+  justify-content: space-between;
+  gap: 8px;
 }
-.telegramToken {
+
+.tgTokenWrap {
   position: relative;
+  display: flex;
+  align-items: center;
 }
-.telegramForm .settingsRow > input:not(.switch),
-.telegramToken input {
-  width: 100%;
-  font-size: 13px;
+
+.tgTokenWrap input {
+  padding-inline-end: 38px;
 }
-.telegramToken input {
-  padding-inline-end: 37px;
-}
-.telegramToken input,
-.telegramNumber input {
-  flex: 1;
-  min-width: 0;
-  width: 100%;
-}
-.telegramToken .btn {
+
+.tgTokenWrap .btn {
   position: absolute;
   inset-inline-end: 3px;
   color: var(--muted-foreground);
 }
-.telegramThresholds {
+
+/* Live Telegram Hero Card Preview */
+.tgPreviewBody {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 128px), 1fr));
-  gap: 14px;
-  padding-block: 16px;
-  border-top: 1px solid var(--border);
-}
-.telegramThresholds label {
-  min-width: 0;
-  align-content: end;
-}
-.telegramNumber {
-  position: relative;
-}
-.telegramNumber input {
-  padding-inline-end: 40px;
-  appearance: textfield;
-  font-variant-numeric: tabular-nums;
-}
-.telegramNumber input::-webkit-inner-spin-button {
-  appearance: none;
-}
-.telegramNumber > span {
-  position: absolute;
-  inset-inline-end: 10px;
-  pointer-events: none;
-  color: var(--muted-foreground);
-  font-size: 11px;
-}
-.settingsCardHeader.telegramLogHeader {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
   gap: 12px;
-}
-.telegramLogScroll {
-  max-height: 32rem;
-  overflow: auto;
-  overscroll-behavior-x: contain;
-  border-top: 1px solid var(--border);
-}
-.telegramLogTable {
-  width: 100%;
-  min-width: 610px;
-  border-collapse: collapse;
-  font-size: 12px;
-}
-.telegramLogTable :is(th, td) {
-  padding: 9px 7px;
-  text-align: start;
-  vertical-align: top;
-}
-.telegramLogTable th {
-  position: sticky;
-  top: 0;
-  background: var(--card);
-  color: var(--muted-foreground);
-  font-weight: 550;
-}
-.telegramLogTable td {
-  border-top: 1px solid var(--border);
-  overflow-wrap: anywhere;
-}
-.telegramLogTable td:last-child {
-  width: 40%;
-  color: var(--muted-foreground);
-}
-.telegramLogTable td:last-child strong {
-  color: var(--foreground);
-  font-weight: 550;
-}
-.telegramLogTable :is(time, .badge) {
-  white-space: nowrap;
-}
-.telegramLogTable time {
-  font-variant-numeric: tabular-nums;
-}
-.telegramSent {
-  color: color-mix(in oklch, var(--success) 64%, var(--foreground));
-  background: color-mix(in oklch, var(--success) 10%, var(--card));
-}
-.telegramFailed,
-.telegramLogError {
-  color: color-mix(in oklch, var(--destructive) 80%, var(--foreground));
-}
-.telegramFailed {
-  background: color-mix(in oklch, var(--destructive) 10%, var(--card));
-}
-.telegramLogEmpty {
-  display: grid;
-  justify-items: center;
-  gap: 8px;
-  padding: 24px 12px;
-  color: var(--muted-foreground);
-  border-top: 1px solid var(--border);
-}
-.telegramLogEmpty p {
-  margin: 0;
+  min-width: 0;
 }
 
-.telegramUnsaved {
-  margin-inline-end: auto;
-  color: var(--foreground);
-  font-weight: 600;
-}
-
-.telegramPreviewWrap {
-  display: grid;
-  gap: 14px;
-  padding-top: 12px;
-  border-top: 1px solid var(--border);
-}
-
-.telegramPreviewPills {
+.tgPreviewTabs {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: 5px;
 }
 
-.telegramPreviewPill {
+.tgPreviewPill {
   display: inline-flex;
   align-items: center;
-  min-height: 28px;
-  padding: 4px 11px;
+  min-height: 27px;
+  padding: 3px 10px;
   border: 1px solid var(--border);
   border-radius: 99px;
   background: var(--card);
   color: var(--muted-foreground);
   font: inherit;
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 500;
   cursor: pointer;
   transition: background-color 120ms ease, border-color 120ms ease, color 120ms
     ease;
 }
 
-.telegramPreviewPill:hover {
+.tgPreviewPill:hover {
   background: var(--muted);
   color: var(--foreground);
 }
 
-.telegramPreviewPill[aria-selected="true"] {
-  border-color: color-mix(in oklch, var(--info) 48%, var(--border));
+.tgPreviewPill[aria-selected="true"] {
+  border-color: color-mix(in oklch, var(--info) 46%, var(--border));
   background: color-mix(in oklch, var(--info) 12%, var(--card));
   color: color-mix(in oklch, var(--info) 74%, var(--foreground));
   font-weight: 600;
 }
 
-.telegramChatCanvas {
-  padding: 18px;
+.tgChatStage {
+  padding: 15px;
   border-radius: 12px;
   border: 1px solid var(--border);
   background: radial-gradient(
-      circle at 12% 18%,
-      color-mix(in oklch, var(--info) 9%, transparent) 0%,
+      circle at 14% 18%,
+      color-mix(in oklch, var(--info) 10%, transparent) 0%,
       transparent 55%
-    ), color-mix(in oklch, var(--muted) 52%, var(--card));
+    ), color-mix(in oklch, var(--muted) 56%, var(--card));
 }
 
-.telegramBubble {
-  max-width: 460px;
-  padding: 12px 14px 14px;
-  border-radius: 14px 14px 14px 4px;
+.tgBubbleStack {
+  display: grid;
+  gap: 7px;
+  max-width: 440px;
+}
+
+.tgBubble {
+  padding: 12px 14px 13px;
+  border-radius: 15px 15px 15px 4px;
   border: 1px solid color-mix(in oklch, var(--border) 90%, var(--foreground));
   background: var(--card);
   box-shadow: var(--shadow-card);
 }
 
-.telegramBubbleHead {
+.tgBubbleHead {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -214,19 +317,18 @@
   border-bottom: 1px solid var(--border);
 }
 
-.telegramBotAvatar {
+.tgBotAvatar {
   display: grid;
+  flex: none;
   place-items: center;
   width: 26px;
   height: 26px;
   border-radius: 99px;
-  background: color-mix(in oklch, var(--info) 18%, var(--card));
-  color: color-mix(in oklch, var(--info) 78%, var(--foreground));
-  font-size: 12px;
-  font-weight: 700;
+  background: color-mix(in oklch, var(--info) 16%, var(--card));
+  font-size: 13px;
 }
 
-.telegramBotMeta {
+.tgBotMeta {
   display: flex;
   align-items: center;
   gap: 6px;
@@ -234,56 +336,344 @@
   font-size: 12px;
 }
 
-.telegramBubbleBody {
-  font-size: 13px;
+.tgEventChip {
+  margin-inline-start: auto;
+  font-size: 11px;
+}
+
+.tgBubbleContent {
+  font-size: 12.5px;
   line-height: 1.65;
   color: var(--foreground);
   overflow-wrap: anywhere;
 }
 
-.telegramBubbleBody code {
+.tgBubbleContent code {
   padding: 1px 5px;
   border-radius: 4px;
-  background: color-mix(in oklch, var(--muted) 80%, var(--card));
+  background: color-mix(in oklch, var(--muted) 85%, var(--card));
   font-family: var(--font-mono);
-  font-size: 12px;
+  font-size: 11.5px;
 }
 
-.telegramBubbleBody em {
+.tgBubbleContent em {
   font-style: italic;
-  font-size: 11.5px;
+  font-size: 11px;
   color: var(--muted-foreground);
 }
 
-.telegramQuote {
+.tgQuote {
   margin: 8px 0;
-  padding: 8px 11px;
+  padding: 9px 11px;
   border-left: 3px solid var(--info);
-  border-radius: 0 8px 8px 0;
+  border-radius: 0 9px 9px 0;
   background: color-mix(in oklch, var(--info) 7%, var(--card));
-  line-height: 1.75;
+  line-height: 1.72;
 }
 
-.telegramPreviewLink {
+.tgBubble[data-tone="danger"] .tgQuote {
+  border-left-color: var(--destructive);
+  background: color-mix(in oklch, var(--destructive) 7%, var(--card));
+}
+
+.tgBubble[data-tone="warning"] .tgQuote {
+  border-left-color: var(--warning);
+  background: color-mix(in oklch, var(--warning) 8%, var(--card));
+}
+
+.tgBubble[data-tone="success"] .tgQuote {
+  border-left-color: var(--success);
+  background: color-mix(in oklch, var(--success) 7%, var(--card));
+}
+
+.tgQuoteHero {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 13px;
+}
+
+.tgQuoteDivider {
+  height: 1px;
+  margin: 6px 0 7px;
+  background: color-mix(in oklch, var(--foreground) 10%, transparent);
+}
+
+.tgQuoteBody {
+  font-size: 12.5px;
+}
+
+.tgPreviewLink {
   color: color-mix(in oklch, var(--info) 76%, var(--foreground));
   text-decoration: underline;
   text-underline-offset: 2px;
-  font-size: 12px;
 }
 
-.telegramBubbleSource {
+.tgInlineKeyboard {
+  display: grid;
+  gap: 6px;
+}
+
+.tgInlineBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  width: 100%;
+  padding: 7px 12px;
+  border-radius: 10px;
+  border: 1px solid color-mix(in oklch, var(--info) 30%, var(--border));
+  background: color-mix(in oklch, var(--info) 9%, var(--card));
+  color: color-mix(in oklch, var(--info) 78%, var(--foreground));
+  font-size: 12.5px;
+  font-weight: 550;
+  text-decoration: none;
+  transition: background-color 120ms ease;
+}
+
+.tgInlineBtn:hover {
+  background: color-mix(in oklch, var(--info) 15%, var(--card));
+}
+
+.tgBubbleSource {
   margin: 0;
-  padding: 10px 12px;
+  padding: 10px 11px;
   border-radius: 8px;
-  background: color-mix(in oklch, var(--muted) 70%, var(--card));
+  background: color-mix(in oklch, var(--muted) 72%, var(--card));
   font-family: var(--font-mono);
-  font-size: 11.5px;
+  font-size: 11px;
   line-height: 1.55;
   overflow-x: auto;
   white-space: pre-wrap;
   word-break: break-word;
 }
 
-.telegramLogSummary {
+/* Rules Matrix Grid */
+.tgRuleGrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+@container (max-width: 620px) {
+  .tgRuleGrid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.tgRuleCard {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 11px;
+  padding: 12px 13px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: color-mix(in oklch, var(--muted) 26%, var(--card));
+  cursor: pointer;
+  transition: border-color 140ms ease, background-color 140ms ease, opacity
+    140ms ease;
+}
+
+.tgRuleCard[data-checked="true"] {
+  border-color: color-mix(in oklch, var(--info) 34%, var(--border));
+  background: var(--card);
+}
+
+.tgRuleCard[data-checked="false"] {
+  opacity: 0.78;
+}
+
+.tgRuleCard:hover {
+  border-color: color-mix(in oklch, var(--foreground) 22%, var(--border));
+  opacity: 1;
+}
+
+.tgRuleText {
+  min-width: 0;
+}
+
+.tgRuleText strong {
+  display: block;
+  font-size: 13px;
+  font-weight: 580;
+  color: var(--foreground);
+}
+
+.tgRuleText small {
+  display: block;
+  margin-top: 2px;
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: var(--muted-foreground);
+  font-weight: 400;
+}
+
+/* Threshold Tiles */
+.tgThresholds {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 160px), 1fr));
+  gap: 10px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+}
+
+.tgThresholdTile {
+  display: grid;
+  gap: 6px;
+  padding: 10px 12px;
+  border-radius: 9px;
+  border: 1px solid var(--border);
+  background: color-mix(in oklch, var(--muted) 32%, var(--card));
+}
+
+.tgThresholdLabel {
+  font-size: 12px;
+  font-weight: 550;
+  color: var(--muted-foreground);
+}
+
+.tgThresholdInput {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.tgThresholdInput input {
+  width: 100%;
+  padding-inline-end: 42px;
+  appearance: textfield;
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+
+.tgThresholdInput input::-webkit-inner-spin-button {
+  appearance: none;
+}
+
+.tgThresholdInput > span {
+  position: absolute;
+  inset-inline-end: 10px;
+  pointer-events: none;
+  color: var(--muted-foreground);
+  font-size: 11px;
+}
+
+/* Delivery History Table */
+.tgLogControls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.tgSegCount {
+  margin-inline-start: 4px;
+  font-size: 10.5px;
+  opacity: 0.72;
+  font-variant-numeric: tabular-nums;
+}
+
+.tgLogScroll {
+  max-height: 30rem;
+  overflow: auto;
+  overscroll-behavior-x: contain;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+
+.tgLogTable {
+  width: 100%;
+  min-width: 620px;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+
+.tgLogTable :is(th, td) {
+  padding: 10px 11px;
+  text-align: start;
+  vertical-align: top;
+}
+
+.tgLogTable th {
+  position: sticky;
+  top: 0;
+  background: color-mix(in oklch, var(--muted) 70%, var(--card));
+  color: var(--muted-foreground);
+  font-weight: 600;
+  border-bottom: 1px solid var(--border);
+}
+
+.tgLogTable td {
+  border-top: 1px solid var(--border);
+  overflow-wrap: anywhere;
+}
+
+.tgLogTable td:last-child {
+  width: 42%;
+  color: var(--muted-foreground);
+}
+
+.tgLogTable td:last-child strong {
+  color: var(--foreground);
+  font-weight: 580;
+}
+
+.tgLogTable :is(time, .badge) {
+  white-space: nowrap;
+}
+
+.tgLogTable time {
+  font-variant-numeric: tabular-nums;
+}
+
+.tgTargetCell {
+  font-size: 11.5px;
+  color: var(--muted-foreground);
+}
+
+.telegramSent {
+  gap: 4px;
+  color: color-mix(in oklch, var(--success) 68%, var(--foreground));
+  background: color-mix(in oklch, var(--success) 11%, var(--card));
+}
+
+.telegramFailed {
+  gap: 4px;
+  color: color-mix(in oklch, var(--destructive) 80%, var(--foreground));
+  background: color-mix(in oklch, var(--destructive) 11%, var(--card));
+}
+
+.tgLogSummary {
+  margin-top: 2px;
   white-space: pre-line;
+  line-height: 1.45;
+}
+
+.tgLogError {
+  margin-top: 3px;
+  color: color-mix(in oklch, var(--destructive) 80%, var(--foreground));
+  font-size: 11.5px;
+}
+
+.tgLogEmpty {
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+  padding: 28px 12px;
+  border-radius: 10px;
+  border: 1px dashed var(--border);
+  color: var(--muted-foreground);
+}
+
+.tgLogEmpty p {
+  margin: 0;
+}
+
+.telegramUnsaved {
+  margin-inline-end: auto;
+  color: var(--foreground);
+  font-weight: 600;
+  font-size: 12.5px;
 }

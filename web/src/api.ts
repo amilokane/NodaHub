@@ -143,12 +143,18 @@ export interface NotificationLog {
   error: string;
   created_at: number;
 }
+export interface TelegramInlineButton {
+  text: string;
+  url: string;
+}
 export interface NotificationPreview {
   event_type: string;
   label: string;
+  badge?: string;
   title: string;
   summary: string;
   html: string;
+  buttons?: TelegramInlineButton[];
 }
 export interface UserActivityLog {
   uid: string;

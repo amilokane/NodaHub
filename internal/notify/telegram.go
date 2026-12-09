@@ -90,19 +90,30 @@ func SafeHTTPClient() *http.Client {
 
 var defaultSafeClient = SafeHTTPClient()
 
+// InlineButton represents a Telegram inline keyboard URL button attached below a message.
+type InlineButton struct {
+	Text string `json:"text"`
+	URL  string `json:"url"`
+}
+
 // SendTelegram sends a plain-text Telegram message. It never returns a
 // transport or parsing error containing the request URL.
 func SendTelegram(ctx context.Context, client *http.Client, c model.TelegramConfig, text string) error {
-	return sendTelegram(ctx, client, c, text, "")
+	return sendTelegram(ctx, client, c, text, "", nil)
 }
 
 // SendTelegramHTML sends an HTML-formatted Telegram message (parse_mode=HTML).
 // Callers must escape dynamic content via html.EscapeString or use template builders.
 func SendTelegramHTML(ctx context.Context, client *http.Client, c model.TelegramConfig, htmlText string) error {
-	return sendTelegram(ctx, client, c, htmlText, "HTML")
+	return sendTelegram(ctx, client, c, htmlText, "HTML", nil)
 }
 
-func sendTelegram(ctx context.Context, client *http.Client, c model.TelegramConfig, text, parseMode string) error {
+// SendTelegramCard sends an HTML-formatted Telegram message with optional native inline URL buttons.
+func SendTelegramCard(ctx context.Context, client *http.Client, c model.TelegramConfig, htmlText string, buttons []InlineButton) error {
+	return sendTelegram(ctx, client, c, htmlText, "HTML", buttons)
+}
+
+func sendTelegram(ctx context.Context, client *http.Client, c model.TelegramConfig, text, parseMode string, buttons []InlineButton) error {
 	base := strings.TrimRight(c.APIBase, "/")
 	if base == "" {
 		base = "https://api.telegram.org"
@@ -114,6 +125,19 @@ func sendTelegram(ctx context.Context, client *http.Client, c model.TelegramConf
 	}
 	if parseMode != "" {
 		payload["parse_mode"] = parseMode
+	}
+	if len(buttons) > 0 {
+		row := make([]map[string]string, 0, len(buttons))
+		for _, btn := range buttons {
+			if strings.TrimSpace(btn.Text) != "" && isValidTelegramButtonURL(btn.URL) {
+				row = append(row, map[string]string{"text": btn.Text, "url": btn.URL})
+			}
+		}
+		if len(row) > 0 {
+			payload["reply_markup"] = map[string]any{
+				"inline_keyboard": [][]map[string]string{row},
+			}
+		}
 	}
 	data, err := json.Marshal(payload)
 	if err != nil {

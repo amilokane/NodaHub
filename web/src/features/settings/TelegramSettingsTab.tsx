@@ -1,12 +1,26 @@
 import { useQuery } from "@tanstack/react-query";
 import {
+  Activity,
   Bell,
+  BellRing,
+  Bot,
+  CalendarClock,
+  CheckCircle2,
   Code2,
+  ExternalLink,
   Eye,
   EyeOff,
+  Gauge,
+  Globe,
+  History,
   MessageSquareText,
   RefreshCw,
+  Save,
   Send,
+  ServerOff,
+  ShieldAlert,
+  Sparkles,
+  XCircle,
 } from "lucide-react";
 import { Fragment, type ReactNode, useEffect, useState } from "react";
 import { useForm } from "react-hook-form";
@@ -33,14 +47,16 @@ import {
 import "./telegram.css";
 
 const logPath = "notifications/logs?limit=50";
-const rules = [
-  "host_offline",
-  "latency_alert",
-  "quota_alert",
-  "expiry_alert",
-  "ddns_alert",
-  "cert_alert",
+
+const ruleMeta = [
+  { key: "host_offline", icon: ServerOff, tone: "danger" },
+  { key: "latency_alert", icon: Activity, tone: "warning" },
+  { key: "quota_alert", icon: Gauge, tone: "warning" },
+  { key: "expiry_alert", icon: CalendarClock, tone: "info" },
+  { key: "ddns_alert", icon: Globe, tone: "info" },
+  { key: "cert_alert", icon: ShieldAlert, tone: "danger" },
 ] as const;
+
 const eventTypes = [
   "host_offline",
   "host_online",
@@ -52,6 +68,7 @@ const eventTypes = [
   "cert_renew_failed",
   "test",
 ] as const;
+
 const thresholds = [
   { name: "cooldown_minutes", min: 1, max: 1440, unit: "minutes" },
   { name: "latency_threshold_ms", min: 10, max: undefined, unit: "ms" },
@@ -83,7 +100,7 @@ function renderLines(text: string, keyPrefix: string): ReactNode[] {
   return out;
 }
 
-// Safe recursive parser for the strict Telegram HTML subset (b, i, code, blockquote, a).
+// Safe recursive renderer for the strict Telegram HTML subset (b, i, code, blockquote, a).
 function renderTelegramHTML(input: string, keyPrefix = "tg"): ReactNode[] {
   const nodes: ReactNode[] = [];
   const tagRe =
@@ -111,11 +128,28 @@ function renderTelegramHTML(input: string, keyPrefix = "tg"): ReactNode[] {
       } else if (tag === "code") {
         nodes.push(<code key={key}>{decodeEntities(inner)}</code>);
       } else if (tag === "blockquote") {
-        nodes.push(
-          <blockquote key={key} className="telegramQuote">
-            {renderTelegramHTML(inner, key)}
-          </blockquote>,
-        );
+        const splitIdx = inner.indexOf("\n\n");
+        if (splitIdx > 0) {
+          const heroPart = inner.slice(0, splitIdx);
+          const bodyPart = inner.slice(splitIdx + 2);
+          nodes.push(
+            <blockquote key={key} className="tgQuote">
+              <div className="tgQuoteHero">
+                {renderTelegramHTML(heroPart, `${key}-h`)}
+              </div>
+              <div className="tgQuoteDivider" />
+              <div className="tgQuoteBody">
+                {renderTelegramHTML(bodyPart, `${key}-b`)}
+              </div>
+            </blockquote>,
+          );
+        } else {
+          nodes.push(
+            <blockquote key={key} className="tgQuote">
+              {renderTelegramHTML(inner, key)}
+            </blockquote>,
+          );
+        }
       }
     } else if (match[3] !== undefined) {
       const href = decodeEntities(match[3]);
@@ -126,7 +160,7 @@ function renderTelegramHTML(input: string, keyPrefix = "tg"): ReactNode[] {
           href={safeHref}
           target="_blank"
           rel="noopener noreferrer"
-          className="telegramPreviewLink"
+          className="tgPreviewLink"
         >
           {renderTelegramHTML(match[4] ?? "", key)}
         </a>,
@@ -140,6 +174,24 @@ function renderTelegramHTML(input: string, keyPrefix = "tg"): ReactNode[] {
   return nodes;
 }
 
+function previewTone(eventType: string): string {
+  switch (eventType) {
+    case "host_offline":
+    case "ddns_error":
+    case "cert_renew_failed":
+      return "danger";
+    case "host_online":
+    case "test":
+      return "success";
+    case "latency_alert":
+    case "quota_alert":
+    case "expiry_alert":
+      return "warning";
+    default:
+      return "info";
+  }
+}
+
 function NotificationPreviewCard({
   latencyMs,
   lossPct,
@@ -150,7 +202,7 @@ function NotificationPreviewCard({
   quotaPct: number;
 }) {
   const { t } = useTranslation();
-  const [selected, setSelected] = useState<string>("quota_alert");
+  const [selected, setSelected] = useState<string>("host_offline");
   const [showSource, setShowSource] = useState(false);
 
   const safeLat =
@@ -173,15 +225,21 @@ function NotificationPreviewCard({
 
   const list = previews.data ?? [];
   const active = list.find((item) => item.event_type === selected) ?? list[0];
+  const tone = active ? previewTone(active.event_type) : "info";
 
   return (
-    <Card className="settingsCard">
-      <header className="settingsCardHeader telegramLogHeader">
-        <div>
-          <h2 id="telegram-preview-title">
-            {t("telegramSettings.preview.title")}
-          </h2>
-          <p>{t("telegramSettings.preview.desc")}</p>
+    <Card className="settingsCard tgPanelCard tgPreviewCard">
+      <header className="tgPanelHead">
+        <div className="tgPanelTitle">
+          <span className="tgIconTile info">
+            <Sparkles size={16} aria-hidden="true" />
+          </span>
+          <div>
+            <h2 id="telegram-preview-title">
+              {t("telegramSettings.preview.title")}
+            </h2>
+            <p>{t("telegramSettings.preview.desc")}</p>
+          </div>
         </div>
         <Button
           className="ghost sm"
@@ -200,6 +258,7 @@ function NotificationPreviewCard({
           )}
         </Button>
       </header>
+
       {previews.error && (
         <p className="settingsFieldError" role="alert">
           {t("telegramSettings.preview.error", {
@@ -209,9 +268,9 @@ function NotificationPreviewCard({
       )}
       {previews.isPending && <Skeleton />}
       {list.length > 0 && active && (
-        <div className="telegramPreviewWrap">
+        <div className="tgPreviewBody">
           <div
-            className="telegramPreviewPills"
+            className="tgPreviewTabs"
             role="tablist"
             aria-label={t("telegramSettings.preview.title")}
           >
@@ -221,36 +280,64 @@ function NotificationPreviewCard({
                 role="tab"
                 key={item.event_type}
                 aria-selected={active.event_type === item.event_type}
-                className="telegramPreviewPill"
+                className="tgPreviewPill"
                 onClick={() => setSelected(item.event_type)}
               >
                 {item.label}
               </button>
             ))}
           </div>
-          <div className="telegramChatCanvas">
-            <article className="telegramBubble">
-              <header className="telegramBubbleHead">
-                <span className="telegramBotAvatar" aria-hidden="true">
-                  O
-                </span>
-                <div className="telegramBotMeta">
-                  <strong>{t("telegramSettings.preview.botName")}</strong>
-                  <Badge className="info">
-                    {t("telegramSettings.preview.formatBadge")}
-                  </Badge>
-                </div>
-              </header>
-              {showSource ? (
-                <pre className="telegramBubbleSource">
-                  <code>{active.html}</code>
-                </pre>
-              ) : (
-                <div className="telegramBubbleBody">
-                  {renderTelegramHTML(active.html, active.event_type)}
+
+          <div className="tgChatStage">
+            <div className="tgBubbleStack">
+              <article className="tgBubble" data-tone={tone}>
+                <header className="tgBubbleHead">
+                  <span className="tgBotAvatar" aria-hidden="true">
+                    🛰️
+                  </span>
+                  <div className="tgBotMeta">
+                    <strong>{t("telegramSettings.preview.botName")}</strong>
+                    <Badge className="info">
+                      {t("telegramSettings.preview.formatBadge")}
+                    </Badge>
+                  </div>
+                  {active.badge && (
+                    <Badge className="tgEventChip">{active.badge}</Badge>
+                  )}
+                </header>
+                {showSource ? (
+                  <pre className="tgBubbleSource">
+                    <code>
+                      {active.html}
+                      {active.buttons?.length
+                        ? `\n\n// reply_markup.inline_keyboard\n${JSON.stringify(active.buttons)}`
+                        : ""}
+                    </code>
+                  </pre>
+                ) : (
+                  <div className="tgBubbleContent">
+                    {renderTelegramHTML(active.html, active.event_type)}
+                  </div>
+                )}
+              </article>
+
+              {!showSource && active.buttons && active.buttons.length > 0 && (
+                <div className="tgInlineKeyboard">
+                  {active.buttons.map((btn) => (
+                    <a
+                      key={btn.url + btn.text}
+                      href={btn.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="tgInlineBtn"
+                    >
+                      <span>{btn.text}</span>
+                      <ExternalLink size={12} aria-hidden="true" />
+                    </a>
+                  ))}
                 </div>
               )}
-            </article>
+            </div>
           </div>
         </div>
       )}
@@ -260,27 +347,75 @@ function NotificationPreviewCard({
 
 function NotificationLogs() {
   const { t, i18n } = useTranslation();
+  const [statusFilter, setStatusFilter] = useState<"all" | "sent" | "failed">(
+    "all",
+  );
   const logs = useResource<NotificationLog[]>(logPath);
   const time = new Intl.DateTimeFormat(i18n.language, {
-    month: "short",
-    day: "numeric",
+    month: "2-digit",
+    day: "2-digit",
     hour: "2-digit",
     minute: "2-digit",
   });
 
+  const rows = logs.data ?? [];
+  const sentCount = rows.filter((r) => r.status === "sent").length;
+  const failedCount = rows.length - sentCount;
+  const filtered =
+    statusFilter === "all"
+      ? rows
+      : rows.filter((r) => r.status === statusFilter);
+
   return (
-    <Card className="settingsCard">
-      <header className="settingsCardHeader telegramLogHeader">
-        <h2 id="telegram-log-title">{t("telegramSettings.logs")}</h2>
-        <Button
-          className="ghost sm"
-          disabled={logs.isFetching}
-          onClick={() => void logs.refetch()}
-        >
-          <RefreshCw size={14} aria-hidden="true" />
-          {t("refresh")}
-        </Button>
+    <Card className="settingsCard tgPanelCard">
+      <header className="tgPanelHead">
+        <div className="tgPanelTitle">
+          <span className="tgIconTile">
+            <History size={16} aria-hidden="true" />
+          </span>
+          <div>
+            <h2 id="telegram-log-title">{t("telegramSettings.logs")}</h2>
+            <p>{t("telegramSettings.logsHint")}</p>
+          </div>
+        </div>
+        <div className="tgLogControls">
+          {rows.length > 0 && (
+            <fieldset
+              className="segmented"
+              aria-label={t("telegramSettings.columns.status")}
+            >
+              {(
+                [
+                  ["all", rows.length],
+                  ["sent", sentCount],
+                  ["failed", failedCount],
+                ] as const
+              ).map(([key, count]) => (
+                <button
+                  type="button"
+                  key={key}
+                  aria-pressed={statusFilter === key}
+                  onClick={() => setStatusFilter(key)}
+                >
+                  {key === "all"
+                    ? t("telegramSettings.filterAll")
+                    : t(`telegramSettings.${key}`)}
+                  <span className="tgSegCount">{count}</span>
+                </button>
+              ))}
+            </fieldset>
+          )}
+          <Button
+            className="subtle sm"
+            disabled={logs.isFetching}
+            onClick={() => void logs.refetch()}
+          >
+            <RefreshCw size={14} aria-hidden="true" />
+            {t("refresh")}
+          </Button>
+        </div>
       </header>
+
       {logs.error && (
         <p className="settingsFieldError" role="alert">
           {t("telegramSettings.logsError", { detail: logs.error.message })}
@@ -288,12 +423,9 @@ function NotificationLogs() {
       )}
       {logs.isPending && <Skeleton />}
       {logs.data &&
-        (logs.data.length > 0 ? (
-          <div className="telegramLogScroll">
-            <table
-              aria-labelledby="telegram-log-title"
-              className="telegramLogTable"
-            >
+        (filtered.length > 0 ? (
+          <div className="tgLogScroll">
+            <table aria-labelledby="telegram-log-title" className="tgLogTable">
               <thead>
                 <tr>
                   {(
@@ -306,7 +438,7 @@ function NotificationLogs() {
                 </tr>
               </thead>
               <tbody>
-                {logs.data.map((log) => {
+                {filtered.map((log) => {
                   const event = eventTypes.find(
                     (key) => key === log.event_type,
                   );
@@ -328,7 +460,9 @@ function NotificationLogs() {
                             : log.event_type}
                         </Badge>
                       </td>
-                      <td className="font-mono">{log.target_key}</td>
+                      <td className="font-mono tgTargetCell">
+                        {log.target_key}
+                      </td>
                       <td>
                         <Badge
                           className={
@@ -337,14 +471,19 @@ function NotificationLogs() {
                               : "telegramFailed"
                           }
                         >
+                          {log.status === "sent" ? (
+                            <CheckCircle2 size={12} aria-hidden="true" />
+                          ) : (
+                            <XCircle size={12} aria-hidden="true" />
+                          )}
                           {t(`telegramSettings.${log.status}`)}
                         </Badge>
                       </td>
                       <td>
                         <strong>{log.title}</strong>
-                        <div className="telegramLogSummary">{log.message}</div>
+                        <div className="tgLogSummary">{log.message}</div>
                         {log.error && (
-                          <div className="telegramLogError">{log.error}</div>
+                          <div className="tgLogError">{log.error}</div>
                         )}
                       </td>
                     </tr>
@@ -354,8 +493,8 @@ function NotificationLogs() {
             </table>
           </div>
         ) : (
-          <div className="telegramLogEmpty">
-            <Bell size={18} aria-hidden="true" />
+          <div className="tgLogEmpty">
+            <Bell size={20} aria-hidden="true" />
             <p>{t("telegramSettings.empty")}</p>
           </div>
         ))}
@@ -385,7 +524,10 @@ export function TelegramSettingsTab({
     onDirtyChange?.(isDirty);
     return () => onDirtyChange?.(false);
   }, [isDirty, onDirtyChange]);
+
   const enabled = watch("enabled");
+  const watchedEvents = watch("events");
+  const watchedCooldown = Number(watch("cooldown_minutes")) || 30;
   const watchedLatency = Number(watch("latency_threshold_ms"));
   const watchedLoss = Number(watch("loss_threshold_pct"));
   const watchedQuota = Number(watch("quota_threshold_pct"));
@@ -394,18 +536,8 @@ export function TelegramSettingsTab({
     (!!watch("bot_token")?.trim() || tokenConfigured) &&
     !!watch("chat_id")?.trim();
 
-  const unsavedNotice = isDirty && (
-    <output className="telegramUnsaved">{t("settingsUI.unsaved")}</output>
-  );
-  const saveButton = (
-    <Button
-      type="submit"
-      className={isDirty ? "primary" : undefined}
-      disabled={!isDirty || isSubmitting || testing}
-    >
-      {t(isSubmitting ? "loading" : "telegramSettings.save")}
-    </Button>
-  );
+  const activeRuleCount = ruleMeta.filter((r) => watchedEvents?.[r.key]).length;
+
   async function test() {
     const { bot_token, chat_id, api_base } = getValues();
     setTesting(true);
@@ -434,122 +566,225 @@ export function TelegramSettingsTab({
   }
 
   return (
-    <div className="settingsStack">
-      <form
-        className="settingsStack telegramForm"
-        onSubmit={handleSubmit(save)}
-      >
-        <Card className="settingsCard">
-          <header className="settingsCardHeader">
-            <h2>{t("telegramSettings.bot")}</h2>
-            <p>{t("telegramSettings.botHint")}</p>
-          </header>
-          <Label className="settingsRow telegramToggle">
-            <span className="settingsRowLabel">
-              {t("telegramSettings.enable")}
-            </span>
-            <Switch
-              role="switch"
-              disabled={isSubmitting}
-              {...register("enabled")}
+    <div className="tgPage">
+      <form className="tgFormStack" onSubmit={handleSubmit(save)}>
+        {/* Top Status & Quick Action Bar */}
+        <Card className="settingsCard tgHeroBar" data-enabled={enabled}>
+          <div className="tgHeroLeft">
+            <span
+              className="tgHeroDot"
+              data-active={enabled}
+              aria-hidden="true"
             />
-          </Label>
-          <div className="settingsRow">
-            <Label className="settingsRowLabel" htmlFor="telegram-token">
-              {t("telegramSettings.token")}
-            </Label>
-            <div className="telegramToken">
-              <Input
-                className="font-mono"
-                id="telegram-token"
-                autoComplete="off"
-                autoCapitalize="none"
-                spellCheck={false}
-                placeholder={
-                  tokenConfigured
-                    ? t("telegramSettings.tokenConfiguredPlaceholder")
-                    : undefined
-                }
-                required={enabled && !tokenConfigured}
-                disabled={isSubmitting}
-                type={visible ? "text" : "password"}
-                {...register("bot_token")}
-              />
-              <Button
-                className="iconBtn ghost"
-                aria-pressed={visible}
-                aria-label={t(
-                  visible ? "telegramSettings.hide" : "telegramSettings.show",
+            <div className="tgHeroCopy">
+              <div className="tgHeroTitleRow">
+                <h2>{t("telegramSettings.heroTitle")}</h2>
+                <Badge className={enabled ? "success" : ""}>
+                  {t(
+                    enabled
+                      ? "telegramSettings.statusActive"
+                      : "telegramSettings.statusPaused",
+                  )}
+                </Badge>
+                {isDirty && (
+                  <Badge className="warning">{t("settingsUI.unsaved")}</Badge>
                 )}
-                title={t(
-                  visible ? "telegramSettings.hide" : "telegramSettings.show",
-                )}
-                onClick={() => setVisible(!visible)}
-              >
-                {visible ? <EyeOff size={16} /> : <Eye size={16} />}
-              </Button>
+              </div>
+              <p>
+                {t("telegramSettings.heroSummary", {
+                  active: activeRuleCount,
+                  total: ruleMeta.length,
+                  cooldown: watchedCooldown,
+                })}
+              </p>
             </div>
           </div>
-          <Label className="settingsRow">
-            <span className="settingsRowLabel">
-              {t("telegramSettings.chat")}
-            </span>
-            <Input
-              className="font-mono"
-              required={enabled}
-              disabled={isSubmitting}
-              {...register("chat_id")}
-            />
-          </Label>
-          <Label className="settingsRow">
-            <span className="settingsRowLabel">
-              {t("telegramSettings.base")}
-            </span>
-            <Input
-              type="url"
-              className="font-mono"
-              placeholder={t("telegramSettings.basePlaceholder")}
-              autoCapitalize="none"
-              spellCheck={false}
-              disabled={isSubmitting}
-              {...register("api_base")}
-            />
-          </Label>
-          <footer className="settingsActions">
-            {unsavedNotice}
+          <div className="tgHeroActions">
             <Button
+              className="subtle sm"
               disabled={!canTest || testing || isSubmitting}
               onClick={test}
             >
-              <Send size={14} />
+              <Send size={14} aria-hidden="true" />
               {t(
                 testing ? "telegramSettings.testing" : "telegramSettings.test",
               )}
             </Button>
-            {isDirty && saveButton}
-          </footer>
+            <Button
+              type="submit"
+              className={isDirty ? "primary sm" : "subtle sm"}
+              disabled={!isDirty || isSubmitting || testing}
+            >
+              <Save size={14} aria-hidden="true" />
+              {t(isSubmitting ? "loading" : "telegramSettings.save")}
+            </Button>
+          </div>
         </Card>
-        <Card className="settingsCard">
-          <header className="settingsCardHeader">
-            <h2>{t("telegramSettings.rules")}</h2>
-          </header>
-          {rules.map((rule) => (
-            <Label key={rule} className="settingsRow telegramToggle">
-              <span className="settingsRowLabel">
-                {t(`telegramSettings.ruleLabels.${rule}`)}
+
+        {/* Two-Column Workbench: Bot Credentials + Live Telegram Card Preview */}
+        <div className="tgWorkbench">
+          <Card className="settingsCard tgPanelCard">
+            <header className="tgPanelHead">
+              <div className="tgPanelTitle">
+                <span className="tgIconTile">
+                  <Bot size={16} aria-hidden="true" />
+                </span>
+                <div>
+                  <h2>{t("telegramSettings.bot")}</h2>
+                  <p>{t("telegramSettings.botHint")}</p>
+                </div>
+              </div>
+            </header>
+
+            <div className="tgBotFields">
+              <Label className="tgEnableTile" data-enabled={enabled}>
+                <div>
+                  <strong>{t("telegramSettings.enable")}</strong>
+                  <small>{t("telegramSettings.enableDesc")}</small>
+                </div>
+                <Switch
+                  role="switch"
+                  disabled={isSubmitting}
+                  {...register("enabled")}
+                />
+              </Label>
+
+              <div className="tgFieldGroup">
+                <div className="tgFieldLabelRow">
+                  <Label htmlFor="telegram-token">
+                    {t("telegramSettings.token")}
+                  </Label>
+                  {tokenConfigured && (
+                    <Badge className="success">
+                      {t("telegramSettings.tokenSavedBadge")}
+                    </Badge>
+                  )}
+                </div>
+                <div className="tgTokenWrap">
+                  <Input
+                    className="font-mono"
+                    id="telegram-token"
+                    autoComplete="off"
+                    autoCapitalize="none"
+                    spellCheck={false}
+                    placeholder={
+                      tokenConfigured
+                        ? t("telegramSettings.tokenConfiguredPlaceholder")
+                        : "123456789:ABCdefGHIjklMNO..."
+                    }
+                    required={enabled && !tokenConfigured}
+                    disabled={isSubmitting}
+                    type={visible ? "text" : "password"}
+                    {...register("bot_token")}
+                  />
+                  <Button
+                    className="iconBtn ghost"
+                    aria-pressed={visible}
+                    aria-label={t(
+                      visible
+                        ? "telegramSettings.hide"
+                        : "telegramSettings.show",
+                    )}
+                    title={t(
+                      visible
+                        ? "telegramSettings.hide"
+                        : "telegramSettings.show",
+                    )}
+                    onClick={() => setVisible(!visible)}
+                  >
+                    {visible ? <EyeOff size={15} /> : <Eye size={15} />}
+                  </Button>
+                </div>
+              </div>
+
+              <div className="tgFieldGroup">
+                <Label htmlFor="telegram-chat">
+                  {t("telegramSettings.chat")}
+                </Label>
+                <Input
+                  id="telegram-chat"
+                  className="font-mono"
+                  placeholder="-1001234567890"
+                  required={enabled}
+                  disabled={isSubmitting}
+                  {...register("chat_id")}
+                />
+              </div>
+
+              <div className="tgFieldGroup">
+                <Label htmlFor="telegram-base">
+                  {t("telegramSettings.base")}
+                </Label>
+                <Input
+                  id="telegram-base"
+                  type="url"
+                  className="font-mono"
+                  placeholder={t("telegramSettings.basePlaceholder")}
+                  autoCapitalize="none"
+                  spellCheck={false}
+                  disabled={isSubmitting}
+                  {...register("api_base")}
+                />
+              </div>
+            </div>
+          </Card>
+
+          <NotificationPreviewCard
+            latencyMs={watchedLatency}
+            lossPct={watchedLoss}
+            quotaPct={watchedQuota}
+          />
+        </div>
+
+        {/* Alert Rules Matrix + Threshold Controls */}
+        <Card className="settingsCard tgPanelCard">
+          <header className="tgPanelHead">
+            <div className="tgPanelTitle">
+              <span className="tgIconTile warning">
+                <BellRing size={16} aria-hidden="true" />
               </span>
-              <Switch
-                role="switch"
-                disabled={isSubmitting}
-                {...register(`events.${rule}`)}
-              />
-            </Label>
-          ))}
-          <div className="telegramThresholds">
+              <div>
+                <h2>{t("telegramSettings.rules")}</h2>
+                <p>{t("telegramSettings.rulesHint")}</p>
+              </div>
+            </div>
+            <Badge className="info">
+              {t("telegramSettings.activeRulesCount", {
+                active: activeRuleCount,
+                total: ruleMeta.length,
+              })}
+            </Badge>
+          </header>
+
+          <div className="tgRuleGrid">
+            {ruleMeta.map(({ key, icon: Icon, tone }) => {
+              const checked = !!watchedEvents?.[key];
+              return (
+                <Label key={key} className="tgRuleCard" data-checked={checked}>
+                  <span className={`tgIconTile sm ${tone}`}>
+                    <Icon size={15} aria-hidden="true" />
+                  </span>
+                  <div className="tgRuleText">
+                    <strong>{t(`telegramSettings.ruleLabels.${key}`)}</strong>
+                    <small>{t(`telegramSettings.ruleHints.${key}`)}</small>
+                  </div>
+                  <Switch
+                    role="switch"
+                    disabled={isSubmitting}
+                    {...register(`events.${key}`)}
+                  />
+                </Label>
+              );
+            })}
+          </div>
+
+          <div className="tgThresholds">
             {thresholds.map(({ name, min, max, unit }) => (
-              <Label key={name}>
-                {t(`telegramSettings.thresholds.${name}`)}
-                <span className="telegramNumber">
+              <Label key={name} className="tgThresholdTile">
+                <span className="tgThresholdLabel">
+                  {t(`telegramSettings.thresholds.${name}`)}
+                </span>
+                <span className="tgThresholdInput">
                   <Input
                     type="number"
                     min={min}
@@ -564,17 +799,35 @@ export function TelegramSettingsTab({
               </Label>
             ))}
           </div>
+
           <footer className="settingsActions">
-            {unsavedNotice}
-            {saveButton}
+            {isDirty && (
+              <output className="telegramUnsaved">
+                {t("settingsUI.unsaved")}
+              </output>
+            )}
+            <Button
+              className="subtle"
+              disabled={!canTest || testing || isSubmitting}
+              onClick={test}
+            >
+              <Send size={14} aria-hidden="true" />
+              {t(
+                testing ? "telegramSettings.testing" : "telegramSettings.test",
+              )}
+            </Button>
+            <Button
+              type="submit"
+              className={isDirty ? "primary" : "subtle"}
+              disabled={!isDirty || isSubmitting || testing}
+            >
+              <Save size={14} aria-hidden="true" />
+              {t(isSubmitting ? "loading" : "telegramSettings.save")}
+            </Button>
           </footer>
         </Card>
       </form>
-      <NotificationPreviewCard
-        latencyMs={watchedLatency}
-        lossPct={watchedLoss}
-        quotaPct={watchedQuota}
-      />
+
       <NotificationLogs />
     </div>
   );

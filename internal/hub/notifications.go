@@ -59,7 +59,7 @@ func (s *Server) testNotification(w http.ResponseWriter, r *http.Request) {
 	msg := notify.BuildTest(version.Version, settings.HubPublicURL, time.Now())
 	sendErr, dbErr := s.sendNotification(r.Context(), cfg, model.NotificationLog{
 		EventType: "test", TargetKey: "test", Title: msg.Title, Message: msg.Summary,
-	}, msg.HTML)
+	}, msg.HTML, msg.Buttons)
 	if dbErr != nil {
 		result(w, nil, dbErr)
 	} else if sendErr != nil {
@@ -120,14 +120,14 @@ func redactSecret(text, secret string) string {
 	return text
 }
 
-func (s *Server) sendNotification(ctx context.Context, cfg model.TelegramConfig, n model.NotificationLog, htmlBody string) (sendErr, dbErr error) {
+func (s *Server) sendNotification(ctx context.Context, cfg model.TelegramConfig, n model.NotificationLog, htmlBody string, buttons []notify.InlineButton) (sendErr, dbErr error) {
 	n.Title = redactSecret(n.Title, cfg.BotToken)
 	n.Message = redactSecret(n.Message, cfg.BotToken)
 	htmlBody = redactSecret(htmlBody, cfg.BotToken)
 	if strings.TrimSpace(htmlBody) == "" {
 		htmlBody = notify.BuildGeneric(n.EventType, n.Title, n.Message, "", time.Now()).HTML
 	}
-	sendErr = notify.SendTelegramHTML(ctx, s.notificationClient, cfg, htmlBody)
+	sendErr = notify.SendTelegramCard(ctx, s.notificationClient, cfg, htmlBody, buttons)
 	n.CreatedAt = time.Now().Unix()
 	n.Status = "sent"
 	if sendErr != nil {
@@ -190,7 +190,7 @@ func (s *Server) notifyRendered(eventType, targetKey string, build func(settings
 		msg := build(cfg, now)
 		sendErr, dbErr := s.sendNotification(context.Background(), cfg.Telegram, model.NotificationLog{
 			EventType: eventType, TargetKey: targetKey, Title: msg.Title, Message: msg.Summary,
-		}, msg.HTML)
+		}, msg.HTML, msg.Buttons)
 		if dbErr != nil {
 			log.Printf("record notification: %v", dbErr)
 		}
@@ -269,8 +269,9 @@ func (s *Server) scheduleOfflineLocked(id int64) {
 		alert.nodeName = node.Name
 		alert.nodeHost = node.Host
 		lastSeen := node.LastSeenAt
+		nodeTags := append([]string(nil), node.Tags...)
 		alert.sent = s.notifyRendered("host_offline", fmt.Sprintf("node:%d", id), func(settings model.SystemSettings, now time.Time) notify.Message {
-			return notify.BuildHostOffline(id, node.Name, node.Host, lastSeen, settings.HubPublicURL, now)
+			return notify.BuildHostOffline(id, node.Name, node.Host, nodeTags, lastSeen, settings.HubPublicURL, now)
 		}, -1)
 	})
 }
