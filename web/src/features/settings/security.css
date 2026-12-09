@@ -76,10 +76,23 @@
   color: var(--muted-foreground);
 }
 
+.secHeroRight {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 14px;
+}
+
+.secAuditShortcut {
+  gap: 6px;
+  white-space: nowrap;
+}
+
 .secHeroMetrics {
   display: grid;
-  grid-template-columns: repeat(3, minmax(100px, 1fr));
+  grid-template-columns: repeat(3, minmax(96px, 1fr));
   gap: 10px;
+  margin: 0;
 }
 
 @container (max-width: 640px) {
@@ -404,166 +417,4 @@
   color: var(--foreground);
   font: 600 12.5px / 1.4 var(--font-mono);
   letter-spacing: 0.05em;
-}
-
-/* Audit Logs Card */
-.secAuditHeadActions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
-}
-
-.secAuditPills {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 5px;
-  border: 0;
-  margin: 0;
-  padding: 0;
-}
-
-.secAuditPill {
-  display: inline-flex;
-  align-items: center;
-  min-height: 27px;
-  padding: 3px 10px;
-  border: 1px solid var(--border);
-  border-radius: 99px;
-  background: var(--card);
-  color: var(--muted-foreground);
-  font: inherit;
-  font-size: 11.5px;
-  font-weight: 500;
-  cursor: pointer;
-  transition: background-color 120ms ease, border-color 120ms ease, color 120ms
-    ease;
-}
-
-.secAuditPill:hover {
-  background: var(--muted);
-  color: var(--foreground);
-}
-
-.secAuditPill[aria-pressed="true"] {
-  border-color: color-mix(in oklch, var(--info) 46%, var(--border));
-  background: color-mix(in oklch, var(--info) 12%, var(--card));
-  color: color-mix(in oklch, var(--info) 74%, var(--foreground));
-  font-weight: 600;
-}
-
-.secAuditFilters {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-}
-
-.secAuditFilters select {
-  min-width: 126px;
-}
-
-.secAuditSearch {
-  flex: 1 1 220px;
-  min-width: 180px;
-}
-
-.secAuditTableWrap {
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  overflow: auto;
-  max-height: 34rem;
-}
-
-.secAuditTable {
-  width: 100%;
-  min-width: 680px;
-  border-collapse: collapse;
-  font-size: 12.5px;
-}
-
-.secAuditTable :is(th, td) {
-  padding: 10px 11px;
-  text-align: start;
-  vertical-align: top;
-}
-
-.secAuditTable th {
-  position: sticky;
-  top: 0;
-  background: color-mix(in oklch, var(--muted) 70%, var(--card));
-  color: var(--muted-foreground);
-  font-weight: 600;
-  border-bottom: 1px solid var(--border);
-  white-space: nowrap;
-}
-
-.secAuditTable td {
-  border-top: 1px solid var(--border);
-}
-
-.secAuditTime {
-  white-space: nowrap;
-  font-variant-numeric: tabular-nums;
-}
-
-.secAuditTime small {
-  display: block;
-  margin-top: 2px;
-  font-size: 11px;
-  color: var(--muted-foreground);
-}
-
-.secAuditEvent strong {
-  display: block;
-  font-size: 12.5px;
-  font-weight: 560;
-}
-
-.secAuditEvent code {
-  display: inline-block;
-  margin-top: 2px;
-  font-size: 11px;
-  color: var(--muted-foreground);
-}
-
-.secAuditTarget {
-  max-width: 280px;
-  overflow-wrap: anywhere;
-}
-
-.secAuditTarget code {
-  font-size: 11.5px;
-}
-
-.secAuditDetail {
-  margin-top: 3px;
-  font-size: 11.5px;
-  color: var(--muted-foreground);
-  line-height: 1.4;
-}
-
-.secAuditStatus {
-  gap: 4px;
-  white-space: nowrap;
-}
-
-.secAuditEmpty {
-  display: grid;
-  justify-items: center;
-  gap: 8px;
-  padding: 32px 12px;
-  border-radius: 10px;
-  border: 1px dashed var(--border);
-  color: var(--muted-foreground);
-}
-
-.secAuditEmpty p {
-  margin: 0;
-}
-
-.secAuditFooter {
-  display: flex;
-  justify-content: center;
-  padding-top: 4px;
 }

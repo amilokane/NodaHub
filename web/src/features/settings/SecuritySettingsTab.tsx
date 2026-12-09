@@ -1,6 +1,6 @@
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { useMutation } from "@tanstack/react-query";
 import {
-  CheckCircle2,
+  ArrowRight,
   Download,
   FileText,
   KeyRound,
@@ -9,19 +9,12 @@ import {
   ShieldAlert,
   ShieldCheck,
   ShieldOff,
-  XCircle,
 } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
+import { Link } from "react-router-dom";
 import { toast } from "sonner";
-import {
-  type Admin,
-  type AuditLog,
-  api,
-  client,
-  downloadAuditLogs,
-  useResource,
-} from "../../api";
+import { type Admin, api, client, useResource } from "../../api";
 import { Credentials } from "../../components/Credentials";
 import { CopyButton } from "../../components/common";
 import { QRCodeSvg } from "../../components/common/QRCodeSvg";
@@ -31,10 +24,8 @@ import {
   Card,
   Input,
   Label,
-  Select,
   Skeleton,
 } from "../../components/ui";
-import { relativeTime } from "../../relativeTime";
 import "./security.css";
 
 interface Setup2FAResponse {
@@ -43,20 +34,6 @@ interface Setup2FAResponse {
   account: string;
   otpauth_uri: string;
 }
-
-const AUDIT_PAGE_SIZE = 50;
-
-const auditActionCategories = [
-  { value: "", labelKey: "auditLogs.filterAllActions" },
-  { value: "auth.", labelKey: "auditLogs.catAuth" },
-  { value: "node.", labelKey: "auditLogs.catNode" },
-  { value: "inbound.", labelKey: "auditLogs.catInbound" },
-  { value: "kernel.", labelKey: "auditLogs.catKernel" },
-  { value: "user.", labelKey: "auditLogs.catUser" },
-  { value: "fleet.", labelKey: "auditLogs.catFleet" },
-  { value: "settings.", labelKey: "auditLogs.catSettings" },
-  { value: "backup.", labelKey: "auditLogs.catBackup" },
-] as const;
 
 function downloadRecoveryCodesFile(username: string, codes: string[]) {
   const body = [
@@ -88,93 +65,6 @@ export function SecuritySettingsTab() {
   const [manageMode, setManageMode] = useState<"disable" | "regen" | null>(
     null,
   );
-  const [auditQuery, setAuditQuery] = useState("");
-  const [auditAction, setAuditAction] = useState("");
-  const [auditStatus, setAuditStatus] = useState("");
-  const [extraAudit, setExtraAudit] = useState<{
-    key: string;
-    items: AuditLog[];
-    hasMore?: boolean;
-  }>({ key: "", items: [] });
-  const [loadingMore, setLoadingMore] = useState(false);
-  const [exporting, setExporting] = useState<"csv" | "json" | null>(null);
-
-  const filterKey = `${auditAction}|${auditStatus}|${auditQuery}`;
-  const buildAuditParams = (extra?: Record<string, string>) => {
-    const q = new URLSearchParams();
-    if (auditAction) q.set("action", auditAction);
-    if (auditStatus) q.set("status", auditStatus);
-    if (auditQuery.trim()) q.set("q", auditQuery.trim());
-    if (extra) {
-      for (const [k, v] of Object.entries(extra)) q.set(k, v);
-    }
-    return q;
-  };
-
-  const auditLogs = useQuery({
-    queryKey: ["audit-logs", auditAction, auditStatus, auditQuery],
-    queryFn: async () => {
-      const q = buildAuditParams({ limit: String(AUDIT_PAGE_SIZE) });
-      const rows = await api<AuditLog[]>(`audit-logs?${q.toString()}`);
-      setExtraAudit({
-        key: filterKey,
-        items: [],
-        hasMore: rows.length >= AUDIT_PAGE_SIZE,
-      });
-      return rows;
-    },
-    staleTime: 10000,
-  });
-
-  const olderEntries = extraAudit.key === filterKey ? extraAudit.items : [];
-  const hasMore =
-    extraAudit.key === filterKey && extraAudit.hasMore !== undefined
-      ? extraAudit.hasMore
-      : (auditLogs.data?.length ?? 0) >= AUDIT_PAGE_SIZE;
-  const combinedLogs = [...(auditLogs.data ?? []), ...olderEntries];
-  const failedRecent = combinedLogs.filter((x) => x.status !== "ok").length;
-
-  async function loadMoreAudit() {
-    const last = combinedLogs[combinedLogs.length - 1];
-    if (!last || loadingMore || !hasMore) return;
-    setLoadingMore(true);
-    try {
-      const q = buildAuditParams({
-        limit: String(AUDIT_PAGE_SIZE),
-        before_id: String(last.id),
-      });
-      const rows = await api<AuditLog[]>(`audit-logs?${q.toString()}`);
-      setExtraAudit((prev) => {
-        const base = prev.key === filterKey ? prev.items : [];
-        const seen = new Set([
-          ...(auditLogs.data ?? []).map((x) => x.id),
-          ...base.map((x) => x.id),
-        ]);
-        return {
-          key: filterKey,
-          items: [...base, ...rows.filter((x) => !seen.has(x.id))],
-          hasMore: rows.length >= AUDIT_PAGE_SIZE,
-        };
-      });
-    } catch (e) {
-      toast.error((e as Error).message);
-    } finally {
-      setLoadingMore(false);
-    }
-  }
-
-  async function handleExport(format: "csv" | "json") {
-    if (exporting) return;
-    setExporting(format);
-    try {
-      await downloadAuditLogs(buildAuditParams({ format, limit: "1000" }));
-      toast.success(t("auditLogs.exported"));
-    } catch (e) {
-      toast.error((e as Error).message);
-    } finally {
-      setExporting(null);
-    }
-  }
 
   const startSetup = useMutation({
     mutationFn: () => api<Setup2FAResponse>("auth/2fa/setup", "POST"),
@@ -295,41 +185,52 @@ export function SecuritySettingsTab() {
                 </p>
               </div>
             </div>
-            <dl className="secHeroMetrics">
-              <div className="secMetricBox">
-                <dt>{t("securityUI.metric2fa")}</dt>
-                <dd data-tone={totpEnabled ? "success" : "warning"}>
-                  {t(
-                    totpEnabled
-                      ? "security2fa.statusEnabled"
-                      : "security2fa.statusDisabled",
-                  )}
-                </dd>
-              </div>
-              <div className="secMetricBox">
-                <dt>{t("securityUI.metricRecovery")}</dt>
-                <dd
-                  data-tone={
-                    !totpEnabled
-                      ? undefined
-                      : recoveryLeft <= 2
-                        ? "warning"
-                        : "success"
-                  }
-                >
-                  {totpEnabled ? `${recoveryLeft} / 8` : "—"}
-                </dd>
-              </div>
-              <div className="secMetricBox">
-                <dt>{t("securityUI.metricEvents")}</dt>
-                <dd data-tone={failedRecent > 0 ? "danger" : undefined}>
-                  {combinedLogs.length}
-                  {failedRecent > 0
-                    ? ` (${t("securityUI.metricFailed", { count: failedRecent })})`
-                    : ""}
-                </dd>
-              </div>
-            </dl>
+            <div className="secHeroRight">
+              <dl className="secHeroMetrics">
+                <div className="secMetricBox">
+                  <dt>{t("securityUI.metric2fa")}</dt>
+                  <dd data-tone={totpEnabled ? "success" : "warning"}>
+                    {t(
+                      totpEnabled
+                        ? "security2fa.statusEnabled"
+                        : "security2fa.statusDisabled",
+                    )}
+                  </dd>
+                </div>
+                <div className="secMetricBox">
+                  <dt>{t("securityUI.metricRecovery")}</dt>
+                  <dd
+                    data-tone={
+                      !totpEnabled
+                        ? undefined
+                        : recoveryLeft <= 2
+                          ? "warning"
+                          : "success"
+                    }
+                  >
+                    {totpEnabled ? `${recoveryLeft} / 8` : "—"}
+                  </dd>
+                </div>
+                <div className="secMetricBox">
+                  <dt>{t("securityUI.metricLevel")}</dt>
+                  <dd data-tone={totpEnabled ? "success" : "warning"}>
+                    {t(
+                      totpEnabled
+                        ? "securityUI.levelHigh"
+                        : "securityUI.levelStandard",
+                    )}
+                  </dd>
+                </div>
+              </dl>
+              <Link
+                to="/settings?tab=audit"
+                className="btn subtle sm secAuditShortcut"
+              >
+                <FileText size={14} aria-hidden="true" />
+                {t("securityUI.openAuditLogs")}
+                <ArrowRight size={13} aria-hidden="true" />
+              </Link>
+            </div>
           </>
         ) : admin.error ? (
           <div className="settingsIdentity">
@@ -642,187 +543,6 @@ export function SecuritySettingsTab() {
           )}
         </Card>
       </div>
-
-      {/* Audit Logs Card */}
-      <Card
-        className="settingsCard secPanelCard"
-        aria-labelledby="settings-audit-title"
-      >
-        <header className="secPanelHead">
-          <div className="secPanelTitle">
-            <span className="secIconTile">
-              <FileText size={16} aria-hidden="true" />
-            </span>
-            <div>
-              <h2 id="settings-audit-title">{t("auditLogs.title")}</h2>
-              <p>{t("auditLogs.desc")}</p>
-            </div>
-          </div>
-          <div className="secAuditHeadActions">
-            <Button
-              className="subtle sm"
-              disabled={exporting !== null}
-              onClick={() => void handleExport("csv")}
-            >
-              <Download size={14} aria-hidden="true" />
-              {t("auditLogs.exportCsv")}
-            </Button>
-            <Button
-              className="subtle sm"
-              disabled={exporting !== null}
-              onClick={() => void handleExport("json")}
-            >
-              <Download size={14} aria-hidden="true" />
-              {t("auditLogs.exportJson")}
-            </Button>
-            <Button
-              className="subtle sm"
-              disabled={auditLogs.isFetching}
-              onClick={() => void auditLogs.refetch()}
-            >
-              <RefreshCw size={14} aria-hidden="true" />
-              {t("refresh")}
-            </Button>
-          </div>
-        </header>
-
-        <fieldset className="secAuditPills" aria-label={t("auditLogs.action")}>
-          {auditActionCategories.map((cat) => (
-            <button
-              type="button"
-              key={cat.value || "all"}
-              className="secAuditPill"
-              aria-pressed={auditAction === cat.value}
-              onClick={() => setAuditAction(cat.value)}
-            >
-              {t(cat.labelKey)}
-            </button>
-          ))}
-        </fieldset>
-
-        <div className="secAuditFilters">
-          <Select
-            aria-label={t("auditLogs.status")}
-            value={auditStatus}
-            onChange={(e) => setAuditStatus(e.target.value)}
-          >
-            <option value="">{t("auditLogs.filterAllStatuses")}</option>
-            <option value="ok">{t("auditLogs.ok")}</option>
-            <option value="failed">{t("auditLogs.failed")}</option>
-          </Select>
-          <Input
-            className="secAuditSearch"
-            value={auditQuery}
-            onChange={(e) => setAuditQuery(e.target.value)}
-            placeholder={t("auditLogs.searchPlaceholder")}
-          />
-        </div>
-
-        {auditLogs.isPending ? (
-          <Skeleton />
-        ) : !combinedLogs.length ? (
-          <div className="secAuditEmpty">
-            <FileText size={20} aria-hidden="true" />
-            <p>{t("auditLogs.empty")}</p>
-          </div>
-        ) : (
-          <>
-            <div className="secAuditTableWrap">
-              <table
-                className="secAuditTable"
-                aria-label={t("auditLogs.title")}
-              >
-                <thead>
-                  <tr>
-                    <th scope="col">{t("auditLogs.time")}</th>
-                    <th scope="col">{t("auditLogs.actor")}</th>
-                    <th scope="col">{t("auditLogs.action")}</th>
-                    <th scope="col">{t("auditLogs.target")}</th>
-                    <th scope="col">{t("auditLogs.ip")}</th>
-                    <th scope="col">{t("auditLogs.status")}</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {combinedLogs.map((entry) => {
-                    const dt = new Date(entry.created_at * 1000);
-                    const actionKey = entry.action.replace(/\./g, "_");
-                    const actionTitle = t(
-                      `auditLogs.actionNames.${actionKey}`,
-                      {
-                        defaultValue: entry.action,
-                      },
-                    );
-                    return (
-                      <tr key={entry.id}>
-                        <td className="secAuditTime">
-                          <time
-                            dateTime={dt.toISOString()}
-                            title={dt.toLocaleString(i18n.language)}
-                          >
-                            {dt.toLocaleString(i18n.language, {
-                              month: "2-digit",
-                              day: "2-digit",
-                              hour: "2-digit",
-                              minute: "2-digit",
-                              second: "2-digit",
-                            })}
-                          </time>
-                          <small>
-                            {relativeTime(dt.getTime(), i18n.language)}
-                          </small>
-                        </td>
-                        <td>{entry.actor || "—"}</td>
-                        <td className="secAuditEvent">
-                          <strong>{actionTitle}</strong>
-                          {actionTitle !== entry.action && (
-                            <code>{entry.action}</code>
-                          )}
-                        </td>
-                        <td className="secAuditTarget">
-                          <code>{entry.target || "—"}</code>
-                          {entry.detail && (
-                            <div className="secAuditDetail">{entry.detail}</div>
-                          )}
-                        </td>
-                        <td className="font-mono tabular-nums">
-                          {entry.client_ip || "—"}
-                        </td>
-                        <td>
-                          <Badge
-                            className={`secAuditStatus ${
-                              entry.status === "ok" ? "success" : "danger"
-                            }`}
-                          >
-                            {entry.status === "ok" ? (
-                              <CheckCircle2 size={12} aria-hidden="true" />
-                            ) : (
-                              <XCircle size={12} aria-hidden="true" />
-                            )}
-                            {entry.status === "ok"
-                              ? t("auditLogs.ok")
-                              : t("auditLogs.failed")}
-                          </Badge>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-            {hasMore && (
-              <div className="secAuditFooter">
-                <Button
-                  className="subtle sm"
-                  disabled={loadingMore}
-                  onClick={() => void loadMoreAudit()}
-                >
-                  {t(loadingMore ? "loading" : "auditLogs.loadMore")}
-                </Button>
-              </div>
-            )}
-          </>
-        )}
-      </Card>
     </div>
   );
 }

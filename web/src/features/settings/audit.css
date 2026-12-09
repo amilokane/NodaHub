@@ -1,0 +1,255 @@
+.auditPage {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+  min-width: 0;
+}
+
+.auditHeroCard,
+.auditListCard {
+  display: grid;
+  align-content: start;
+  gap: 16px;
+  min-width: 0;
+}
+
+.auditHeroTop {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px 18px;
+}
+
+.auditHeroTitle {
+  display: flex;
+  align-items: flex-start;
+  gap: 11px;
+  min-width: 0;
+}
+
+.auditHeroTitle h2 {
+  margin: 0;
+  font-size: 16px;
+  line-height: 1.35;
+}
+
+.auditHeroTitle p {
+  margin: 4px 0 0;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--muted-foreground);
+}
+
+.auditIconTile {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  border: 1px solid color-mix(in oklch, var(--info) 30%, var(--border));
+  background: color-mix(in oklch, var(--info) 11%, var(--card));
+  color: color-mix(in oklch, var(--info) 74%, var(--foreground));
+}
+
+.auditHeadActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.auditStatStrip {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+  margin: 0;
+}
+
+@container (max-width: 640px) {
+  .auditStatStrip {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.auditStatBox {
+  padding: 10px 13px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: color-mix(in oklch, var(--muted) 42%, var(--card));
+}
+
+.auditStatBox dt {
+  font-size: 11.5px;
+  color: var(--muted-foreground);
+}
+
+.auditStatBox dd {
+  margin: 3px 0 0;
+  font-size: 16px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+
+.auditStatBox dd[data-tone="success"] {
+  color: color-mix(in oklch, var(--success) 72%, var(--foreground));
+}
+
+.auditStatBox dd[data-tone="danger"] {
+  color: color-mix(in oklch, var(--destructive) 80%, var(--foreground));
+}
+
+.auditPills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  border: 0;
+  margin: 0;
+  padding: 0;
+}
+
+.auditPill {
+  display: inline-flex;
+  align-items: center;
+  min-height: 28px;
+  padding: 3px 10px;
+  border: 1px solid var(--border);
+  border-radius: 99px;
+  background: var(--card);
+  color: var(--muted-foreground);
+  font: inherit;
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease, color 120ms
+    ease;
+}
+
+.auditPill:hover {
+  background: var(--muted);
+  color: var(--foreground);
+}
+
+.auditPill[aria-pressed="true"] {
+  border-color: color-mix(in oklch, var(--info) 46%, var(--border));
+  background: color-mix(in oklch, var(--info) 12%, var(--card));
+  color: color-mix(in oklch, var(--info) 74%, var(--foreground));
+  font-weight: 600;
+}
+
+.auditFilters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.auditFilters select {
+  min-width: 128px;
+}
+
+.auditSearch {
+  flex: 1 1 220px;
+  min-width: 180px;
+}
+
+.auditTableWrap {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  overflow: auto;
+  max-height: 38rem;
+}
+
+.auditTable {
+  width: 100%;
+  min-width: 680px;
+  border-collapse: collapse;
+  font-size: 12.5px;
+}
+
+.auditTable :is(th, td) {
+  padding: 10px 12px;
+  text-align: start;
+  vertical-align: top;
+}
+
+.auditTable th {
+  position: sticky;
+  top: 0;
+  background: color-mix(in oklch, var(--muted) 70%, var(--card));
+  color: var(--muted-foreground);
+  font-weight: 600;
+  border-bottom: 1px solid var(--border);
+  white-space: nowrap;
+}
+
+.auditTable td {
+  border-top: 1px solid var(--border);
+}
+
+.auditTime {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.auditTime small {
+  display: block;
+  margin-top: 2px;
+  font-size: 11px;
+  color: var(--muted-foreground);
+}
+
+.auditEvent strong {
+  display: block;
+  font-size: 12.5px;
+  font-weight: 560;
+}
+
+.auditEvent code {
+  display: inline-block;
+  margin-top: 2px;
+  font-size: 11px;
+  color: var(--muted-foreground);
+}
+
+.auditTarget {
+  max-width: 280px;
+  overflow-wrap: anywhere;
+}
+
+.auditTarget code {
+  font-size: 11.5px;
+}
+
+.auditDetail {
+  margin-top: 3px;
+  font-size: 11.5px;
+  color: var(--muted-foreground);
+  line-height: 1.4;
+}
+
+.auditStatus {
+  gap: 4px;
+  white-space: nowrap;
+}
+
+.auditEmpty {
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+  padding: 36px 12px;
+  border-radius: 10px;
+  border: 1px dashed var(--border);
+  color: var(--muted-foreground);
+}
+
+.auditEmpty p {
+  margin: 0;
+}
+
+.auditFooter {
+  display: flex;
+  justify-content: center;
+  padding-top: 4px;
+}

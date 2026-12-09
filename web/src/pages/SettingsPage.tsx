@@ -3,6 +3,7 @@ import {
   ArrowUpCircle,
   Bell,
   DatabaseBackup,
+  FileText,
   ShieldCheck,
   SlidersHorizontal,
 } from "lucide-react";
@@ -13,6 +14,7 @@ import { type Settings, useResource } from "../api";
 import { ConfirmDialog, ErrorState } from "../components/common";
 import { Skeleton } from "../components/ui";
 import { LatencySettingsCard } from "../features/latency/LatencySettingsCard";
+import { AuditLogsTab } from "../features/settings/AuditLogsTab";
 import { BackupSettingsTab } from "../features/settings/BackupSettingsTab";
 import { GeneralSettingsTab } from "../features/settings/GeneralSettingsTab";
 import { SecuritySettingsTab } from "../features/settings/SecuritySettingsTab";
@@ -26,6 +28,7 @@ const tabs = [
   ["notifications", Bell],
   ["backup", DatabaseBackup],
   ["security", ShieldCheck],
+  ["audit", FileText],
   ["update", ArrowUpCircle],
 ] as const;
 
@@ -116,6 +119,8 @@ export default function SettingsPage() {
           <BackupSettingsTab hubPublicURL={data?.hub_public_url} />
         ) : active === "security" ? (
           <SecuritySettingsTab />
+        ) : active === "audit" ? (
+          <AuditLogsTab />
         ) : active === "update" ? (
           <SystemUpdateTab />
         ) : !data ? (

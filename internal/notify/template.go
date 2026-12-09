@@ -36,7 +36,6 @@ type PreviewItem struct {
 }
 
 type cardRow struct {
-	Icon  string
 	Label string
 	Value string // already HTML-escaped / formatted
 }
@@ -163,18 +162,7 @@ func formatTime(t time.Time) string {
 	if t.IsZero() {
 		t = time.Now()
 	}
-	_, offset := t.Zone()
-	if offset == 0 {
-		return t.Format("2006-01-02 15:04") + " UTC"
-	}
-	sign := "+"
-	if offset < 0 {
-		sign = "-"
-		offset = -offset
-	}
-	h := offset / 3600
-	m := (offset % 3600) / 60
-	return fmt.Sprintf("%s (%s%02d:%02d)", t.Format("2006-01-02 15:04"), sign, h, m)
+	return t.Format("2006-01-02 15:04")
 }
 
 // isValidTelegramButtonURL verifies that a URL is accepted by Telegram's inline_keyboard
@@ -226,50 +214,44 @@ func formatTagsCode(tags []string) string {
 	return strings.Join(clean, " · ")
 }
 
-func renderHeroCard(icon, header, heroTitle, heroCode string, rows []cardRow, now time.Time) string {
+const cardDivider = "┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈"
+
+func renderCard(icon, header, badge, heroTitle, heroCode string, rows []cardRow) string {
 	var b strings.Builder
 	if icon != "" {
 		b.WriteString(icon)
 		b.WriteByte(' ')
 	}
 	b.WriteString(bold(header))
-
-	if strings.TrimSpace(heroTitle) != "" || len(rows) > 0 {
-		b.WriteString("\n\n<blockquote>")
-		if strings.TrimSpace(heroTitle) != "" {
-			b.WriteString(bold(heroTitle))
-			if strings.TrimSpace(heroCode) != "" {
-				b.WriteString("  ")
-				b.WriteString(code(heroCode))
-			}
-			if len(rows) > 0 {
-				b.WriteString("\n\n")
-			}
+	if tag := strings.TrimSpace(badge); tag != "" {
+		b.WriteString(" · ")
+		b.WriteString(esc(tag))
+	}
+	if hero := strings.TrimSpace(heroTitle); hero != "" {
+		b.WriteByte('\n')
+		b.WriteString(bold(hero))
+		if hc := strings.TrimSpace(heroCode); hc != "" {
+			b.WriteString("  ")
+			b.WriteString(code(hc))
 		}
-		for i, row := range rows {
-			if i > 0 {
-				b.WriteByte('\n')
-			}
-			if row.Icon != "" {
-				b.WriteString(row.Icon)
-				b.WriteByte(' ')
-			}
+	}
+	if len(rows) > 0 {
+		b.WriteByte('\n')
+		b.WriteString(cardDivider)
+		for _, row := range rows {
+			b.WriteString("\n▸ ")
 			if row.Label != "" {
 				b.WriteString(esc(row.Label))
 				b.WriteString("：")
 			}
 			b.WriteString(row.Value)
 		}
-		b.WriteString("</blockquote>")
 	}
-
-	b.WriteString("\n\n<i>OrbisHub · ")
-	b.WriteString(esc(formatTime(now)))
-	b.WriteString("</i>")
 	return b.String()
 }
 
 func BuildTest(appVersion, hubURL string, now time.Time) Message {
+	_ = now
 	ver := strings.TrimSpace(appVersion)
 	if ver == "" {
 		ver = "dev"
@@ -277,18 +259,19 @@ func BuildTest(appVersion, hubURL string, now time.Time) Message {
 	if !strings.HasPrefix(ver, "v") {
 		ver = "v" + ver
 	}
+	badge := "连接正常"
 	rows := []cardRow{
-		{Icon: "✅", Label: "通道状态", Value: "Telegram Bot 推送正常"},
-		{Icon: "🎨", Label: "模板样式", Value: "精致图标 HTML 卡片"},
-		{Icon: "📦", Label: "当前版本", Value: code(ver)},
+		{Label: "通道状态", Value: "Telegram Bot 推送正常"},
+		{Label: "模板样式", Value: "移动端精简状态卡片"},
+		{Label: "当前版本", Value: code(ver)},
 	}
 	return Message{
 		EventType: "test",
-		Badge:     "连接正常",
+		Badge:     badge,
 		Title:     "OrbisHub 通知测试",
-		Summary:   "Telegram 通知通道连接正常，已启用精致图标 HTML 卡片模板。",
-		HTML:      renderHeroCard("✨", "OrbisHub 通知测试", "🛰️ OrbisHub Control Hub", ver, rows, now),
-		Buttons:   buildPanelButton(hubURL, "/settings?tab=notifications", "⚙️ 打开通知设置"),
+		Summary:   "Telegram 通知通道连接正常，已启用移动端精简状态卡片模板。",
+		HTML:      renderCard("✨", "OrbisHub 通知测试", badge, "OrbisHub Control Hub", ver, rows),
+		Buttons:   buildPanelButton(hubURL, "/settings?tab=notifications", "打开通知设置"),
 	}
 }
 
@@ -297,55 +280,59 @@ func BuildHostOffline(nodeID int64, name, host string, tags []string, lastSeen *
 	if displayName == "" {
 		displayName = fmt.Sprintf("主机 #%d", nodeID)
 	}
+	badge := "离线"
 	rows := []cardRow{}
 	if h := strings.TrimSpace(host); h != "" {
-		rows = append(rows, cardRow{Icon: "🌐", Label: "入口地址", Value: code(h)})
+		rows = append(rows, cardRow{Label: "入口地址", Value: code(h)})
 	}
 	if tagStr := formatTagsCode(tags); tagStr != "" {
-		rows = append(rows, cardRow{Icon: "🏷", Label: "节点标签", Value: tagStr})
+		rows = append(rows, cardRow{Label: "节点标签", Value: tagStr})
 	}
 	if lastSeen != nil && !lastSeen.IsZero() {
-		rows = append(rows, cardRow{Icon: "🕒", Label: "最后心跳", Value: code(formatTime(lastSeen.In(now.Location())))})
+		rows = append(rows, cardRow{Label: "最后心跳", Value: code(formatTime(lastSeen.In(now.Location())))})
 	}
-	rows = append(rows, cardRow{Icon: "📡", Label: "连接状态", Value: code("Agent 已断开")})
+	rows = append(rows, cardRow{Label: "连接状态", Value: code("Agent 已断开")})
 	return Message{
 		EventType: "host_offline",
-		Badge:     "离线",
+		Badge:     badge,
 		Title:     fmt.Sprintf("主机离线告警 · %s", displayName),
 		Summary:   fmt.Sprintf("主机 %s (#%d) 已断开连接。", displayName, nodeID),
-		HTML:      renderHeroCard("🔴", "主机离线告警", displayName, fmt.Sprintf("#%d", nodeID), rows, now),
-		Buttons:   buildPanelButton(hubURL, fmt.Sprintf("/hosts/%d", nodeID), "🔎 查看 "+displayName),
+		HTML:      renderCard("🔴", "主机离线告警", badge, displayName, fmt.Sprintf("#%d", nodeID), rows),
+		Buttons:   buildPanelButton(hubURL, fmt.Sprintf("/hosts/%d", nodeID), "查看 "+displayName),
 	}
 }
 
 func BuildHostOnline(nodeID int64, name, host string, downtime time.Duration, hubURL string, now time.Time) Message {
+	_ = now
 	displayName := strings.TrimSpace(name)
 	if displayName == "" {
 		displayName = fmt.Sprintf("主机 #%d", nodeID)
 	}
+	badge := "已恢复"
 	rows := []cardRow{}
 	if h := strings.TrimSpace(host); h != "" {
-		rows = append(rows, cardRow{Icon: "🌐", Label: "入口地址", Value: code(h)})
+		rows = append(rows, cardRow{Label: "入口地址", Value: code(h)})
 	}
 	if downtime > 0 {
-		rows = append(rows, cardRow{Icon: "⏱", Label: "离线时长", Value: code(FormatDurationCN(downtime))})
+		rows = append(rows, cardRow{Label: "离线时长", Value: code(FormatDurationCN(downtime))})
 	}
-	rows = append(rows, cardRow{Icon: "📡", Label: "当前状态", Value: code("Agent 已重新上线")})
+	rows = append(rows, cardRow{Label: "当前状态", Value: code("Agent 已重新上线")})
 	summary := fmt.Sprintf("主机 %s (#%d) 已恢复连接。", displayName, nodeID)
 	if downtime > 0 {
 		summary = fmt.Sprintf("主机 %s (#%d) 已恢复连接（离线 %s）。", displayName, nodeID, FormatDurationCN(downtime))
 	}
 	return Message{
 		EventType: "host_online",
-		Badge:     "已恢复",
+		Badge:     badge,
 		Title:     fmt.Sprintf("主机恢复在线 · %s", displayName),
 		Summary:   summary,
-		HTML:      renderHeroCard("🟢", "主机恢复在线", displayName, fmt.Sprintf("#%d", nodeID), rows, now),
-		Buttons:   buildPanelButton(hubURL, fmt.Sprintf("/hosts/%d", nodeID), "🔎 查看 "+displayName),
+		HTML:      renderCard("🟢", "主机恢复在线", badge, displayName, fmt.Sprintf("#%d", nodeID), rows),
+		Buttons:   buildPanelButton(hubURL, fmt.Sprintf("/hosts/%d", nodeID), "查看 "+displayName),
 	}
 }
 
 func BuildLatencyAlert(nodeID int64, nodeName, probeName string, ok bool, latencyMs int64, lossPct float64, latThresholdMs, lossThresholdPct int, hubURL string, now time.Time) Message {
+	_ = now
 	displayName := strings.TrimSpace(nodeName)
 	if displayName == "" {
 		displayName = fmt.Sprintf("主机 #%d", nodeID)
@@ -373,10 +360,10 @@ func BuildLatencyAlert(nodeID int64, nodeName, probeName string, ok bool, latenc
 		lossText += fmt.Sprintf("（阈值 %d%%）", lossThresholdPct)
 	}
 	rows := []cardRow{
-		{Icon: "🎯", Label: "探测目标", Value: code(probeName)},
-		{Icon: "⏱", Label: "当前延迟", Value: latText},
-		{Icon: "📉", Label: "当前丢包", Value: lossText},
-		{Icon: "🩺", Label: "诊断状态", Value: code(statusText)},
+		{Label: "探测目标", Value: code(probeName)},
+		{Label: "当前延迟", Value: latText},
+		{Label: "当前丢包", Value: lossText},
+		{Label: "诊断状态", Value: code(statusText)},
 	}
 	summary := fmt.Sprintf("主机 %s 探测 %s 异常：%s（延迟 %d ms，丢包 %.1f%%）。", displayName, probeName, statusText, latencyMs, lossPct)
 	if !ok {
@@ -387,30 +374,31 @@ func BuildLatencyAlert(nodeID int64, nodeName, probeName string, ok bool, latenc
 		Badge:     badge,
 		Title:     fmt.Sprintf("网络质量波动 · %s", displayName),
 		Summary:   summary,
-		HTML:      renderHeroCard("⚡", "网络质量波动", displayName, fmt.Sprintf("#%d", nodeID), rows, now),
-		Buttons:   buildPanelButton(hubURL, fmt.Sprintf("/hosts/%d", nodeID), "📈 查看延迟与路由"),
+		HTML:      renderCard("⚡", "网络质量波动", badge, displayName, fmt.Sprintf("#%d", nodeID), rows),
+		Buttons:   buildPanelButton(hubURL, fmt.Sprintf("/hosts/%d", nodeID), "查看延迟与路由"),
 	}
 }
 
 func BuildQuotaAlert(resourceKind string, resourceID int64, name string, used, limit int64, thresholdPct int, exhausted bool, hubURL string, now time.Time) Message {
-	kindLabel, heroName, relPath, btnText, badge := "用户账号", "👤 "+name, "/users", "👤 进入用户管理", "用户配额"
+	_ = now
+	kindLabel, heroName, relPath, btnText, badge := "用户账号", "👤 "+name, "/users", "进入用户管理", "用户配额"
 	if resourceKind == "node" {
-		kindLabel, heroName, relPath, btnText, badge = "主机节点", name, fmt.Sprintf("/hosts/%d", resourceID), "🔎 查看 "+name, "主机配额"
+		kindLabel, heroName, relPath, btnText, badge = "主机节点", name, fmt.Sprintf("/hosts/%d", resourceID), "查看 "+name, "主机配额"
 	}
 	pct := 0.0
 	if limit > 0 {
 		pct = float64(used) / float64(limit) * 100
 	}
-	icon, header, stateIcon, stateLabel, stateVal := "📊", "流量配额预警", "🚦", "触发条件", fmt.Sprintf("已达告警阈值 %s", code(fmt.Sprintf("%d%%", thresholdPct)))
+	icon, header, stateLabel, stateVal := "🟠", "流量配额预警", "触发条件", fmt.Sprintf("已达告警阈值 %s", code(fmt.Sprintf("%d%%", thresholdPct)))
 	if exhausted {
-		icon, header, stateIcon, stateLabel, stateVal, badge = "⛔", "流量配额耗尽", "🔒", "当前状态", "已断开活跃连接并暂停代理访问", "已停用转发"
+		icon, header, stateLabel, stateVal, badge = "⛔", "流量配额耗尽", "当前状态", "已断开活跃连接并暂停代理访问", "已停用转发"
 	}
 	remain := max(limit-used, 0)
 	rows := []cardRow{
-		{Icon: "📦", Label: "已用配额", Value: fmt.Sprintf("%s / %s", code(FormatBytes(used)), code(FormatBytes(limit)))},
-		{Icon: "📊", Label: "使用进度", Value: code(ProgressBar(pct, 10))},
-		{Icon: "💧", Label: "剩余可用", Value: code(FormatBytes(remain))},
-		{Icon: stateIcon, Label: stateLabel, Value: stateVal},
+		{Label: "已用配额", Value: fmt.Sprintf("%s / %s", code(FormatBytes(used)), code(FormatBytes(limit)))},
+		{Label: "使用进度", Value: code(ProgressBar(pct, 10))},
+		{Label: "剩余可用", Value: code(FormatBytes(remain))},
+		{Label: stateLabel, Value: stateVal},
 	}
 	summary := fmt.Sprintf("%s %s (#%d) 已使用 %s / %s (%.1f%%)。", kindLabel, name, resourceID, FormatBytes(used), FormatBytes(limit), pct)
 	return Message{
@@ -418,89 +406,92 @@ func BuildQuotaAlert(resourceKind string, resourceID int64, name string, used, l
 		Badge:     badge,
 		Title:     fmt.Sprintf("%s · %s", header, name),
 		Summary:   summary,
-		HTML:      renderHeroCard(icon, header, heroName, fmt.Sprintf("#%d", resourceID), rows, now),
+		HTML:      renderCard(icon, header, badge, heroName, fmt.Sprintf("#%d", resourceID), rows),
 		Buttons:   buildPanelButton(hubURL, relPath, btnText),
 	}
 }
 
 func BuildExpiryAlert(resourceKind string, resourceID int64, name, extra string, expireAt time.Time, hubURL string, now time.Time) Message {
-	kindLabel, heroName, relPath, btnText, badge := "用户账号", "👤 "+name, "/users", "👤 进入用户管理", "用户到期"
+	kindLabel, heroName, relPath, btnText, badge := "用户账号", "👤 "+name, "/users", "进入用户管理", "用户到期"
 	switch resourceKind {
 	case "node":
-		kindLabel, heroName, relPath, btnText, badge = "主机节点", name, fmt.Sprintf("/hosts/%d", resourceID), "🔎 查看 "+name, "主机到期"
+		kindLabel, heroName, relPath, btnText, badge = "主机节点", name, fmt.Sprintf("/hosts/%d", resourceID), "查看 "+name, "主机到期"
 	case "cert":
-		kindLabel, heroName, relPath, btnText, badge = "TLS 证书", "🔐 "+name, "/certificates", "🔐 打开证书管理", "证书到期"
+		kindLabel, heroName, relPath, btnText, badge = "TLS 证书", name, "/certificates", "打开证书管理", "证书到期"
 	}
 	remain := FormatRemainingCN(expireAt, now)
 	expireStr := formatTime(expireAt.In(now.Location()))
 	rows := []cardRow{}
 	if strings.TrimSpace(extra) != "" {
-		icon, label := "🏷", "关联信息"
+		label := "关联信息"
 		if resourceKind == "cert" {
-			icon, label = "🏷", "证书域名"
+			label = "证书域名"
 		} else if resourceKind == "node" {
-			icon, label = "🌐", "主机地址"
+			label = "主机地址"
 		}
-		rows = append(rows, cardRow{Icon: icon, Label: label, Value: code(extra)})
+		rows = append(rows, cardRow{Label: label, Value: code(extra)})
 	}
 	rows = append(rows,
-		cardRow{Icon: "📅", Label: "到期时间", Value: code(expireStr)},
-		cardRow{Icon: "⏳", Label: "剩余时间", Value: bold(remain)},
+		cardRow{Label: "到期时间", Value: code(expireStr)},
+		cardRow{Label: "剩余时间", Value: bold(remain)},
 	)
 	return Message{
 		EventType: "expiry_alert",
 		Badge:     badge,
 		Title:     fmt.Sprintf("即将到期提醒 · %s", name),
 		Summary:   fmt.Sprintf("%s %s (#%d) 将于 %s 到期（%s）。", kindLabel, name, resourceID, expireStr, remain),
-		HTML:      renderHeroCard("⏳", "即将到期提醒", heroName, fmt.Sprintf("#%d", resourceID), rows, now),
+		HTML:      renderCard("⏳", "即将到期提醒", badge, heroName, fmt.Sprintf("#%d", resourceID), rows),
 		Buttons:   buildPanelButton(hubURL, relPath, btnText),
 	}
 }
 
 func BuildDDNSChange(nodeID int64, name string, oldV4, newV4, oldV6, newV6, recordDomain string, hubURL string, now time.Time) Message {
+	_ = now
 	displayName := strings.TrimSpace(name)
 	if displayName == "" {
 		displayName = fmt.Sprintf("主机 #%d", nodeID)
 	}
+	badge := "已同步"
 	rows := []cardRow{}
 	var parts []string
 	if newV4 != "" && newV4 != oldV4 {
 		if oldV4 != "" {
-			rows = append(rows, cardRow{Icon: "🔄", Label: "IPv4 变更", Value: fmt.Sprintf("%s → %s", code(oldV4), code(newV4))})
+			rows = append(rows, cardRow{Label: "IPv4 变更", Value: fmt.Sprintf("%s → %s", code(oldV4), code(newV4))})
 			parts = append(parts, fmt.Sprintf("IPv4 %s → %s", oldV4, newV4))
 		} else {
-			rows = append(rows, cardRow{Icon: "🔄", Label: "IPv4 地址", Value: code(newV4)})
+			rows = append(rows, cardRow{Label: "IPv4 地址", Value: code(newV4)})
 			parts = append(parts, fmt.Sprintf("IPv4 %s", newV4))
 		}
 	}
 	if newV6 != "" && newV6 != oldV6 {
 		if oldV6 != "" {
-			rows = append(rows, cardRow{Icon: "🔄", Label: "IPv6 变更", Value: fmt.Sprintf("%s → %s", code(oldV6), code(newV6))})
+			rows = append(rows, cardRow{Label: "IPv6 变更", Value: fmt.Sprintf("%s → %s", code(oldV6), code(newV6))})
 			parts = append(parts, fmt.Sprintf("IPv6 %s → %s", oldV6, newV6))
 		} else {
-			rows = append(rows, cardRow{Icon: "🔄", Label: "IPv6 地址", Value: code(newV6)})
+			rows = append(rows, cardRow{Label: "IPv6 地址", Value: code(newV6)})
 			parts = append(parts, fmt.Sprintf("IPv6 %s", newV6))
 		}
 	}
 	summary := fmt.Sprintf("主机 %s (#%d) 公网 IP 已更新：%s。", displayName, nodeID, strings.Join(parts, "，"))
 	if strings.TrimSpace(recordDomain) != "" {
 		rows = append(rows,
-			cardRow{Icon: "🏷", Label: "同步域名", Value: code(recordDomain)},
-			cardRow{Icon: "✅", Label: "解析状态", Value: "DNS 记录已自动更新"},
+			cardRow{Label: "同步域名", Value: code(recordDomain)},
+			cardRow{Label: "解析状态", Value: "DNS 记录已自动更新"},
 		)
 		summary += fmt.Sprintf(" DNS 记录 %s 已同步。", recordDomain)
 	}
 	return Message{
 		EventType: "ddns_change",
-		Badge:     "已同步",
+		Badge:     badge,
 		Title:     fmt.Sprintf("DDNS IP 变更 · %s", displayName),
 		Summary:   summary,
-		HTML:      renderHeroCard("🌐", "DDNS 公网 IP 变更", displayName, fmt.Sprintf("#%d", nodeID), rows, now),
-		Buttons:   buildPanelButton(hubURL, fmt.Sprintf("/hosts/%d", nodeID), "🔎 查看 "+displayName),
+		HTML:      renderCard("🌐", "DDNS 公网 IP 变更", badge, displayName, fmt.Sprintf("#%d", nodeID), rows),
+		Buttons:   buildPanelButton(hubURL, fmt.Sprintf("/hosts/%d", nodeID), "查看 "+displayName),
 	}
 }
 
 func BuildDDNSError(nodeID int64, name, recordDomain, provider, reason string, hubURL string, now time.Time) Message {
+	_ = now
 	displayName := strings.TrimSpace(name)
 	if displayName == "" {
 		displayName = fmt.Sprintf("主机 #%d", nodeID)
@@ -508,12 +499,12 @@ func BuildDDNSError(nodeID int64, name, recordDomain, provider, reason string, h
 	cleanReason := truncateRunes(reason, 400)
 	rows := []cardRow{}
 	if strings.TrimSpace(recordDomain) != "" {
-		rows = append(rows, cardRow{Icon: "🏷", Label: "目标域名", Value: code(recordDomain)})
+		rows = append(rows, cardRow{Label: "目标域名", Value: code(recordDomain)})
 	}
 	if strings.TrimSpace(provider) != "" {
-		rows = append(rows, cardRow{Icon: "☁️", Label: "DNS 服务商", Value: code(provider)})
+		rows = append(rows, cardRow{Label: "DNS 服务商", Value: code(provider)})
 	}
-	rows = append(rows, cardRow{Icon: "❌", Label: "失败原因", Value: esc(cleanReason)})
+	rows = append(rows, cardRow{Label: "失败原因", Value: esc(cleanReason)})
 	badge := "同步异常"
 	if strings.TrimSpace(provider) != "" {
 		badge = provider
@@ -523,37 +514,40 @@ func BuildDDNSError(nodeID int64, name, recordDomain, provider, reason string, h
 		Badge:     badge,
 		Title:     fmt.Sprintf("DDNS 同步失败 · %s", displayName),
 		Summary:   fmt.Sprintf("主机 %s (#%d) DDNS 同步失败：%s", displayName, nodeID, cleanReason),
-		HTML:      renderHeroCard("⚠️", "DDNS 同步失败", displayName, fmt.Sprintf("#%d", nodeID), rows, now),
-		Buttons:   buildPanelButton(hubURL, fmt.Sprintf("/hosts/%d", nodeID), "🛠 检查 DDNS 设置"),
+		HTML:      renderCard("⚠️", "DDNS 同步失败", badge, displayName, fmt.Sprintf("#%d", nodeID), rows),
+		Buttons:   buildPanelButton(hubURL, fmt.Sprintf("/hosts/%d", nodeID), "检查 DDNS 设置"),
 	}
 }
 
 func BuildCertRenewFailed(certID int64, name, domain, provider, reason string, hubURL string, now time.Time) Message {
+	_ = now
 	displayName := strings.TrimSpace(name)
 	if displayName == "" {
 		displayName = domain
 	}
+	badge := "续签失败"
 	cleanReason := truncateRunes(reason, 400)
 	rows := []cardRow{}
 	if strings.TrimSpace(domain) != "" {
-		rows = append(rows, cardRow{Icon: "🏷", Label: "证书域名", Value: code(domain)})
+		rows = append(rows, cardRow{Label: "证书域名", Value: code(domain)})
 	}
 	if strings.TrimSpace(provider) != "" {
-		rows = append(rows, cardRow{Icon: "⚙️", Label: "签发方式", Value: code(provider)})
+		rows = append(rows, cardRow{Label: "签发方式", Value: code(provider)})
 	}
-	rows = append(rows, cardRow{Icon: "❌", Label: "失败原因", Value: esc(cleanReason)})
+	rows = append(rows, cardRow{Label: "失败原因", Value: esc(cleanReason)})
 	return Message{
 		EventType: "cert_renew_failed",
-		Badge:     "续签失败",
+		Badge:     badge,
 		Title:     fmt.Sprintf("证书续签失败 · %s", displayName),
 		Summary:   fmt.Sprintf("证书 %s (%s, #%d) 自动续签失败：%s", displayName, domain, certID, cleanReason),
-		HTML:      renderHeroCard("🔐", "证书自动续签失败", "🔐 "+displayName, fmt.Sprintf("#%d", certID), rows, now),
-		Buttons:   buildPanelButton(hubURL, "/certificates", "🔐 打开证书管理"),
+		HTML:      renderCard("🔐", "证书自动续签失败", badge, displayName, fmt.Sprintf("#%d", certID), rows),
+		Buttons:   buildPanelButton(hubURL, "/certificates", "打开证书管理"),
 	}
 }
 
 // BuildGeneric wraps a plain title and message into the unified HTML card style.
 func BuildGeneric(eventType, title, message, hubURL string, now time.Time) Message {
+	_ = now
 	icon := "🔔"
 	switch eventType {
 	case "host_offline":
@@ -563,7 +557,7 @@ func BuildGeneric(eventType, title, message, hubURL string, now time.Time) Messa
 	case "latency_alert":
 		icon = "⚡"
 	case "quota_alert":
-		icon = "📊"
+		icon = "🟠"
 	case "expiry_alert":
 		icon = "⏳"
 	case "ddns_change":
@@ -577,14 +571,14 @@ func BuildGeneric(eventType, title, message, hubURL string, now time.Time) Messa
 	}
 	rows := []cardRow{}
 	if strings.TrimSpace(message) != "" {
-		rows = append(rows, cardRow{Icon: "📌", Label: "事件详情", Value: esc(truncateRunes(message, 800))})
+		rows = append(rows, cardRow{Label: "事件详情", Value: esc(truncateRunes(message, 800))})
 	}
 	return Message{
 		EventType: eventType,
 		Title:     title,
 		Summary:   message,
-		HTML:      renderHeroCard(icon, title, "", "", rows, now),
-		Buttons:   buildPanelButton(hubURL, "", "🌐 打开控制台"),
+		HTML:      renderCard(icon, title, "", "", "", rows),
+		Buttons:   buildPanelButton(hubURL, "", "打开控制台"),
 	}
 }
 

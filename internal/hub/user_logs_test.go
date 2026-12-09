@@ -30,7 +30,7 @@ func TestNotificationPreviewAndHTMLDelivery(t *testing.T) {
 	for _, item := range previews {
 		if item.EventType == "quota_alert" {
 			foundQuota = true
-			if !strings.Contains(item.HTML, "90.0%") || !strings.Contains(item.HTML, "<blockquote>") {
+			if !strings.Contains(item.HTML, "90.0%") || !strings.Contains(item.HTML, "▸") || strings.Contains(item.HTML, "<blockquote>") {
 				t.Fatalf("unexpected quota preview: %+v", item)
 			}
 		}
@@ -50,7 +50,7 @@ func TestNotificationPreviewAndHTMLDelivery(t *testing.T) {
 	defer mock.Close()
 	f.s.SetNotificationClient(mock.Client())
 	f.request("POST", "/api/notifications/test", fmt.Sprintf(`{"bot_token":"123:tok","chat_id":"42","api_base":%q}`, mock.URL), 200, nil)
-	if sent.ParseMode != "HTML" || !strings.Contains(sent.Text, "<blockquote>") || !strings.Contains(sent.Text, "OrbisHub") {
+	if sent.ParseMode != "HTML" || !strings.Contains(sent.Text, "▸") || strings.Contains(sent.Text, "<blockquote>") || !strings.Contains(sent.Text, "OrbisHub") {
 		t.Fatalf("expected HTML card delivery, got: %+v", sent)
 	}
 }

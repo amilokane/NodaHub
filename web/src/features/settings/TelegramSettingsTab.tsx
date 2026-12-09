@@ -92,7 +92,13 @@ function renderLines(text: string, keyPrefix: string): ReactNode[] {
   let seq = 0;
   for (const part of parts) {
     if (seq > 0) out.push(<br key={`${keyPrefix}-br-${seq}`} />);
-    if (part) {
+    if (part === "┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈") {
+      out.push(
+        <span key={`${keyPrefix}-div-${seq}`} className="tgCardDivider">
+          {part}
+        </span>,
+      );
+    } else if (part) {
       out.push(<Fragment key={`${keyPrefix}-t-${seq}`}>{part}</Fragment>);
     }
     seq++;
@@ -317,6 +323,9 @@ function NotificationPreviewCard({
                 ) : (
                   <div className="tgBubbleContent">
                     {renderTelegramHTML(active.html, active.event_type)}
+                    <span className="tgBubbleTime" aria-hidden="true">
+                      20:57
+                    </span>
                   </div>
                 )}
               </article>
@@ -332,7 +341,11 @@ function NotificationPreviewCard({
                       className="tgInlineBtn"
                     >
                       <span>{btn.text}</span>
-                      <ExternalLink size={12} aria-hidden="true" />
+                      <ExternalLink
+                        size={11}
+                        className="tgInlineArrow"
+                        aria-hidden="true"
+                      />
                     </a>
                   ))}
                 </div>

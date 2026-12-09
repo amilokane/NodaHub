@@ -41,7 +41,7 @@ func TestSendTelegramHTMLAndButtons(t *testing.T) {
 	}
 
 	btns := []InlineButton{
-		{Text: "🔎 查看 🇺🇸 US-LosAngeles", URL: "https://hub.example.com/hosts/3"},
+		{Text: "查看 🇺🇸 US-LosAngeles", URL: "https://hub.example.com/hosts/3"},
 		{Text: "bad local", URL: "http://127.0.0.1:8080/hosts/3"},
 	}
 	if err := SendTelegramCard(context.Background(), mock.Client(), cfg, "<b>卡</b>", btns); err != nil {
@@ -76,27 +76,34 @@ func TestTemplatesEscapingAndFormatting(t *testing.T) {
 
 	lastSeen := now.Add(-35 * time.Second)
 	offline := BuildHostOffline(3, "🇺🇸 US-LosAngeles", "us-la.example.com", []string{"美西", "CN2 GIA"}, &lastSeen, "https://hub.example.com", now)
-	if !strings.Contains(offline.HTML, "🇺🇸 US-LosAngeles") ||
+	if !strings.Contains(offline.HTML, "🔴 <b>主机离线告警</b> · 离线") ||
+		!strings.Contains(offline.HTML, "🇺🇸 US-LosAngeles") ||
 		!strings.Contains(offline.HTML, "CN2 GIA") ||
+		strings.Contains(offline.HTML, "<blockquote>") ||
 		len(offline.Buttons) != 1 ||
 		offline.Buttons[0].URL != "https://hub.example.com/hosts/3" {
-		t.Fatalf("unexpected host offline hero card: %+v", offline)
+		t.Fatalf("unexpected host offline card: %+v", offline)
 	}
 
 	quotaMsg := BuildQuotaAlert("user", 12, "alice", 160<<30, 200<<30, 80, false, "https://hub.example.com", now)
-	if !strings.Contains(quotaMsg.HTML, "<blockquote>") ||
+	if !strings.Contains(quotaMsg.HTML, "🟠 <b>流量配额预警</b> · 用户配额") ||
 		!strings.Contains(quotaMsg.HTML, "▰▰▰▰▰▰▰▰▱▱ 80.0%") ||
+		!strings.Contains(quotaMsg.HTML, cardDivider) ||
+		strings.Contains(quotaMsg.HTML, "<blockquote>") ||
 		len(quotaMsg.Buttons) != 1 ||
 		quotaMsg.Buttons[0].URL != "https://hub.example.com/users" {
 		t.Fatalf("unexpected quota card HTML: %+v", quotaMsg)
 	}
 
-	previews := BuildPreviews(model.DefaultTelegramConfig(), "1.3.3", "https://hub.example.com", now)
+	previews := BuildPreviews(model.DefaultTelegramConfig(), "1.3.4", "https://hub.example.com", now)
 	if len(previews) != 9 {
 		t.Fatalf("expected 9 preview templates, got %d", len(previews))
 	}
 	for _, p := range previews {
-		if p.EventType == "" || p.Label == "" || p.Title == "" || p.Summary == "" || !strings.Contains(p.HTML, "<blockquote>") || len(p.Buttons) != 1 {
+		if p.EventType == "" || p.Label == "" || p.Title == "" || p.Summary == "" ||
+			!strings.Contains(p.HTML, cardDivider) ||
+			strings.Contains(p.HTML, "<blockquote>") ||
+			len(p.Buttons) != 1 {
 			t.Fatalf("incomplete preview: %+v", p)
 		}
 	}
